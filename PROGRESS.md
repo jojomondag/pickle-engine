@@ -275,3 +275,12 @@ gdn_outproj cliff 48->19 us, qsa_oproj cliff 19->5 us at T=5; the total T=4->5 s
 Bench (iter9-n2048): svg 1271, codegen 1051, chat 613, prose 545, prefill 19983, QA 20/20, code 5/5 — within
 noise of iter9-base (bench-neutral, svg is all T=8). Kept (merged) as a real T=5..7 improvement. The T=5..7
 cliff is now addressed for the SIMT shapes; the remaining T=4->5 increase is the natural 4->5 token cost.
+
+## Iteration 10 (in progress)
+Hypothesis: SVG is the only miss (1273 vs target 1278, best-aidator tag iter9-base) and is ALL T=8 rounds
+(251/252 verify width 7, acceptance ~71%). The T=8 step is 4667 us; gr_down is 333x2 = 666 us of it and runs
+FuseRows=8 -> kClusters = 256/8 = 32 clusters x4 = 128 CTAs on 170 SMs (underfilled). Competitor survey's cheapest
+big lever: gr_down FuseRows 8->4 at T=7,8 -> 64 clusters x4 = 256 CTAs -> better SM occupancy -> faster T=8 step.
+Same weight bytes (dominant cost), 2x L2 X traffic (tiny), 2x parallelism. Risk: the author chose FuseRows=8 for
+T>=6 deliberately (packed-BF16 uint4 path, half the clusters/L2 traffic), so it may be slower. Bench decides.
+Fallback levers if it loses: moe_down TILE 16->8 (-120..150 us, med risk), lm_head screened 2-bit head (+4.5%, low risk).

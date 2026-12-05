@@ -631,10 +631,12 @@ void dispatch_norm_down(const float* X, std::int32_t tokens, const float* hc_nor
         launch_norm_down<Inject, 6, 8, true>(X, tokens, hc_norm, inject, codes, scales, Xn, inj, r,
                                              stream);
     } else if (tokens == 7) {
-        launch_norm_down<Inject, 7, 8, true>(X, tokens, hc_norm, inject, codes, scales, Xn, inj, r,
+        // FuseRows 4 at T=7,8: 64 clusters x4 = 256 CTAs (vs 32x4 = 128 at FuseRows 8) fills the
+        // 170 SMs better. Same weight bytes (the dominant cost), 2x L2 X traffic (tiny), 2x parallelism.
+        launch_norm_down<Inject, 7, 4, true>(X, tokens, hc_norm, inject, codes, scales, Xn, inj, r,
                                              stream);
     } else if (tokens == 8) {
-        launch_norm_down<Inject, 8, 8, true>(X, tokens, hc_norm, inject, codes, scales, Xn, inj, r,
+        launch_norm_down<Inject, 8, 4, true>(X, tokens, hc_norm, inject, codes, scales, Xn, inj, r,
                                              stream);
     } else {
         launch_norm_down<Inject, kFuseChunk, 8, false>(X, tokens, hc_norm, inject, codes, scales,
