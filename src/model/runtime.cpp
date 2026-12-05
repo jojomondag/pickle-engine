@@ -411,6 +411,67 @@ void ModelRuntime::restore_from(const void* host, int32_t position,
     last_rows_ = 0;
 }
 
+namespace {
+
+std::size_t kv_prefix_rows(int32_t tokens) {
+    const std::size_t page = std::size_t(kernels::kQsaKvPageTokens);
+    return (std::size_t(std::max(tokens, 0)) + page - 1) / page * page;
+}
+
+}  // namespace
+
+std::size_t ModelRuntime::kv_prefix_bytes(int32_t tokens) const {
+    const std::size_t rows = kv_prefix_rows(tokens);
+    std::size_t total      = 0;
+    for (const auto& p : state_->position_planes()) total += rows * p.bytes_per_token;
+    return total;
+}
+
+void ModelRuntime::kv_prefix_copy(int32_t tokens, int32_t stored_tokens,
+                                  std::span<void* const> chunks, std::size_t chunk_bytes,
+                                  bool to_host) const {
+    if (tokens < 0 || tokens > stored_tokens || stored_tokens > options_.max_context) {
+        throw std::out_of_range("kv prefix tokens");
+    }
+    if (chunk_bytes == 0 || chunks.size() * chunk_bytes < kv_prefix_bytes(stored_tokens)) {
+        throw std::invalid_argument("kv prefix chunks too small");
+    }
+    const std::size_t rows   = kv_prefix_rows(tokens);
+    const std::size_t stored = kv_prefix_rows(stored_tokens);
+    std::size_t base         = 0;  // packed offset of the current plane in the host chunks
+    CUDA_CHECK(cudaStreamSynchronize(stream_));
+    for (const auto& p : state_->position_planes()) {
+        std::size_t left   = rows * p.bytes_per_token;
+        std::size_t at     = base;
+        unsigned char* dev = p.data;
+        while (left > 0) {
+            const std::size_t in_chunk = at % chunk_bytes;
+            const std::size_t n        = std::min(left, chunk_bytes - in_chunk);
+            auto* host = static_cast<unsigned char*>(chunks[at / chunk_bytes]) + in_chunk;
+            if (to_host) {
+                CUDA_CHECK(cudaMemcpyAsync(host, dev, n, cudaMemcpyDeviceToHost, stream_));
+            } else {
+                CUDA_CHECK(cudaMemcpyAsync(dev, host, n, cudaMemcpyHostToDevice, stream_));
+            }
+            dev += n;
+            left -= n;
+            at += n;
+        }
+        base += stored * p.bytes_per_token;
+    }
+    CUDA_CHECK(cudaStreamSynchronize(stream_));
+}
+
+void ModelRuntime::kv_prefix_to_host(int32_t tokens, std::span<void* const> chunks,
+                                     std::size_t chunk_bytes) const {
+    kv_prefix_copy(tokens, tokens, chunks, chunk_bytes, true);
+}
+
+void ModelRuntime::kv_prefix_from_host(int32_t tokens, int32_t stored_tokens,
+                                       std::span<void* const> chunks, std::size_t chunk_bytes) {
+    kv_prefix_copy(tokens, stored_tokens, chunks, chunk_bytes, false);
+}
+
 std::string ModelRuntime::summary() const {
     constexpr double kGiB = double(1ull << 30);
     std::ostringstream o;

@@ -1,0 +1,459 @@
+{
+ "cold": {
+  "aba": [
+   {
+    "text": "Entry 00042 was measured by station **Kiruna-73**, which recorded a pressure of **281.0** at 22:39.",
+    "ttft": 1.448,
+    "prompt_tokens": 28047,
+    "cached": 0,
+    "tag": "A"
+   },
+   {
+    "text": "**Beacon in the cold**\u2014\nice grips every stone and beam,\nstars drown in gray waves.",
+    "ttft": 0.021,
+    "prompt_tokens": 34,
+    "cached": 0,
+    "tag": "B"
+   },
+   {
+    "text": "I have read the log. Ask me about any entry and I will look it up.",
+    "ttft": 1.403,
+    "prompt_tokens": 28100,
+    "cached": 0,
+    "tag": "A2"
+   }
+  ],
+  "shared": [
+   {
+    "text": "Entry 00100 of Field log 3 (the second log) measured **pressure** at station Gavle-43, with a value of **622.0**, recorded at **15:04**.",
+    "ttft": 1.007,
+    "prompt_tokens": 20271,
+    "cached": 0,
+    "tag": "S1"
+   },
+   {
+    "text": "Swedish Weather Station Field Log",
+    "ttft": 0.037,
+    "prompt_tokens": 12491,
+    "cached": 12288,
+    "tag": "side"
+   },
+   {
+    "text": "Entry 00900 is not in the log. The last entry is 00249.",
+    "ttft": 0.405,
+    "prompt_tokens": 20310,
+    "cached": 12288,
+    "tag": "S2"
+   }
+  ],
+  "rotate": [
+   {
+    "text": "**Entry 00000:** At 18:00, station Lulea-5 recorded a pressure measurement of 790.6.",
+    "ttft": 0.443,
+    "prompt_tokens": 8453,
+    "cached": 0,
+    "tag": "C0"
+   },
+   {
+    "text": "**Entry 00001:** Station Lulea-25 measured a humidity value of 838.7 at 15:40.",
+    "ttft": 0.435,
+    "prompt_tokens": 8441,
+    "cached": 0,
+    "tag": "C1"
+   },
+   {
+    "text": "**Summary of Entry 00002:** Station Kalmar-89 measured a rainfall value of 372.9 at 17:00.",
+    "ttft": 0.434,
+    "prompt_tokens": 8440,
+    "cached": 0,
+    "tag": "C2"
+   },
+   {
+    "text": "**Entry 00003:** Station Lulea-2 measured a wind speed of 240.3 at 02:55.",
+    "ttft": 0.442,
+    "prompt_tokens": 8458,
+    "cached": 0,
+    "tag": "C3"
+   },
+   {
+    "text": "Entry 00269: station Lund-52 measured wind speed 567.6 at 03:16.",
+    "ttft": 0.444,
+    "prompt_tokens": 8476,
+    "cached": 0,
+    "tag": "C2'"
+   },
+   {
+    "text": "The last entry is **Entry 00269**: station Lulea-69 measured temperature 110.8 at 05:32.",
+    "ttft": 0.445,
+    "prompt_tokens": 8494,
+    "cached": 0,
+    "tag": "C3'"
+   },
+   {
+    "text": "The last entry is Entry 00269: station Visby-99 measured pressure 652.6 at 16:04.",
+    "ttft": 0.444,
+    "prompt_tokens": 8489,
+    "cached": 0,
+    "tag": "C0'"
+   },
+   {
+    "text": "Entry 00269: station Gavle-42 measured pressure 52.3 at 16:18.",
+    "ttft": 0.443,
+    "prompt_tokens": 8477,
+    "cached": 0,
+    "tag": "C1'"
+   },
+   {
+    "text": "**Kiruna** appears most often, with 24 entries across the log (entries 00001, 00009, 00012, 00027, 00029, 00030, 00043, 00053, 00055, 00067, 00086, 00089, 00092, 00099, 00109, 00114, 00131, 00144, 00151, 00153, 0",
+    "ttft": 0.446,
+    "prompt_tokens": 8530,
+    "cached": 0,
+    "tag": "C3''"
+   },
+   {
+    "text": "**Malmo** appears most often, with **30 entries** across the log.",
+    "ttft": 0.445,
+    "prompt_tokens": 8525,
+    "cached": 0,
+    "tag": "C0''"
+   }
+  ],
+  "aa": [
+   {
+    "text": "Entry 00042 was measured by station **Kiruna-73**, which recorded a pressure of **281.0** at 22:39.",
+    "ttft": 1.4,
+    "prompt_tokens": 28047,
+    "cached": 0,
+    "tag": "A"
+   },
+   {
+    "text": "I have read the log. Ask me about any entry and I will look it up.",
+    "ttft": 0.182,
+    "prompt_tokens": 28100,
+    "cached": 24576,
+    "tag": "A2"
+   }
+  ],
+  "long": [
+   {
+    "text": "Entry 00042 was measured by **station Malmo-26**, which recorded a humidity value of **996.6** at 10:52.",
+    "ttft": 5.264,
+    "prompt_tokens": 102689,
+    "cached": 0,
+    "tag": "L"
+   },
+   {
+    "text": "**Beacon in the cold**\u2014\nice grips every stone and beam,\nstars drown in gray waves.",
+    "ttft": 0.02,
+    "prompt_tokens": 34,
+    "cached": 0,
+    "tag": "B"
+   },
+   {
+    "text": "Entry 03000: station **Kiruna-43** measured humidity **267.0** at 08:07.",
+    "ttft": 5.266,
+    "prompt_tokens": 102728,
+    "cached": 0,
+    "tag": "L2"
+   }
+  ]
+ },
+ "on": {
+  "aba": [
+   {
+    "text": "Entry 00042 was measured by station **Kiruna-73**, which recorded a pressure of **281.0** at 22:39.",
+    "ttft": 1.448,
+    "prompt_tokens": 28047,
+    "cached": 0,
+    "tag": "A"
+   },
+   {
+    "text": "**Beacon in the cold**\u2014\nice grips every stone and beam,\nstars drown in gray waves.",
+    "ttft": 0.116,
+    "prompt_tokens": 34,
+    "cached": 0,
+    "tag": "B"
+   },
+   {
+    "text": "I have read the log. Ask me about any entry and I will look it up.",
+    "ttft": 0.188,
+    "prompt_tokens": 28100,
+    "cached": 24576,
+    "tag": "A2"
+   }
+  ],
+  "shared": [
+   {
+    "text": "Entry 00100 of Field log 3 (the second log) measured **pressure** at station Gavle-43, with a value of **622.0**, recorded at **15:04**.",
+    "ttft": 1.014,
+    "prompt_tokens": 20271,
+    "cached": 0,
+    "tag": "S1"
+   },
+   {
+    "text": "Swedish Weather Station Field Log",
+    "ttft": 0.132,
+    "prompt_tokens": 12491,
+    "cached": 12288,
+    "tag": "side"
+   },
+   {
+    "text": "Entry 00900 is not in the log. The last entry is 00249.",
+    "ttft": 0.242,
+    "prompt_tokens": 20310,
+    "cached": 16384,
+    "tag": "S2"
+   }
+  ],
+  "long": [
+   {
+    "text": "Entry 00042 was measured by **station Malmo-26**, which recorded a humidity value of **996.6** at 10:52.",
+    "ttft": 5.274,
+    "prompt_tokens": 102689,
+    "cached": 0,
+    "tag": "L"
+   },
+   {
+    "text": "**Beacon in the cold**\u2014\nice grips every stone and beam,\nstars drown in gray waves.",
+    "ttft": 0.22,
+    "prompt_tokens": 34,
+    "cached": 0,
+    "tag": "B"
+   },
+   {
+    "text": "Entry 03000: station **Kiruna-43** measured humidity **267.0** at 08:07.",
+    "ttft": 0.075,
+    "prompt_tokens": 102728,
+    "cached": 102400,
+    "tag": "L2"
+   }
+  ]
+ },
+ "small": {
+  "rotate": [
+   {
+    "text": "**Entry 00000:** At 18:00, station Lulea-5 recorded a pressure measurement of 790.6.",
+    "ttft": 0.462,
+    "prompt_tokens": 8453,
+    "cached": 0,
+    "tag": "C0"
+   },
+   {
+    "text": "**Entry 00001:** Station Lulea-25 measured a humidity value of 838.7 at 15:40.",
+    "ttft": 0.481,
+    "prompt_tokens": 8441,
+    "cached": 0,
+    "tag": "C1"
+   },
+   {
+    "text": "**Summary of Entry 00002:** Station Kalmar-89 measured a rainfall value of 372.9 at 17:00.",
+    "ttft": 0.48,
+    "prompt_tokens": 8440,
+    "cached": 0,
+    "tag": "C2"
+   },
+   {
+    "text": "**Entry 00003:** Station Lulea-2 measured a wind speed of 240.3 at 02:55.",
+    "ttft": 0.445,
+    "prompt_tokens": 8458,
+    "cached": 0,
+    "tag": "C3"
+   },
+   {
+    "text": "Entry 00269: station Lund-52 measured wind speed 567.6 at 03:16.",
+    "ttft": 0.051,
+    "prompt_tokens": 8476,
+    "cached": 8192,
+    "tag": "C2'"
+   },
+   {
+    "text": "The last entry is **Entry 00269**: station Lulea-69 measured temperature 110.8 at 05:32.",
+    "ttft": 0.066,
+    "prompt_tokens": 8494,
+    "cached": 8192,
+    "tag": "C3'"
+   },
+   {
+    "text": "The last entry is Entry 00269: station Visby-99 measured pressure 652.6 at 16:04.",
+    "ttft": 0.446,
+    "prompt_tokens": 8489,
+    "cached": 0,
+    "tag": "C0'"
+   },
+   {
+    "text": "Entry 00269: station Gavle-42 measured pressure 52.3 at 16:18.",
+    "ttft": 0.445,
+    "prompt_tokens": 8477,
+    "cached": 0,
+    "tag": "C1'"
+   },
+   {
+    "text": "**Kiruna** appears most often, with 24 entries across the log (entries 00001, 00009, 00012, 00027, 00029, 00030, 00043, 00053, 00055, 00067, 00086, 00089, 00092, 00099, 00109, 00114, 00131, 00144, 00151, 00153, 0",
+    "ttft": 0.052,
+    "prompt_tokens": 8530,
+    "cached": 8192,
+    "tag": "C3''"
+   },
+   {
+    "text": "**Malmo** appears most often, with **30 entries** across the log.",
+    "ttft": 0.447,
+    "prompt_tokens": 8525,
+    "cached": 0,
+    "tag": "C0''"
+   }
+  ]
+ },
+ "checks": [
+  {
+   "check": "exact on/aba/A",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact on/aba/B",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact on/aba/A2",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact on/shared/S1",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact on/shared/side",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact on/shared/S2",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact on/long/L",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact on/long/B",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact on/long/L2",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact small/rotate/C0",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact small/rotate/C1",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact small/rotate/C2",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact small/rotate/C3",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact small/rotate/C2'",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact small/rotate/C3'",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact small/rotate/C0'",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact small/rotate/C1'",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact small/rotate/C3''",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "exact small/rotate/C0''",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "cold A2 == in-place reuse A2 (cache off)",
+   "pass": true,
+   "detail": "in-place cached 24576"
+  },
+  {
+   "check": "restored A2 == in-place reuse A2",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "aba restore reuses as much as in-place reuse",
+   "pass": true,
+   "detail": "cached 24576 of A 28047 (in-place 24576, cold after B 0)"
+  },
+  {
+   "check": "long restore",
+   "pass": true,
+   "detail": "prompt 102728 cached 102400 (cold 0); ttft 5.266s -> 0.075s"
+  },
+  {
+   "check": "aba ttft faster",
+   "pass": true,
+   "detail": "1.403s -> 0.188s"
+  },
+  {
+   "check": "shared restore reuses S1",
+   "pass": true,
+   "detail": "cached 16384 (cold 12288); ttft 0.405s -> 0.242s"
+  },
+  {
+   "check": "small budget evicts",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "budget respected (on)",
+   "pass": true,
+   "detail": "max held 3.148 GiB of 16.0"
+  },
+  {
+   "check": "no errors (on)",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "budget respected (small)",
+   "pass": true,
+   "detail": "max held 0.747 GiB of 1.0"
+  },
+  {
+   "check": "no errors (small)",
+   "pass": true,
+   "detail": ""
+  }
+ ],
+ "pass": true
+}

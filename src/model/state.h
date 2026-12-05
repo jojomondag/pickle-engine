@@ -93,6 +93,14 @@ class ModelState {
   };
   [[nodiscard]] std::vector<Region> snapshot_regions() const;
 
+  // Device views of position_regions(options) for this state (conversation cache: rows < p of
+  // every plane are copied to/from host to park a conversation).
+  struct PositionPlane {
+    unsigned char* data;
+    std::size_t bytes_per_token;
+  };
+  [[nodiscard]] std::vector<PositionPlane> position_planes() const;
+
  private:
   StateOptions options_;
   int32_t capacity_ = 0;

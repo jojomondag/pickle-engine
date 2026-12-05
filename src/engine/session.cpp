@@ -30,6 +30,48 @@ std::optional<std::size_t> select_snapshot(std::span<const std::int32_t> positio
     return best;
 }
 
+std::int32_t SessionStore::best_position(std::size_t lcp, std::size_t prompt_len) const {
+    std::vector<std::int32_t> positions;
+    positions.reserve(entries_.size());
+    for (const Entry& e : entries_) positions.push_back(e.position);
+    const auto index = select_snapshot(positions, lcp, prompt_len);
+    return index ? positions[*index] : 0;
+}
+
+std::vector<SessionStore::Entry> SessionStore::release() {
+    std::vector<Entry> out;
+    out.swap(entries_);
+    return out;
+}
+
+std::vector<std::unique_ptr<PinnedHostBuffer>> SessionStore::adopt(std::vector<Entry> entries) {
+    clear();
+    for (Entry& e : entries) {
+        e.last_use = ++clock_;
+        entries_.push_back(std::move(e));
+    }
+    std::vector<std::unique_ptr<PinnedHostBuffer>> excess;
+    while (!free_.empty() && entries_.size() + free_.size() > slots_) {
+        excess.push_back(std::move(free_.back()));
+        free_.pop_back();
+    }
+    return excess;
+}
+
+std::unique_ptr<PinnedHostBuffer> SessionStore::recycle(std::unique_ptr<PinnedHostBuffer> buffer) {
+    if (buffer && entries_.size() + free_.size() < slots_) {
+        free_.push_back(std::move(buffer));
+        return nullptr;
+    }
+    return buffer;
+}
+
+std::size_t SessionStore::entry_bytes() const noexcept {
+    std::size_t bytes = 0;
+    for (const Entry& e : entries_) bytes += e.buffer->size();
+    return bytes;
+}
+
 std::int32_t SessionStore::restore_best(model::ModelRuntime& rt, std::size_t lcp,
                                         std::size_t prompt_len) {
     std::vector<std::int32_t> positions;
