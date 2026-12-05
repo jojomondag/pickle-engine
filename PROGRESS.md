@@ -151,29 +151,61 @@ back-to-back benches at 21:27 on a439c74: svg 1269 / 1268, codegen 1036 / 1039, 
 prefill 19519 / 19559, QA 20/20, code 5/5. The 20:4x row was 1197 / 916 / 461 / 408 / 19194: the first of the two
 runs per prompt used to pay the PLE page faults.
 
+## Adaptive verify width for block drafts (manual, 2026-12-05, kept)
+
+The controller verified all seven DFlash2 drafts in every round. Chat accepts 1.2 of them per round, prose 0.9,
+and a step of width 8 costs 30% more than one of width 4 (step time by width on aidator, µs: 2950, 3150, 3380,
+3600, 4090, 4300, 4475, 4720: the fifth token costs twice the fourth). Fixed widths on aidator, tok/s:
+
+| drafts | SVG | code | chat | prose |
+|---|---|---|---|---|
+| 7 | 1235 | 1012 | 470 | 423 |
+| 5 | 1109 | 974 | 506 | 461 |
+| 3 | 962 | 915 | 594 | 526 |
+| 2 | 813 | 784 | 580 | 534 |
+| 1 | 609 | 600 | 520 | 487 |
+
+Now chosen per round (src/engine/speculation.h, "Block drafts"). aidator, always seven -> adaptive: chat 466 -> 594,
+prose 423 -> 528, Swedish chat 334 -> 436, text with code 837 -> 880, SVG 1242 -> 1233, code 1021 -> 1020. With
+sampling and thinking (Fast Friend's settings, four seeds each): chat 494 -> 603, code 644 -> 731, mixed 590 -> 681.
+Desktop, back to back with PICKLE_SPEC_K=7 as the control: chat 461 -> 574, prose 410 -> 521, SVG 1234 -> 1218,
+code 1006 -> 994 (before the 4% margin for the full width, which gave code its percent back on aidator).
+
+Open: the cliff between width 4 and 5 (+500 µs for one token) is a kernel matter nobody has looked at; a per-stage
+profile at T=4 and T=5 would show which stage it is. Draft confidence from the drafter (per round, instead of
+averages) is the next lever for the width choice.
+
+Desktop GPU state: during the same hour the desktop measured three levels for identical work (chat with always
+seven drafts: 477, 461, 392). In the slow state nvidia-smi shows P1, 14801 MHz memory and about 300 W under load
+instead of P0, 15001 MHz and 417 W, and quickshell holds 11-19% of the GPU. Not explained yet. Compare builds
+back to back only (PICKLE_SPEC_K=7 reproduces the old width rule).
+
 ## Engine matrix (tok/s; the table the user follows)
 
 🟢 = 97% or more of the column's best · 🟡 = 90–97% · 🔴 = below 90%. Bold = column best. Last row measured
-2026-12-05 21:27 on a439c74.
+2026-12-05 21:45–21:52 on 2a4c69c (four runs, mean).
 
 | Engine | Model | SVG | Code gen | Chat | Prose | Prefill |
 |---|---|---|---|---|---|---|
 | llama.cpp (internet) | Q4 GGUF | 🔴 ~175–250 | 🔴 ~175–250 | 🔴 ~140–180 | 🔴 ~140–180 | 🔴 ~4–6.4k |
 | Strata (internet) | GGUF | 🔴 ~280–450 | 🔴 ~280–450 | 🔴 ~250–350 | 🔴 ~250–350 | 🔴 ~1.1–2.1k |
-| Basalt | Stock | 🔴 953 | 🔴 792 | 🟡 467 | 🟡 401 | 🔴 17,346 |
-| Basalt | Kitani | 🔴 958 | 🔴 790 | 🔴 436 | 🟡 402 | 🔴 17,447 |
-| Basalt | OpenUncensored | 🔴 896 | 🔴 738 | 🔴 431 | 🟡 396 | 🔴 16,992 |
-| qwengine | satellitedown | 🟡 1,176 | 🔴 947 | 🟡 478 | 🟡 413 | 🔴 13,083 |
-| qwengine | Stock | 🔴 1,123 | 🟡 992 | 🟢 **501** | 🔴 305 | 🔴 12,687 |
-| qwengine | Kitani | 🟡 1,247 | 🟡 1,017 | 🟡 465 | 🔴 239 | 🔴 12,857 |
+| Basalt | Stock | 🔴 953 | 🔴 792 | 🔴 467 | 🔴 401 | 🟡 17,346 |
+| Basalt | Kitani | 🔴 958 | 🔴 790 | 🔴 436 | 🔴 402 | 🟡 17,447 |
+| Basalt | OpenUncensored | 🔴 896 | 🔴 738 | 🔴 431 | 🔴 396 | 🟡 16,992 |
+| qwengine | satellitedown | 🟡 1,176 | 🔴 947 | 🔴 478 | 🔴 413 | 🔴 13,083 |
+| qwengine | Stock | 🔴 1,123 | 🟡 992 | 🔴 501 | 🔴 305 | 🔴 12,687 |
+| qwengine | Kitani | 🟡 1,247 | 🟡 1,017 | 🔴 465 | 🔴 239 | 🔴 12,857 |
 | qwengine | OpenUncensored | 🟢 1,278 | 🟢 1,034 | 🔴 407 | 🔴 304 | 🔴 11,873 |
-| PickleEngine start | OpenUncensored | 🟢 **1,287** | 🟢 **1,054** | 🟡 460 | 🟡 406 | 🔴 14,889 |
-| **PickleEngine now (the desktop)** | OpenUncensored | 🟢 1,269 | 🟢 1,038 | 🟡 477 | 🟢 **429** | 🟢 **19,539** |
+| PickleEngine start | OpenUncensored | 🟢 **1,287** | 🟢 **1,054** | 🔴 460 | 🔴 406 | 🔴 14,889 |
+| **PickleEngine now (the desktop)** | OpenUncensored | 🟡 1,218 | 🟡 994 | 🟢 **574** | 🟢 **521** | 🟢 **18,751** |
 
 - The two "internet" rows are published numbers, not measured here.
 - Basalt and qwengine rows: the desktop, afternoon of 2026-12-05, same prompts and method as `bench/matrix_row.py`.
 - "PickleEngine start" was measured on aidator with `bench/bench.py`, so its SVG and code gen bests are not
   strictly comparable with the desktop rows.
+- The last row at 21:27, before the adaptive width: 1,269 / 1,038 / 477 / 429 / 19,539. The desktop measured
+  about 3% lower half an hour later for the old width rule too (control: 1,234 / 1,006 / 461 / 410 / 18,514),
+  which is why SVG, code gen and prefill read lower in this row.
 - To refresh the last row: `bench/matrix_row.py '{"OpenUncensored":"Qwen4-35B-A3B-OpenUncensored-NVFP4-qe"}'`
   (stops Fast Friend's server; `basalt-serve start` afterwards), then recolour every column against its best.
   The other rows are not re-measured (the user's choice: those engines have not changed).
