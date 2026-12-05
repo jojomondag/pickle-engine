@@ -9,6 +9,7 @@
 #include "qwengine/engine.h"
 
 #include "core/model_dims.h"
+#include "engine/conversation_cache.h"
 #include "engine/session.h"
 #include "engine/speculation.h"
 #include "model/runtime.h"
@@ -32,6 +33,7 @@
 #include <future>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string_view>
@@ -215,8 +217,10 @@ private:
     std::unique_ptr<model::StepRunner> runner_;
     std::unique_ptr<engine::SpeculationController> controller_;
     std::unique_ptr<engine::SessionStore> sessions_;
+    std::unique_ptr<engine::ConversationCache> conversations_;  // null when disabled
     text::PromptLookup lookup_;
     std::vector<std::int32_t> seq_;
+    std::size_t last_prompt_len_ = 0;  // prompt that started seq_
     RuntimeStats local_;
 };
 
@@ -335,6 +339,10 @@ void Engine::Impl::start_runtime() {
     controller_ = std::make_unique<engine::SpeculationController>(
         to_mode(options.speculative.backend), max_mtp, max_look);
     sessions_ = std::make_unique<engine::SessionStore>(options.snapshots);
+    if (options.conversation_cache_gib > 0.0) {
+        conversations_ = std::make_unique<engine::ConversationCache>(
+            static_cast<std::size_t>(options.conversation_cache_gib * double(1ull << 30)));
+    }
 
     const auto& ws = rt_->weights().stats();
     std::lock_guard lock(mu);
@@ -426,7 +434,8 @@ void Engine::Impl::publish_stats() {
     stats.waiting_requests      = waiting;
     stats.active_request        = is_active;
     memory.snapshot_occupied    = sessions_->occupied();
-    memory.host_pinned_bytes    = rt_->host_pinned_bytes() + sessions_->pinned_bytes();
+    memory.host_pinned_bytes    = rt_->host_pinned_bytes() + sessions_->pinned_bytes() +
+                               (conversations_ ? conversations_->held_bytes() : 0);
 }
 
 void Engine::Impl::process(RequestState& rq) {
@@ -483,7 +492,16 @@ void Engine::Impl::process(RequestState& rq) {
     // Session reuse.
     std::int32_t reused = 0;
     try {
-        if (rq.prompt.allow_prefix_reuse && rq.options.execution.allow_prefix_reuse) {
+        const bool allow_reuse =
+            rq.prompt.allow_prefix_reuse && rq.options.execution.allow_prefix_reuse;
+        std::optional<std::int32_t> restored;
+        if (conversations_) {
+            restored = conversations_->prepare(*rt_, *sessions_, seq_, prompt, allow_reuse,
+                                               last_prompt_len_);
+        }
+        if (restored) {
+            reused = *restored;
+        } else if (allow_reuse) {
             const std::size_t lcp = engine::common_prefix(seq_, prompt);
             reused                = sessions_->restore_best(*rt_, lcp, prompt.size());
         }
@@ -503,6 +521,7 @@ void Engine::Impl::process(RequestState& rq) {
         throw;
     }
     seq_.assign(prompt.begin(), prompt.end());
+    last_prompt_len_            = prompt.size();
     result.reused_prompt_tokens = static_cast<std::uint32_t>(reused);
     ++local_.requests;
     local_.reused_prompt_tokens += static_cast<std::uint64_t>(reused);
