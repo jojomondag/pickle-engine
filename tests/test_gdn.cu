@@ -94,12 +94,6 @@ void test_gdn_prefill_parity(std::int32_t T, unsigned seed) {
     const double st_rmse   = std::sqrt(st_err / st_ref);
     std::cout << "T=" << T << " seed=" << seed << "  core rel RMSE " << core_rmse
               << "  state rel RMSE " << st_rmse << "\n";
-    if (getenv("GDN_DEBUG")) {
-        for (int tk = 0; tk < 4 && tk < T; ++tk)
-            for (int v = 0; v < 4; ++v)
-                std::cout << "  core[" << tk << "][" << v << "] tc=" << bf16_to_f64(h_core_tc[tk * gdn_dims::kValueDim + v])
-                          << " fp=" << bf16_to_f64(h_core_fp[tk * gdn_dims::kValueDim + v]) << "\n";
-    }
     require(core_rmse < 5e-2, "GDN prefill: TC vs FP32 core relative RMSE too large");
     require(st_rmse < 1e-2, "GDN prefill: TC vs FP32 state relative RMSE too large");
 }
