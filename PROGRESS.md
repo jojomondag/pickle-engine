@@ -213,3 +213,11 @@ back to back only (PICKLE_SPEC_K=7 reproduces the old width rule).
 - To refresh the last row: `bench/matrix_row.py '{"OpenUncensored":"Qwen4-35B-A3B-OpenUncensored-NVFP4-qe"}'`
   (stops Fast Friend's server; `basalt-serve start` afterwards), then recolour every column against its best.
   The other rows are not re-measured (the user's choice: those engines have not changed).
+
+## Iteration 9 (in progress)
+Hypothesis: the decode step-time cliff at width 4->5 (aidator µs: 2950, 3150, 3380, 3600, **4090**, 4300,
+4475, 4720; the 4->5 increment +490 is >2x every other increment) is the main remaining lever for the two
+misses: SVG 1265 vs target 1278 and codegen 1037 vs 1034 (best-aidator.json, tag fp-gated). Both are
+decode-dominated and keep the FULL width 7 (acceptance ~71% / ~57%), so a cheaper wide step is a direct
+svg/codegen win. Find which stage of the verify step the cliff is in (per-stage profile at T=4 and T=5 on
+aidator), fix it, re-measure the shape, keep if svg/codegen improve >3% with nothing else >3% worse.
