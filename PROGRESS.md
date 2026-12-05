@@ -232,3 +232,12 @@ qsa_qkv_idx 178->202 (+24), qsa_oproj 85->103 (+17). The gr_down/gr_up/moe_up/mo
 smoothly with T (not the cliff). lm_head is flat (KSplit<40> tile). So the cliff = the C8 kernel doing
 8-token-tile work for T=5..7 (only T=8 fills the tile). Fix direction: give T=5..7 a schedule that does
 exactly T-token work (a TokenTile=5/6/7 SIMT schedule, or chunk T into 4+rest) instead of rounding up to 8.
+
+### Iteration 9: the cliff fix is the WRONG lever for SVG (width distribution)
+PICKLE_SPEC_STATS=1 on the svg prompt (aidator, 1500 tok): "T=4 n=1 | T=8 n=251 4667us acc 23 7 16 29 19 13 31 113".
+SVG verifies width 7 (T=8) in 251 of 252 rounds; the T=5 cliff is irrelevant to it. The acc array is a
+histogram of accepted-draft counts: 113/251 rounds (45%) accept all 7 drafts, total 1244 drafts + 251
+verified = 1495 tok, ~5.95 tok/round, acceptance 1244/(251*7) = 70.8%. So SVG = a T=8 step (4667 us) at
+~71% acceptance; to speed it up only a faster T=8 step or higher acceptance helps. The T=8 serialized
+breakdown's biggest stages: moe_up 663 us, gdn_qkvz 604, moe_down 479, gr_down 333x2, moe_shared 362,
+gdn_conv_rec_norm 338, lm_head 303. Next: look for a T=8 (decode-width) kernel win, not the T=5 cliff.
