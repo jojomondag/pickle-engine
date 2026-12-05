@@ -25,6 +25,16 @@ Each iteration:
 5. Append to PROGRESS.md: hypothesis, change, numbers before/after, kept or dropped, and the next idea.
    Also add durable findings to docs/RESEARCH.md.
 
+Second track (user request 2026-12-06): context beyond 256K. Read "Context beyond 256K" in docs/RESEARCH.md
+first; tools are in tools/ramkv/. Work it in this order, one hypothesis per iteration like the main track:
+(a) make block scoring/selection in indexer.cu faster and exact at depth (it costs +10% step time at 250K and
++39% at 500K; this also speeds up today's long sessions, so it counts for the primary target). Measure with
+`qwengine-profile --ctx 524288 --kv4 --pos <60000|250000|500000>`; keep only if selections stay bit-identical
+(compare QW_SEL_DUMP output before/after) and no greedy metric gets >3% worse.
+(b) then the RAM tier for old KV (design in RESEARCH.md), behind a flag, default off until it is bit-exact against
+the all-VRAM path at 250K and costs < 2% per step. (c) then a real-text quality check past 256K (plant facts
+early in a 400K+ prompt and ask for them). Alternate with the main track; do not drop the main track for this.
+
 Hard rule: this computer's GPU runs YOUR OWN model server (port 8090). Never stop it, never run qwengine-serve,
 profilers or other GPU programs here. EVERY GPU program runs on aidator, also tiny test kernels and
 layout dumps: `bench/on-aidator '<cmd>'` (syncs the repo there and runs it; `--file x.cu` copies a scratch file to

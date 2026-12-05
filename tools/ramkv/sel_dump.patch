@@ -1,0 +1,36 @@
+--- a/src/model/forward.cpp
++++ b/src/model/forward.cpp
+@@ -13,6 +13,9 @@
+ #include "model/step_kernels.h"
+ 
+ #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <vector>
+ #include <stdexcept>
+ 
+ namespace qwengine::model {
+@@ -262,6 +265,23 @@
+                               ws.score_ws_bytes, ws.selected, ws.counts, s);
+         if (prof_on) prof.mark_end(s, "qsa_indexer");
+     }
++    if (io.pass != Pass::Prefill) {
++        static std::FILE* sel_dump = [] {
++            const char* p = std::getenv("QW_SEL_DUMP");
++            return p ? std::fopen(p, "wb") : nullptr;
++        }();
++        if (sel_dump) {
++            CUDA_CHECK(cudaStreamSynchronize(s));
++            std::vector<int32_t> buf(std::size_t(3 + 2 * T + T * dims::kIndexerTopBlocks));
++            buf[0] = cache; buf[1] = T; buf[2] = int32_t(io.pass);
++            CUDA_CHECK(cudaMemcpy(buf.data() + 3, io.positions, std::size_t(T) * 4, cudaMemcpyDeviceToHost));
++            CUDA_CHECK(cudaMemcpy(buf.data() + 3 + T, ws.counts, std::size_t(T) * 4, cudaMemcpyDeviceToHost));
++            CUDA_CHECK(cudaMemcpy(buf.data() + 3 + 2 * T, ws.selected,
++                                  std::size_t(T) * dims::kIndexerTopBlocks * 4, cudaMemcpyDeviceToHost));
++            std::fwrite(buf.data(), 4, buf.size(), sel_dump);
++            std::fflush(sel_dump);
++        }
++    }
+     if (prof_on) prof.mark(s, "qsa_attn");
+     k::qsa_attention(st.kv, ws.q, ws.qkv, io.positions, ws.selected, ws.counts, T, ws.attn_ws,
+                      ws.attn_ws_bytes, ws.attn, s);

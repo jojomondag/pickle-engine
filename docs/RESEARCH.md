@@ -190,3 +190,46 @@ Not taken, with the reason:
   a quality option for the stock-abliterated model, no engine change; we serve a different checkpoint.
 Watch: `qwengine-watch` (user timer, daily) reviews new upstream/fork commits; reports in
 ~/.local/state/qwengine-watch/reports/.
+
+## Context beyond 256K: RAM tier for the KV cache, and what really limits it (2026-12-06, user request)
+
+The user runs Fast Friend at `--ctx 262144 --kv k8v8` and wants up to the model's 1,048,576 (config
+`max_position_embeddings`) by keeping old KV in host RAM (125 GB, ~84 free). Measured by Claude on both 5090s;
+raw output in `tools/ramkv/results-2026-12-06.txt`, tools in `tools/ramkv/`.
+
+Facts:
+- 10 QSA caches, 1032 B/token/layer at k8v8 -> 10.3 KB/token: 262K = 2.5 GiB (VRAM today), 1M = 9.6 GiB (does not
+  fit in VRAM next to the 26 GiB process). Block keys (64 B/token/layer) must stay in VRAM: 0.61 GiB at 1M.
+- The engine already runs at `--ctx 524288 --kv k8v4` entirely in VRAM (state 4.32 GiB): works, dummy tokens only.
+- A kernel can read mapped pinned host memory directly (`core/host_memory.h`, same as the PLE table) inside the
+  captured graph, no host round trip: 40-50 GB/s for 1 KiB chunks (2 MiB in 50 us vs 7 us from VRAM). Even a few
+  CTAs walking sequentially get 0.4-1.7 us per round. Writes to RAM: 37-40 GB/s. Pinning 12 GiB: 2.6 s once.
+- `attention.cu` reaches the cache only through `paged_kv_physical_page(p)` (identity today): the hook for a page
+  or block table.
+- Selections (two 190K-token coding prompts, 1500 new tokens, real settings, eager mode): 22-32% of selected blocks
+  are > 128K tokens back, only 16-22% within 2K; a layer's block set is 54-57% the same as the step before;
+  within a T-wide verify step the T queries share ~47% of their blocks. In 1500 tokens 54-66% of ALL old blocks
+  were selected at least once, so a recent-window-only design does not work and page-sized (64-token) caching
+  drags nearly everything into VRAM.
+- Simulated RAM tier, oldest 2/3 of the context "in RAM" (hot window 64K), cost at 45 GB/s per step (10 layers):
+  no cache 670-720 us mean; LRU of 4-token blocks 0.3 GiB: 44-68 us mean, 130-200 us p99; 1.3 GiB: 13-23 us mean,
+  50-100 us p99 (floor = first-touch blocks, 140-250 per step). So ~0.3-0.5% of a 4.2-4.7 ms step, bit-exact.
+  The hit rate at a real 1M (old region 6x larger) is an extrapolation.
+- THE REAL LIMIT is block scoring/selection, not RAM. `qwengine-profile` on aidator, T=8 step / `08_qsa_score_attn_x10`:
+  pos 60K 4193 / 391 us; 250K 4623 / 887 us (k8v8) and 4668 / 971 us (k8v4, ctx 524288); 500K 5829 / 2060 us.
+  Slope 2.6 us per 1K tokens below 256K, 4.5 us above (indexer.cu: "full radix-select fallback ... always when
+  nb > 65536"). Extrapolated 1M: ~8.0 ms per T=8 step (-42% speed). Cost follows the position, not the capacity.
+  This also costs today's sessions: +10% step time at 250K vs 60K (about +3% at the user's usual ~110K, interpolated).
+  Estimate (not measured): scoring reads 64 B/token/layer of keys, 121 MB per step at 190K blocks x 10 layers in
+  ~500 us = ~240 GB/s, far under the card's memory bandwidth, so an exact faster scorer should exist (FP8 keys,
+  better grid/threshold sampling, a non-fallback select above 65536 blocks).
+
+Proposed design (not built): newest ~128K tokens in VRAM as now; every completed 64-token page also written to a
+pinned mapped host region; per-layer block table + LRU block cache in VRAM (~1.3 GiB total); after top-k a
+parallel gather kernel copies missing blocks RAM -> cache inside the graph, then attention reads only VRAM.
+Prior art: Spin (arXiv 2604.26837) does nearly this; InfiniGen (OSDI 24) speculates and skips misses (not exact).
+
+How to re-measure: `git apply tools/ramkv/sel_dump.patch`, build, `python3 tools/ramkv/make_workloads.py`, run
+`qwengine --no-cuda-graph` with `QW_SEL_DUMP=out.bin` (see `tools/ramkv/run_all.sh`), then
+`uv run --with numpy python tools/ramkv/analyze_selections.py out.bin`. Step cost by depth:
+`qwengine-profile --ctx 524288 --kv4 --pos 500000 --iters 3` (flags added 2026-12-06). All on aidator.

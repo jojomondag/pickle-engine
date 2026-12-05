@@ -359,6 +359,9 @@ int main(int argc, char** argv) {
             else if (a == "--dflash-full-head") opt.dflash_use_draft_head = false;
             else if (a == "--pos" && i + 1 < argc) ctx_pos = std::stoi(argv[++i]);
             else if (a == "--iters" && i + 1 < argc) iters = std::stoi(argv[++i]);
+            else if (a == "--ctx" && i + 1 < argc) opt.max_context = std::uint32_t(std::stoul(argv[++i]));
+            else if (a == "--prefill-chunk" && i + 1 < argc) opt.prefill_chunk = std::uint32_t(std::stoul(argv[++i]));
+            else if (a == "--kv4") opt.kv = kernels::QsaKvFormat::K8V4;
             else if (a == "--no-mtp") opt.mtp = false;
             else if (a == "--widths" && i + 1 < argc) ++i;  // width list; parsed by the breakdown loop below
             else throw std::invalid_argument("unknown arg: " + std::string(a));

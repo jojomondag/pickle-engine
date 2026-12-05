@@ -1,0 +1,150 @@
+sel_a.bin: 565 steps, positions 189987..191485, mean T 4.88, T hist [0, 27, 2, 7, 382, 0, 0, 1, 146]
+  age of selected blocks (tokens back): <2K 15.9%, <8K 3.0%, <32K 11.6%, <64K 7.9%, <128K 29.1%, older 32.4%
+  step-to-step reuse of a layer's block set: mean 57.2%  p10 40.8%
+  unique blocks / (T x 512) within a step: mean 52.6%
+  --- cache unit: 4-token blocks ---
+  hot window 64K: cold units/step (10 layers) mean 7883 p99 13466 -> no cache 723 us mean, 1235 us p99; working set 845 MiB
+     LRU    81 MiB: miss units/step mean 2190.4 (2nd half 2363.8, p99   6353) ->  216.8 us mean,  582.7 us p99; hit 72.2%
+     LRU   322 MiB: miss units/step mean  696.1 (2nd half  742.2, p99   2181) ->   68.1 us mean,  200.1 us p99; hit 91.2%
+     LRU  1290 MiB: miss units/step mean  379.9 (2nd half  253.0, p99   1089) ->   23.2 us mean,   99.9 us p99; hit 95.2%
+     first-touch cold units/step: mean 379.9, 2nd half 253.0 -> 23.2 us
+  hot window 128K: cold units/step (10 layers) mean 4123 p99 8975 -> no cache 378 us mean, 823 us p99; working set 421 MiB
+     LRU    81 MiB: miss units/step mean  712.0 (2nd half  672.3, p99   2176) ->   61.7 us mean,  199.6 us p99; hit 82.7%
+     LRU   322 MiB: miss units/step mean  207.7 (2nd half  135.6, p99    741) ->   12.4 us mean,   68.0 us p99; hit 95.0%
+     LRU  1290 MiB: miss units/step mean  189.4 (2nd half   99.4, p99    540) ->    9.1 us mean,   49.5 us p99; hit 95.4%
+     first-touch cold units/step: mean 189.4, 2nd half 99.4 -> 9.1 us
+  hot window 192K: cold units/step (10 layers) mean 0 p99 0 -> no cache 0 us mean, 0 us p99; working set 0 MiB
+     LRU    81 MiB: miss units/step mean    0.0 (2nd half    0.0, p99      0) ->    0.0 us mean,    0.0 us p99; hit 100.0%
+     LRU   322 MiB: miss units/step mean    0.0 (2nd half    0.0, p99      0) ->    0.0 us mean,    0.0 us p99; hit 100.0%
+     LRU  1290 MiB: miss units/step mean    0.0 (2nd half    0.0, p99      0) ->    0.0 us mean,    0.0 us p99; hit 100.0%
+     first-touch cold units/step: mean 0.0, 2nd half 0.0 -> 0.0 us
+  --- cache unit: 64-token pages ---
+  hot window 64K: cold units/step (10 layers) mean 2958 p99 4959 -> no cache 4342 us mean, 7278 us p99; working set 1218 MiB
+     LRU    81 MiB: miss units/step mean 2920.9 (2nd half 2851.9, p99   4557) -> 4185.8 us mean, 6688.2 us p99; hit 1.3%
+     LRU   322 MiB: miss units/step mean  745.4 (2nd half  714.8, p99   2297) -> 1049.1 us mean, 3371.8 us p99; hit 74.8%
+     LRU  1290 MiB: miss units/step mean   34.2 (2nd half    4.4, p99     22) ->    6.5 us mean,   32.8 us p99; hit 98.8%
+     first-touch cold units/step: mean 34.2, 2nd half 4.4 -> 6.5 us
+  hot window 128K: cold units/step (10 layers) mean 1549 p99 2953 -> no cache 2274 us mean, 4334 us p99; working set 589 MiB
+     LRU    81 MiB: miss units/step mean 1330.1 (2nd half 1098.5, p99   2295) -> 1612.3 us mean, 3367.9 us p99; hit 14.1%
+     LRU   322 MiB: miss units/step mean  103.7 (2nd half   87.8, p99    301) ->  128.9 us mean,  442.3 us p99; hit 93.3%
+     LRU  1290 MiB: miss units/step mean   16.5 (2nd half    1.3, p99     10) ->    1.9 us mean,   14.9 us p99; hit 98.9%
+     first-touch cold units/step: mean 16.5, 2nd half 1.3 -> 1.9 us
+  hot window 192K: cold units/step (10 layers) mean 0 p99 0 -> no cache 0 us mean, 0 us p99; working set 0 MiB
+     LRU    81 MiB: miss units/step mean    0.0 (2nd half    0.0, p99      0) ->    0.0 us mean,    0.0 us p99; hit 100.0%
+     LRU   322 MiB: miss units/step mean    0.0 (2nd half    0.0, p99      0) ->    0.0 us mean,    0.0 us p99; hit 100.0%
+     LRU  1290 MiB: miss units/step mean    0.0 (2nd half    0.0, p99      0) ->    0.0 us mean,    0.0 us p99; hit 100.0%
+     first-touch cold units/step: mean 0.0, 2nd half 0.0 -> 0.0 us
+sel_b.bin: 566 steps, positions 190010..191508, mean T 4.85, T hist [0, 27, 1, 0, 393, 1, 0, 15, 129]
+  age of selected blocks (tokens back): <2K 21.7%, <8K 1.7%, <32K 9.2%, <64K 12.2%, <128K 33.3%, older 21.9%
+  step-to-step reuse of a layer's block set: mean 53.6%  p10 38.7%
+  unique blocks / (T x 512) within a step: mean 53.4%
+  --- cache unit: 4-token blocks ---
+  hot window 64K: cold units/step (10 layers) mean 7338 p99 13809 -> no cache 673 us mean, 1267 us p99; working set 686 MiB
+     LRU    81 MiB: miss units/step mean 2141.1 (2nd half 1905.7, p99   4562) ->  174.8 us mean,  418.5 us p99; hit 70.8%
+     LRU   322 MiB: miss units/step mean  572.4 (2nd half  482.4, p99   1441) ->   44.3 us mean,  132.1 us p99; hit 92.2%
+     LRU  1290 MiB: miss units/step mean  307.8 (2nd half  139.7, p99    538) ->   12.8 us mean,   49.3 us p99; hit 95.8%
+     first-touch cold units/step: mean 307.8, 2nd half 139.7 -> 12.8 us
+  hot window 128K: cold units/step (10 layers) mean 2743 p99 6693 -> no cache 252 us mean, 614 us p99; working set 295 MiB
+     LRU    81 MiB: miss units/step mean  367.6 (2nd half  274.3, p99   1071) ->   25.2 us mean,   98.2 us p99; hit 86.6%
+     LRU   322 MiB: miss units/step mean  132.3 (2nd half   55.7, p99    320) ->    5.1 us mean,   29.3 us p99; hit 95.2%
+     LRU  1290 MiB: miss units/step mean  132.3 (2nd half   55.5, p99    319) ->    5.1 us mean,   29.2 us p99; hit 95.2%
+     first-touch cold units/step: mean 132.3, 2nd half 55.5 -> 5.1 us
+  hot window 192K: cold units/step (10 layers) mean 0 p99 0 -> no cache 0 us mean, 0 us p99; working set 0 MiB
+     LRU    81 MiB: miss units/step mean    0.0 (2nd half    0.0, p99      0) ->    0.0 us mean,    0.0 us p99; hit 100.0%
+     LRU   322 MiB: miss units/step mean    0.0 (2nd half    0.0, p99      0) ->    0.0 us mean,    0.0 us p99; hit 100.0%
+     LRU  1290 MiB: miss units/step mean    0.0 (2nd half    0.0, p99      0) ->    0.0 us mean,    0.0 us p99; hit 100.0%
+     first-touch cold units/step: mean 0.0, 2nd half 0.0 -> 0.0 us
+  --- cache unit: 64-token pages ---
+  hot window 64K: cold units/step (10 layers) mean 2876 p99 4706 -> no cache 4221 us mean, 6907 us p99; working set 1163 MiB
+     LRU    81 MiB: miss units/step mean 2847.7 (2nd half 2693.6, p99   4107) -> 3953.5 us mean, 6027.8 us p99; hit 1.0%
+     LRU   322 MiB: miss units/step mean  676.7 (2nd half  601.2, p99   1569) ->  882.4 us mean, 2302.6 us p99; hit 76.5%
+     LRU  1290 MiB: miss units/step mean   32.6 (2nd half    3.7, p99     21) ->    5.4 us mean,   31.2 us p99; hit 98.9%
+     first-touch cold units/step: mean 32.6, 2nd half 3.7 -> 5.4 us
+  hot window 128K: cold units/step (10 layers) mean 1070 p99 2296 -> no cache 1571 us mean, 3370 us p99; working set 548 MiB
+     LRU    81 MiB: miss units/step mean  678.8 (2nd half  467.1, p99   1423) ->  685.5 us mean, 2089.2 us p99; hit 36.6%
+     LRU   322 MiB: miss units/step mean   52.7 (2nd half   38.1, p99    189) ->   56.0 us mean,  277.8 us p99; hit 95.1%
+     LRU  1290 MiB: miss units/step mean   15.4 (2nd half    2.0, p99     14) ->    2.9 us mean,   20.5 us p99; hit 98.6%
+     first-touch cold units/step: mean 15.4, 2nd half 2.0 -> 2.9 us
+  hot window 192K: cold units/step (10 layers) mean 0 p99 0 -> no cache 0 us mean, 0 us p99; working set 0 MiB
+     LRU    81 MiB: miss units/step mean    0.0 (2nd half    0.0, p99      0) ->    0.0 us mean,    0.0 us p99; hit 100.0%
+     LRU   322 MiB: miss units/step mean    0.0 (2nd half    0.0, p99      0) ->    0.0 us mean,    0.0 us p99; hit 100.0%
+     LRU  1290 MiB: miss units/step mean    0.0 (2nd half    0.0, p99      0) ->    0.0 us mean,    0.0 us p99; hit 100.0%
+     first-touch cold units/step: mean 0.0, 2nd half 0.0 -> 0.0 us
+== prof_k8v4_250000.txt
+[2026-12-06 00:36:45.315] [profile] [info] runtime ready in 2.4 s: dense 2.27 GiB, NVFP4 experts 16.88 GiB, state 4.32 GiB, workspace 1.57 GiB, PLE mmap 19.07 GiB, ctx 524288, chunk 4096, kv k8v4, dense fp8, mtp off, dflash2 0.49 GiB
+CUDA-graph T=1 decode: 3317.91 us/step (301.39 tok/s)
+CUDA-graph T=2 verify+DFlash2: 3430.47 us/step (291.50 steps/s)
+CUDA-graph T=3 verify+DFlash2: 3744.27 us/step (267.07 steps/s)
+CUDA-graph T=4 verify+DFlash2: 3684.29 us/step (271.42 steps/s)
+CUDA-graph T=5 verify+DFlash2: 4221.47 us/step (236.88 steps/s)
+CUDA-graph T=6 verify+DFlash2: 4327.64 us/step (231.07 steps/s)
+CUDA-graph T=7 verify+DFlash2: 4509.34 us/step (221.76 steps/s)
+CUDA-graph T=8 verify+DFlash2: 4667.77 us/step (214.23 steps/s)
+  06_qsa_qkv_idx_x10             193.2 us (  3.0%)
+  07_qsa_rope_kv_idxprep_x10     118.7 us (  1.8%)
+  08_qsa_score_attn_x10          970.6 us ( 15.1%)
+  09_qsa_oproj_x10                99.5 us (  1.5%)
+  21_df_conv_prep_x10             65.2 us (  1.0%)
+  SUM (serialized)              6442.0 us (155.2 steps/s)
+== prof_k8v4_500000.txt
+[2026-12-06 00:37:16.300] [profile] [info] runtime ready in 2.3 s: dense 2.27 GiB, NVFP4 experts 16.88 GiB, state 4.32 GiB, workspace 1.57 GiB, PLE mmap 19.07 GiB, ctx 524288, chunk 4096, kv k8v4, dense fp8, mtp off, dflash2 0.49 GiB
+CUDA-graph T=1 decode: 4566.68 us/step (218.98 tok/s)
+CUDA-graph T=2 verify+DFlash2: 4660.67 us/step (214.56 steps/s)
+CUDA-graph T=3 verify+DFlash2: 4818.59 us/step (207.53 steps/s)
+CUDA-graph T=4 verify+DFlash2: 4949.96 us/step (202.02 steps/s)
+CUDA-graph T=5 verify+DFlash2: 5366.62 us/step (186.34 steps/s)
+CUDA-graph T=6 verify+DFlash2: 5494.70 us/step (181.99 steps/s)
+CUDA-graph T=7 verify+DFlash2: 5665.29 us/step (176.51 steps/s)
+CUDA-graph T=8 verify+DFlash2: 5828.82 us/step (171.56 steps/s)
+  06_qsa_qkv_idx_x10             198.3 us (  2.6%)
+  07_qsa_rope_kv_idxprep_x10     119.0 us (  1.6%)
+  08_qsa_score_attn_x10         2060.1 us ( 27.5%)
+  09_qsa_oproj_x10               100.3 us (  1.3%)
+  21_df_conv_prep_x10             65.5 us (  0.9%)
+  SUM (serialized)              7492.7 us (133.5 steps/s)
+== prof_k8v8_250000.txt
+[2026-12-06 00:36:14.657] [profile] [info] runtime ready in 2.4 s: dense 2.27 GiB, NVFP4 experts 16.88 GiB, state 2.76 GiB, workspace 1.50 GiB, PLE mmap 19.07 GiB, ctx 262144, chunk 4096, kv k8v8, dense fp8, mtp off, dflash2 0.49 GiB
+CUDA-graph T=1 decode: 3347.68 us/step (298.71 tok/s)
+CUDA-graph T=2 verify+DFlash2: 3485.50 us/step (286.90 steps/s)
+CUDA-graph T=3 verify+DFlash2: 3702.06 us/step (270.12 steps/s)
+CUDA-graph T=4 verify+DFlash2: 3797.60 us/step (263.32 steps/s)
+CUDA-graph T=5 verify+DFlash2: 4185.26 us/step (238.93 steps/s)
+CUDA-graph T=6 verify+DFlash2: 4286.32 us/step (233.30 steps/s)
+CUDA-graph T=7 verify+DFlash2: 4475.64 us/step (223.43 steps/s)
+CUDA-graph T=8 verify+DFlash2: 4623.42 us/step (216.29 steps/s)
+  06_qsa_qkv_idx_x10             194.0 us (  3.1%)
+  07_qsa_rope_kv_idxprep_x10      96.9 us (  1.5%)
+  08_qsa_score_attn_x10          886.6 us ( 14.0%)
+  09_qsa_oproj_x10                99.6 us (  1.6%)
+  21_df_conv_prep_x10             63.9 us (  1.0%)
+  SUM (serialized)              6312.9 us (158.4 steps/s)
+== prof_k8v8_60000.txt
+[2026-12-06 00:36:04.404] [profile] [info] runtime ready in 2.4 s: dense 2.27 GiB, NVFP4 experts 16.88 GiB, state 2.76 GiB, workspace 1.50 GiB, PLE mmap 19.07 GiB, ctx 262144, chunk 4096, kv k8v8, dense fp8, mtp off, dflash2 0.49 GiB
+CUDA-graph T=1 decode: 3047.59 us/step (328.13 tok/s)
+CUDA-graph T=2 verify+DFlash2: 3118.72 us/step (320.64 steps/s)
+CUDA-graph T=3 verify+DFlash2: 3270.52 us/step (305.76 steps/s)
+CUDA-graph T=4 verify+DFlash2: 3369.67 us/step (296.77 steps/s)
+CUDA-graph T=5 verify+DFlash2: 3815.57 us/step (262.08 steps/s)
+CUDA-graph T=6 verify+DFlash2: 3922.10 us/step (254.97 steps/s)
+CUDA-graph T=7 verify+DFlash2: 4007.34 us/step (249.54 steps/s)
+CUDA-graph T=8 verify+DFlash2: 4193.44 us/step (238.47 steps/s)
+  06_qsa_qkv_idx_x10             193.1 us (  3.3%)
+  07_qsa_rope_kv_idxprep_x10      81.4 us (  1.4%)
+  08_qsa_score_attn_x10          390.8 us (  6.6%)
+  09_qsa_oproj_x10                99.9 us (  1.7%)
+  21_df_conv_prep_x10             64.3 us (  1.1%)
+  SUM (serialized)              5883.0 us (170.0 steps/s)
+== hostread_bench (desktop 5090)
+chunks=  2048 (   2.0 MiB): device     7.1 us | kernel reads mapped host     50.5 us (41.53 GB/s) | host gather 1 thread   199.0 us + memcpy    53.2 us (39.40 GB/s)
+chunks=  8192 (   8.0 MiB): device    12.4 us | kernel reads mapped host    168.9 us (49.67 GB/s) | host gather 1 thread   789.4 us + memcpy   163.2 us (51.39 GB/s)
+chunks= 16384 (  16.0 MiB): device    19.0 us | kernel reads mapped host    336.8 us (49.81 GB/s) | host gather 1 thread  1571.6 us + memcpy   315.9 us (53.11 GB/s)
+chunks= 65536 (  64.0 MiB): device    65.3 us | kernel reads mapped host   1573.3 us (42.65 GB/s) | host gather 1 thread  6280.1 us + memcpy  1210.5 us (55.44 GB/s)
+== hostwrite_bench
+cudaHostAlloc 12 GiB mapped pinned: 2.59 s
+first touch memset: 0.19 s
+sequential walk: 16 CTAs x  64 chunks (1.0 MiB): device    14.9 us | mapped host     36.8 us (0.58 us per round)
+sequential walk: 16 CTAs x 512 chunks (8.0 MiB): device    81.0 us | mapped host    217.6 us (0.42 us per round)
+sequential walk: 64 CTAs x  64 chunks (4.0 MiB): device    15.2 us | mapped host    110.6 us (1.73 us per round)
+sequential walk: 64 CTAs x 512 chunks (32.0 MiB): device   102.9 us | mapped host    842.7 us (1.65 us per round)
+write to RAM    16 MiB: kernel writes mapped host    443.1 us (37.9 GB/s) | cudaMemcpy D2H    423.4 us (39.6 GB/s)
+write to RAM    64 MiB: kernel writes mapped host   1809.5 us (37.1 GB/s) | cudaMemcpy D2H   1676.7 us (40.0 GB/s)
