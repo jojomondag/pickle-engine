@@ -490,9 +490,14 @@ constexpr int kNTH    = 256;      // threads of both TC kernels
 constexpr float kLog2E = 1.4426950408889634f;
 
 // q/k of one key head and chunk; shared by the key head's value heads (qh = h/2 -> two per key head).
+// FP32 (no BF16 rounding): 8 key blocks of [16 token][16 key], each square_index swizzled so the
+// recurrence kernel reads a [16][8] f32 A-tile with one ldmatrix.x4 (one float per register, as
+// Basalt's matrix_delta does for the solve/mqk). kt is the same k stored transposed ([16 key][16
+// token] per key tile) so the K^T Delta state update also reads a non-transposed A-tile.
 struct alignas(256) QkChunk {
-    __nv_bfloat16 q[kCK * kD];
-    __nv_bfloat16 k[kCK * kD];
+    float q[8 * kCK * kCK];
+    float k[8 * kCK * kCK];
+    float kt[8 * kCK * kCK];
 };
 // With G_i = sum_{t<=i} g_t and L_ij = beta_i exp(G_i - G_j) k_i.k_j (j < i):
 // solve = (I + L)^-1 diag(beta), mqk_ij = exp(G_i - G_j) q_i.k_j (j <= i).
@@ -503,7 +508,7 @@ struct alignas(256) Control {
     float suffix[kCK];  // exp(G_last - G_i)
     std::uint32_t pad[32];
 };
-static_assert(sizeof(QkChunk) == 8192 && sizeof(Control) == 2304, "TC packet sizes");
+static_assert(sizeof(QkChunk) == 24576 && sizeof(Control) == 2304, "TC packet sizes");
 
 __host__ __device__ constexpr int vector_index(int row, int col) {
     return row * kD + (col ^ (row * 8));
@@ -630,11 +635,20 @@ __global__ void __launch_bounds__(kNTH, 2)
 #pragma unroll
     for (int i = 0; i < 8; ++i) { qs = fmaf(q[i], q[i], qs); ks = fmaf(k[i], k[i], ks); }
     const float qi = rsqrtf(sum16(qs) + eps), ki = rsqrtf(sum16(ks) + eps);
+    // FP32 q/k into the square-block layout (block = col/16, key-within-block = col%16 + i); kt is
+    // the same k transposed ([16 key][16 token] per key tile).
+    const int block = col / 16;
+    const int kb    = col % 16;
 #pragma unroll
     for (int i = 0; i < 8; ++i) {
-        sm.qk.q[vector_index(row, col + i)] = __float2bfloat16_rn(q[i] * qi);
-        sm.qk.k[vector_index(row, col + i)] = __float2bfloat16_rn(k[i] * ki);
+        sm.qk.q[block * 256 + square_index(row, kb + i)] = q[i] * qi;
+        sm.qk.k[block * 256 + square_index(row, kb + i)] = k[i] * ki;
+        sm.qk.kt[block * 256 + square_index(kb + i, row)] = k[i] * ki;
     }
+    if (chunk == 0 && head == 0 && tid == 0)
+        for (int i = 0; i < 4; ++i)
+            std::printf("  prep qk.k[%d]=%f q[%d]=%f kt[%d]=%f\n", i, sm.qk.k[i], i, sm.qk.q[i], i,
+                        sm.qk.kt[i]);
     if (tid < 32) sm.control.pad[tid] = 0;
     if (tid < kCK) {
         const std::int64_t off = static_cast<std::int64_t>(start + tid) * kValueHeads + head;
@@ -651,23 +665,28 @@ __global__ void __launch_bounds__(kNTH, 2)
         sm.control.suffix[tid]    = ex2((last - g) * kLog2E);
     }
     __syncthreads();
-    // K K^T (warp 0) and Q K^T (warp 1) from the BF16 q/k the recurrence reads.
+    // K K^T (warp 0) and Q K^T (warp 1) from the FP32 q/k, TF32 MMA (m16n8k8): the A operand is a
+    // [16 token][8 key] f32 tile (ldmatrix.x4, one float per register), the B operand reads X[token][key]
+    // as scalars (B[key][token] = X[token][key]).
     if (tid < 64) {
-        const __nv_bfloat16* a = tid < 32 ? sm.qk.k : sm.qk.q;
+        const float* a = tid < 32 ? sm.qk.k : sm.qk.q;
         float acc[2][4]        = {};
 #pragma unroll
-        for (int off = 0; off < kD; off += 16) {
+        for (int kb = 0; kb < kD; kb += 8) {
+            const int block = kb / 16;
+            const int kw    = kb % 16;
             unsigned af[4];
             ldsm_x4(af[0], af[1], af[2], af[3],
-                    smem_addr(a + vector_index((lane & 7) + ((lane >> 3) & 1) * 8,
-                                               off + (lane >> 4) * 8)));
+                    smem_addr(a + block * 256 + square_index((lane & 7) + ((lane >> 3) & 1) * 8,
+                                                             kw + (lane >> 4) * 4)));
 #pragma unroll
             for (int n = 0; n < 2; ++n) {
-                unsigned b[2];
-                ldsm_x2(b[0], b[1], smem_addr(sm.qk.k +
-                                              vector_index(n * 8 + (lane & 7),
-                                                           off + ((lane >> 3) & 1) * 8)));
-                mma_bf16(acc[n], af[0], af[1], af[2], af[3], b[0], b[1]);
+                const int g = lane / 4, t = lane & 3;
+                const unsigned b0 = __float_as_uint(
+                    a[block * 256 + square_index(n * 8 + g, kw + 2 * t)]);
+                const unsigned b1 = __float_as_uint(
+                    a[block * 256 + square_index(n * 8 + g, kw + 2 * t + 1)]);
+                mma_tf32(acc[n], af[0], af[1], af[2], af[3], b0, b1);
             }
         }
 #pragma unroll
@@ -698,6 +717,11 @@ __global__ void __launch_bounds__(kNTH, 2)
     __syncthreads();
     sm.control.solve[square_index(row, tid & 15)] *= sm.beta[tid & 15];
     __syncthreads();
+    if (chunk == 0 && head == 0 && tid == 0)
+        std::printf("  prep solve[0][0..3]=%f %f %f %f  mqk[0][0..3]=%f %f %f %f\n",
+                    sm.control.solve[0], sm.control.solve[1], sm.control.solve[2],
+                    sm.control.solve[3], sm.control.mqk[0], sm.control.mqk[1], sm.control.mqk[2],
+                    sm.control.mqk[3]);
     const int chunks = (T + kCK - 1) / kCK;
     uint4* dst = reinterpret_cast<uint4*>(ctl_out +
                                           static_cast<std::int64_t>(head) * chunks + chunk);
@@ -725,7 +749,7 @@ struct alignas(256) ChunkShared {
     float snapshot[kD * kDV];  // the state at the chunk's start, [key][value]
     float delta[kCK * kDV];
 };
-static_assert(sizeof(ChunkShared) == 61952, "TC chunk shared size");
+static_assert(sizeof(ChunkShared) == 94720, "TC chunk shared size");
 
 __device__ __forceinline__ void load_stage(Stage& st, const __nv_bfloat16* __restrict__ h,
                                            const QkChunk* __restrict__ qk,
@@ -757,6 +781,16 @@ __device__ __forceinline__ void load_tf32_a(const __nv_bfloat16* p, int k, int l
     ldsm_x2(lo, hi, smem_addr(p + vector_index((lane & 7) + ((lane >> 3) & 1) * 8, k)));
     a[0] = lo << 16;      a[2] = lo & 0xffff0000u;
     a[1] = hi << 16;      a[3] = hi & 0xffff0000u;
+}
+// A operand of the TF32 MMA from the FP32 square blocks: a [16 token][8 key] f32 tile, one float per
+// register (ldmatrix.x4). k is the key (0..127): block = k/16, the 8 keys are k%16..k%16+7. Also used
+// for the transposed kt copy (then k is the token and the rows are the keys).
+__device__ __forceinline__ void load_fp32_a(const float* p, int k, int lane, unsigned (&a)[4]) {
+    const int block = k / 16;
+    const int kw    = k % 16;
+    ldsm_x4(a[0], a[1], a[2], a[3],
+            smem_addr(p + block * 256 + square_index((lane & 7) + ((lane >> 3) & 1) * 8,
+                                                     kw + (lane >> 4) * 4)));
 }
 __device__ __forceinline__ void load_bf16_a(const __nv_bfloat16* p, int k, int lane,
                                             unsigned (&a)[4]) {
@@ -853,16 +887,19 @@ __global__ void __launch_bounds__(kNTH, 2)
         __syncthreads();
         const Stage& sg = sm.stage[chunk & 1];
         const Control& p = sg.control;
+        if (chunk == 0 && head == 0 && blockIdx.y == 0 && tid == 0)
+            for (int i = 0; i < 4; ++i)
+                std::printf("  chunk qk.k[%d]=%f q[%d]=%f kt[%d]=%f\n", i, sg.qk.k[i], i, sg.qk.q[i],
+                            i, sg.qk.kt[i]);
         float hist[4] = {}, pred[4] = {};
-        // pred = K S and hist = Q S, both TF32 (the state is truncated to TF32, 10 mantissa bits,
-        // instead of rounded to BF16's 8; q/k stay the BF16 packet, widened exactly).
+        // pred = K S and hist = Q S, both TF32 from the FP32 q/k packet (no BF16 rounding).
 #pragma unroll
         for (int k = 0; k < kD; k += 16) {
             unsigned ka0[4], ka1[4], qa0[4], qa1[4];
-            load_tf32_a(sg.qk.k, k, lane, ka0);
-            load_tf32_a(sg.qk.k, k + 8, lane, ka1);
-            load_tf32_a(sg.qk.q, k, lane, qa0);
-            load_tf32_a(sg.qk.q, k + 8, lane, qa1);
+            load_fp32_a(sg.qk.k, k, lane, ka0);
+            load_fp32_a(sg.qk.k, k + 8, lane, ka1);
+            load_fp32_a(sg.qk.q, k, lane, qa0);
+            load_fp32_a(sg.qk.q, k + 8, lane, qa1);
             const int n = warp;
             const float b0 = sm.snapshot[value_index(k + 2 * t, n * 8 + g)];
             const float b1 = sm.snapshot[value_index(k + 2 * t + 1, n * 8 + g)];
@@ -873,6 +910,8 @@ __global__ void __launch_bounds__(kNTH, 2)
             mma_tf32(hist, qa0[0], qa0[1], qa0[2], qa0[3], __float_as_uint(b0), __float_as_uint(b1));
             mma_tf32(hist, qa1[0], qa1[1], qa1[2], qa1[3], __float_as_uint(b2), __float_as_uint(b3));
         }
+        if (chunk == 0 && head == 0 && blockIdx.y == 0 && warp == 0 && lane == 0)
+            std::printf("  hist(QS)[0][0]=%f pred(ks)[0][0]=%f\n", hist[0], pred[0]);
         {   // residual R = V - diag(prefix) K S
             const int r = lane / 4, c = warp * 8 + (lane & 3) * 2;
             const float2 v0 = bf16x2_bits_to_float2(
@@ -905,23 +944,24 @@ __global__ void __launch_bounds__(kNTH, 2)
             if (t0 + 8 < T) *reinterpret_cast<__nv_bfloat162*>(o + 8 * kValueDim) =
                 __floats2bfloat162_rn(hist[2] * scale, hist[3] * scale);
         }
-        // S = decay S + K^T diag(suffix) Delta; the state stays FP32, Delta goes to BF16 for this
-        // product only.
-        unsigned db[2];
-        {
-            const int c = warp * 8 + g;
-            db[0] = pack_bf16x2(p.suffix[2 * t] * sm.delta[value_index(2 * t, c)],
-                                p.suffix[2 * t + 1] * sm.delta[value_index(2 * t + 1, c)]);
-            db[1] = pack_bf16x2(p.suffix[2 * t + 8] * sm.delta[value_index(2 * t + 8, c)],
-                                p.suffix[2 * t + 9] * sm.delta[value_index(2 * t + 9, c)]);
-        }
+        // S = decay S + K^T diag(suffix) Delta; FP32 k^T (the transposed kt copy) and TF32 Delta.
+        const int c = warp * 8 + g;
+        const unsigned b0 = __float_as_uint(p.suffix[2 * t] * sm.delta[value_index(2 * t, c)]);
+        const unsigned b1 =
+            __float_as_uint(p.suffix[2 * t + 1] * sm.delta[value_index(2 * t + 1, c)]);
+        const unsigned b2 =
+            __float_as_uint(p.suffix[2 * t + 8] * sm.delta[value_index(2 * t + 8, c)]);
+        const unsigned b3 =
+            __float_as_uint(p.suffix[2 * t + 9] * sm.delta[value_index(2 * t + 9, c)]);
         const float decay = p.prefix[kCK - 1];
 #pragma unroll
         for (int m = 0; m < MT; ++m) {
             st[m][0] *= decay; st[m][1] *= decay; st[m][2] *= decay; st[m][3] *= decay;
-            unsigned af[4];
-            load_bf16_at(sg.qk.k, m * 16, lane, af);
-            mma_bf16(st[m], af[0], af[1], af[2], af[3], db[0], db[1]);
+            unsigned af0[4], af1[4];
+            load_fp32_a(sg.qk.kt + m * 256, 0, lane, af0);  // k^T[16 key][8 token], tokens 0..7
+            load_fp32_a(sg.qk.kt + m * 256, 8, lane, af1);  // tokens 8..15
+            mma_tf32(st[m], af0[0], af0[1], af0[2], af0[3], b0, b1);
+            mma_tf32(st[m], af1[0], af1[1], af1[2], af1[3], b2, b3);
         }
         __syncthreads();
         if (chunk + 2 < chunks)
