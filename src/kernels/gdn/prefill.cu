@@ -854,13 +854,15 @@ __global__ void __launch_bounds__(kNTH, 2)
         const Stage& sg = sm.stage[chunk & 1];
         const Control& p = sg.control;
         float hist[4] = {}, pred[4] = {};
-        // pred = K S (TF32), hist = Q S (BF16).
+        // pred = K S and hist = Q S, both TF32 (the state is truncated to TF32, 10 mantissa bits,
+        // instead of rounded to BF16's 8; q/k stay the BF16 packet, widened exactly).
 #pragma unroll
         for (int k = 0; k < kD; k += 16) {
-            unsigned ka0[4], ka1[4], qa[4];
+            unsigned ka0[4], ka1[4], qa0[4], qa1[4];
             load_tf32_a(sg.qk.k, k, lane, ka0);
             load_tf32_a(sg.qk.k, k + 8, lane, ka1);
-            load_bf16_a(sg.qk.q, k, lane, qa);
+            load_tf32_a(sg.qk.q, k, lane, qa0);
+            load_tf32_a(sg.qk.q, k + 8, lane, qa1);
             const int n = warp;
             const float b0 = sm.snapshot[value_index(k + 2 * t, n * 8 + g)];
             const float b1 = sm.snapshot[value_index(k + 2 * t + 1, n * 8 + g)];
@@ -868,7 +870,8 @@ __global__ void __launch_bounds__(kNTH, 2)
             const float b3 = sm.snapshot[value_index(k + 2 * t + 9, n * 8 + g)];
             mma_tf32(pred, ka0[0], ka0[1], ka0[2], ka0[3], __float_as_uint(b0), __float_as_uint(b1));
             mma_tf32(pred, ka1[0], ka1[1], ka1[2], ka1[3], __float_as_uint(b2), __float_as_uint(b3));
-            mma_bf16(hist, qa[0], qa[1], qa[2], qa[3], pack_bf16x2(b0, b1), pack_bf16x2(b2, b3));
+            mma_tf32(hist, qa0[0], qa0[1], qa0[2], qa0[3], __float_as_uint(b0), __float_as_uint(b1));
+            mma_tf32(hist, qa1[0], qa1[1], qa1[2], qa1[3], __float_as_uint(b2), __float_as_uint(b3));
         }
         {   // residual R = V - diag(prefix) K S
             const int r = lane / 4, c = warp * 8 + (lane & 3) * 2;

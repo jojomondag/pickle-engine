@@ -62,7 +62,7 @@ Branch: iter7-gdn-tc (from main @ 40fb62c).
 
 (Iteration 7 was interrupted at 19:04 when its window closed; branch iter7-gdn-tc holds its work so far.)
 
-## Iteration 8 (in progress)
+## Iteration 8 (dropped)
 Hypothesis (same as iteration 7, now implemented): `gdn_recur` = 17.7% of prefill is an FP32 scalar-FMA
 chunked scan (chunk 64, 256 CTAs, state tile in smem). Replace with Basalt's tensor-core design:
 CK=16 chunks, a `gdn_prepare` kernel (grid chunks x HV) building the L2-normalized BF16 q/k packet +
@@ -74,3 +74,33 @@ written BF16 to core (round before the out-norm, as today). FP32 scan kept behin
 for A/B; gdn_prefill_ex(..., bool fp32) for a parity test. Workspace = max(fp32, tc) so both fit.
 Expected: gdn_recur 17.7% -> ~5%, prefill 15250 -> ~17.3k. Risk: numerics -> spec acceptance (iter6's
 failure mode); mitigation = TF32 q/k / TF32 state products if it bites.
+
+Implemented on branch iter7-gdn-tc (commit 07c9740): gdn_prepare_tc_kernel + gdn_chunk_tc_kernel in
+src/kernels/gdn/prefill.cu, gdn_prefill_ex(..., bool fp32) in gdn.h, parity test tests/test_gdn.cu.
+Parity (TC vs FP32 scan, identical inputs): core rel RMSE 0.38-0.43%, state rel RMSE 0.23-0.31% — the
+q/k BF16 rounding dominates; far milder than iteration 6's FP4 (1-4.5%).
+
+Bench `iter8-gdn-tc` on aidator (vs results/best-aidator.json = iter4-normwarps):
+  prefill  15250 -> 17918  (+17.5%, TARGET 17447 MET — the biggest miss, fixed)
+  svg       1268 ->  1201  (-5.3%)
+  codegen   1040 ->   987  (-5.1%)
+  chat       474 ->   470  (-0.8%)
+  prose      427 ->   365  (-14.5%)
+  QA 20/20, code 5/5 (quality holds)
+Spec acceptance (long streaming runs): svg 71.5% -> 66.7%, codegen 57.3% -> 52.9%; prose drafts much
+less (6712 vs 9701 drafted) at a similar ~13% rate. The 0.4% core change reaches the DFlash2 draft
+through the prefill GR mix and the verify logits, exactly iteration 6's failure mode but milder.
+Mitigation tried: Q S -> TF32 (state truncated to 10 bits instead of BF16's 8) moved the core RMSE
+only 0.40% -> 0.35% — the q/k BF16 rounding is the dominant term, so the state products are not the
+lever. Full fix needs FP32 q/k (no BF16 rounding) = a QkChunk layout rewrite.
+
+DROPPED (rule: another metric >3% worse; same call as iteration 6). Branch iter7-gdn-tc kept (like
+iter6-moe-fp4) as the starting point. Note: by absolute shortfall iter8 is much closer to the goal
+(prefill was -2197, now +471; total shortfall 2234 -> 203) but by targets-met iter4 meets 2/5 and
+iter8 only 1/5, and the rule is explicit.
+
+Next idea (iteration 9): FP32-q/k TF32 tensor-core scan — store q/k in FP32 (square-block swizzle,
+ldmatrix.x4 one-float-per-register as Basalt's matrix_delta does for the solve) so the core RMSE drops
+~0.4% -> ~0.15%; if the spec acceptance recovers within 3% while prefill stays >= ~17k, the TC scan
+becomes a keeper. If not, the GDN prefill lever is a dead end and the next hypothesis attacks the
+decode (prose/svg/chat) or a non-GDN prefill lever (gr_read A8, out-projection GEMM).
