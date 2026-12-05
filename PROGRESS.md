@@ -59,3 +59,18 @@ GR/GEMM A8 path. Key facts: the DFlash2 draft eats the target's prefill taps (GR
 numerics reach acceptance through the draft context AND the verify logits; the gr_read A8 lever is
 a 4-line change (+3-5% prefill) kept for a later iteration; the FP4 MoE branch (iter6) stays.
 Branch: iter7-gdn-tc (from main @ 40fb62c).
+
+(Iteration 7 was interrupted at 19:04 when its window closed; branch iter7-gdn-tc holds its work so far.)
+
+## Iteration 8 (in progress)
+Hypothesis (same as iteration 7, now implemented): `gdn_recur` = 17.7% of prefill is an FP32 scalar-FMA
+chunked scan (chunk 64, 256 CTAs, state tile in smem). Replace with Basalt's tensor-core design:
+CK=16 chunks, a `gdn_prepare` kernel (grid chunks x HV) building the L2-normalized BF16 q/k packet +
+(I+L)^-1 diag(beta) WY solve + decayed q.k on m16n8k16 BF16 / m16n8k8 TF32 MMA, and a `gdn_chunk` kernel
+(64 CTAs = HV x S/DV) carrying the FP32 [key][value] state stripe in registers across all chunks with a
+2-deep cp.async pipeline. Adaptations: qh = head/2 (qwengine grouping, not Basalt's head%HK), state stays
+[head][v][k] globally (transposed into registers on load/store), conv_out is BF16 (In=bf16 only), output
+written BF16 to core (round before the out-norm, as today). FP32 scan kept behind PICKLE_GDN_SCAN=fp32
+for A/B; gdn_prefill_ex(..., bool fp32) for a parity test. Workspace = max(fp32, tc) so both fit.
+Expected: gdn_recur 17.7% -> ~5%, prefill 15250 -> ~17.3k. Risk: numerics -> spec acceptance (iter6's
+failure mode); mitigation = TF32 q/k / TF32 state products if it bites.
