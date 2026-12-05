@@ -29,11 +29,11 @@ for _ in $(seq 200); do
   curl -fs -m 3 http://127.0.0.1:$PORT/v1/models >/dev/null 2>&1 && break
   sleep 3
 done
-python3 - "$PORT" <<'PY'
+python3 - "$PORT" "${PICKLE_PROF_REPEATS:-400}" <<'PY'
 import json, sys, time, urllib.request
 PORT = sys.argv[1]
 FILLER = ("The history of the lighthouse goes back to ancient times, when fires were lit on hilltops to guide ships. "
-          "Later, towers were built with lamps and lenses that could be seen from far away. ") * 400
+          "Later, towers were built with lamps and lenses that could be seen from far away. ") * int(sys.argv[2])
 body = {"model": "qwen4-35b-a3b", "messages": [{"role": "user", "content": "Summarize this text in one sentence:\n\n" + FILLER}],
         "max_tokens": 30, "temperature": 0, "stream": True, "stream_options": {"include_usage": True}, "enable_thinking": False}
 r = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions", json.dumps(body).encode(),
