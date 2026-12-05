@@ -13,12 +13,13 @@ if [[ -n $PICKLE_HOST ]] && ! timeout 15 ssh -o BatchMode=yes "$PICKLE_HOST" tru
   echo "($PICKLE_HOST unreachable, benchmarking on this machine)"; PICKLE_HOST=
 fi
 if [[ -n ${PICKLE_HOST:-} ]]; then
-  rsync -a --delete --exclude build --exclude .git ./ "$PICKLE_HOST:Work/pickle-engine/" && \
+  rsync -a --delete --exclude build --exclude .git ./ "$PICKLE_HOST:${PICKLE_REMOTE_DIR:-Work/pickle-engine}/" && \
   fwd=$(env | grep -E '^PICKLE_' | grep -vE '^PICKLE_(HOST|BENCH)=' | tr '\n' ' ')   # engine switches (PICKLE_PDL, ...)
-  ssh "$PICKLE_HOST" "cd Work/pickle-engine && $fwd PICKLE_HOST= bench/pickle-bench $tag" ; rc=$?
-  rsync -a "$PICKLE_HOST:Work/pickle-engine/results/" results/; exit $rc
+  ssh "$PICKLE_HOST" "cd ${PICKLE_REMOTE_DIR:-Work/pickle-engine} && $fwd PICKLE_HOST= bench/pickle-bench $tag" ; rc=$?
+  rsync -a "$PICKLE_HOST:${PICKLE_REMOTE_DIR:-Work/pickle-engine}/results/" results/; exit $rc
 fi
 export PATH=/opt/cuda/bin:$PATH
+exec 9>"$HOME/.pickle-gpu.lock"; flock 9   # one GPU job at a time on this machine
 [[ -d build ]] || cmake --preset release -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc > results/build-$tag.log 2>&1
 if ! cmake --build build -j 16 >> results/build-$tag.log 2>&1; then echo "BUILD FAILED, last lines:"; grep -E "error|Error" results/build-$tag.log | head -n 20; exit 1; fi
 had_ff=0; curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null && had_ff=1
