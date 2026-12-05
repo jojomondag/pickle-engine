@@ -145,3 +145,8 @@ Also measured, no change made:
   0.5 ms per layer of fixed cost. This is the next lever for time to first token (PLAN step 3).
 - A turn whose answer does not re-tokenize to the generated ids resumes from the prompt-end snapshot and prefills
   the answer again (seen with plain OpenAI clients; pi's turns resumed at the generation end).
+
+Desktop, same script as the 20:4x row (pickle-engine-release, OpenUncensored, mean of two runs per prompt), two
+back-to-back benches at 21:27 on a439c74: svg 1269 / 1268, codegen 1036 / 1039, chat 477 / 477, prose 429 / 429,
+prefill 19519 / 19559, QA 20/20, code 5/5. The 20:4x row was 1197 / 916 / 461 / 408 / 19194: the first of the two
+runs per prompt used to pay the PLE page faults.
