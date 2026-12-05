@@ -184,6 +184,7 @@ ModelRuntime::~ModelRuntime() {
 }
 
 void ModelRuntime::reset_sequence() {
+    ++state_version_;
     CUDA_CHECK(cudaStreamSynchronize(stream_));
     state_->reset(stream_);
     const int32_t eos =
@@ -243,6 +244,7 @@ void ModelRuntime::sync_dflash_supplement(cudaStream_t s) {
 }
 
 uint32_t ModelRuntime::next_seq() {
+    ++state_version_;  // every first-token/decode/verify pass starts here
     ++seq_;
     if (seq_ == 0) seq_ = 1;
     return seq_;
@@ -253,6 +255,7 @@ void ModelRuntime::commit(std::span<const int32_t> tokens) {
         config_.eos_token_ids.empty() ? dims::kEosToken : config_.eos_token_ids.front();
     history_ = history_.advanced(tokens.data(), int(tokens.size()), eos);
     position_ += int32_t(tokens.size());
+    ++state_version_;
     note_dflash_tokens(tokens);
 }
 
@@ -282,6 +285,7 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
                                  const PrefillHooks* hooks) {
     Workspace& w     = ws();
     const int32_t p0 = position_;
+    ++state_version_;
 
     auto* stage = static_cast<int32_t*>(input_staging_->data());
     CUDA_CHECK(cudaStreamSynchronize(stream_));
@@ -392,15 +396,18 @@ void ModelRuntime::snapshot_to(void* host) const {
 }
 
 void ModelRuntime::restore_from(const void* host, int32_t position,
-                                const io::NgramHistory& history) {
+                                const io::NgramHistory& history, bool device_current) {
     if (position < 0 || position > options_.max_context) {
         throw std::out_of_range("snapshot position");
     }
     const auto* src = static_cast<const unsigned char*>(host);
     CUDA_CHECK(cudaStreamSynchronize(stream_));
-    for (const auto& r : state_->snapshot_regions()) {
-        CUDA_CHECK(cudaMemcpyAsync(r.data, src, r.bytes, cudaMemcpyHostToDevice, stream_));
-        src += (r.bytes + 255) / 256 * 256;
+    if (!(device_current && position == position_)) {
+        ++state_version_;
+        for (const auto& r : state_->snapshot_regions()) {
+            CUDA_CHECK(cudaMemcpyAsync(r.data, src, r.bytes, cudaMemcpyHostToDevice, stream_));
+            src += (r.bytes + 255) / 256 * 256;
+        }
     }
     const kernels::GdnStepControl control{0, 0, 0, 0};
     CUDA_CHECK(cudaMemcpyAsync(state_->gdn_control(), &control, sizeof(control),
@@ -469,6 +476,7 @@ void ModelRuntime::kv_prefix_to_host(int32_t tokens, std::span<void* const> chun
 
 void ModelRuntime::kv_prefix_from_host(int32_t tokens, int32_t stored_tokens,
                                        std::span<void* const> chunks, std::size_t chunk_bytes) {
+    ++state_version_;
     kv_prefix_copy(tokens, stored_tokens, chunks, chunk_bytes, false);
 }
 

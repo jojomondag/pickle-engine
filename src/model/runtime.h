@@ -110,7 +110,15 @@ public:
     // Session snapshots (GDN recurrent + conv, PLE conv, indexer raw-key rings).
     [[nodiscard]] std::size_t snapshot_bytes() const;
     void snapshot_to(void* host) const;
-    void restore_from(const void* host, int32_t position, const io::NgramHistory& history);
+    // `device_current`: the snapshot was taken at the current state_version(), so the device
+    // already holds exactly these bytes and the copy back is skipped.
+    void restore_from(const void* host, int32_t position, const io::NgramHistory& history,
+                      bool device_current = false);
+
+    // Changes whenever the sequence state on the device may have changed: reset, prefill, any
+    // first-token/decode/verify pass, restore. A snapshot taken at version v equals the device
+    // state for as long as state_version() == v.
+    [[nodiscard]] uint64_t state_version() const noexcept { return state_version_; }
 
     // Conversation cache: the position-addressed KV/indexer rows of positions < tokens (rounded
     // up to whole 64-token pages), packed plane after plane into host chunks of chunk_bytes each
@@ -148,6 +156,7 @@ private:
     int32_t position_  = 0;
     int32_t last_rows_ = 0;
     uint32_t seq_      = 0;
+    uint64_t state_version_ = 1;
 
     // Host tracking for DFlash2 per-sequence supplement (only active when draft_head is built).
     std::vector<uint8_t> dflash_in_draft_vocab_;

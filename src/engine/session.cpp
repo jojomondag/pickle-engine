@@ -81,8 +81,36 @@ std::int32_t SessionStore::restore_best(model::ModelRuntime& rt, std::size_t lcp
     if (!index) return 0;
     Entry& entry   = entries_[*index];
     entry.last_use = ++clock_;
-    rt.restore_from(entry.buffer->data(), entry.position, entry.history);
+    // The usual case in a conversation: the prompt continues exactly where the last answer
+    // ended, the device still holds that state, and the copy back from host is skipped.
+    const bool device_current =
+        entry.state_version == rt.state_version() && entry.position == rt.position();
+    rt.restore_from(entry.buffer->data(), entry.position, entry.history, device_current);
+    entry.state_version = rt.state_version();
     return entry.position;
+}
+
+std::size_t SessionStore::eviction_victim() const {
+    std::vector<std::size_t> boundaries;
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+        if (entries_[i].position % kSnapshotInterval == 0) boundaries.push_back(i);
+    }
+    std::sort(boundaries.begin(), boundaries.end(), [this](std::size_t a, std::size_t b) {
+        return entries_[a].position < entries_[b].position;
+    });
+    boundaries.resize(std::min<std::size_t>(boundaries.size(), slots_ / 2));
+    std::size_t victim = entries_.size();
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+        if (std::find(boundaries.begin(), boundaries.end(), i) != boundaries.end()) continue;
+        if (victim == entries_.size() || entries_[i].last_use < entries_[victim].last_use) {
+            victim = i;
+        }
+    }
+    if (victim != entries_.size()) return victim;
+    return static_cast<std::size_t>(
+        std::min_element(entries_.begin(), entries_.end(),
+                         [](const Entry& a, const Entry& b) { return a.last_use < b.last_use; }) -
+        entries_.begin());
 }
 
 bool SessionStore::take(model::ModelRuntime& rt) {
@@ -92,6 +120,12 @@ bool SessionStore::take(model::ModelRuntime& rt) {
     Entry* target = nullptr;
     for (Entry& e : entries_) {
         if (e.position == position) target = &e;
+    }
+    if (target != nullptr && target->state_version == rt.state_version()) {
+        // Same position and nothing ran since: the buffer already holds this state (a
+        // generation that ended on its first token).
+        target->last_use = ++clock_;
+        return true;
     }
     if (target == nullptr) {
         if (entries_.size() < slots_) {
@@ -110,16 +144,14 @@ bool SessionStore::take(model::ModelRuntime& rt) {
             entries_.push_back(Entry{.buffer = std::move(buffer)});
             target = &entries_.back();
         } else {
-            target = &*std::min_element(entries_.begin(), entries_.end(),
-                                        [](const Entry& a, const Entry& b) {
-                                            return a.last_use < b.last_use;
-                                        });
+            target = &entries_[eviction_victim()];
         }
     }
     rt.snapshot_to(target->buffer->data());
-    target->position = position;
-    target->history  = rt.ngram_history();
-    target->last_use = ++clock_;
+    target->position      = position;
+    target->history       = rt.ngram_history();
+    target->last_use      = ++clock_;
+    target->state_version = rt.state_version();
     return true;
 }
 

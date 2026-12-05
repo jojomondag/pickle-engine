@@ -51,6 +51,9 @@ public:
         std::int32_t position = 0;
         io::NgramHistory history{};
         std::uint64_t last_use = 0;
+        // ModelRuntime::state_version() when the device last equalled this snapshot (taken or
+        // restored). While the runtime is still at that version, restoring it needs no copy.
+        std::uint64_t state_version = 0;
         std::unique_ptr<PinnedHostBuffer> buffer;
     };
 
@@ -59,8 +62,8 @@ public:
     std::int32_t restore_best(model::ModelRuntime& rt, std::size_t lcp, std::size_t prompt_len);
 
     // Snapshots the runtime at rt.position() (> 0). Replaces a snapshot at the same position;
-    // otherwise uses a free slot (pinned buffer allocated lazily) or evicts the least recently
-    // used one. Returns false when no pinned buffer could be allocated.
+    // otherwise uses a free slot (pinned buffer allocated lazily) or evicts one (see
+    // eviction_victim). Returns false when no pinned buffer could be allocated.
     bool take(model::ModelRuntime& rt);
 
     // Drops snapshots with position > `position` (their state is past a divergence point).
@@ -88,6 +91,12 @@ public:
     [[nodiscard]] std::size_t pinned_bytes() const noexcept;
 
 private:
+    // The snapshot to overwrite when every slot is in use: the least recently used one, sparing
+    // the lowest chunk-boundary snapshots (up to half of the slots). A new conversation, or a
+    // compacted one, that keeps the same system prompt and tools resumes from those; the turn
+    // snapshots of a long session would otherwise push them all out.
+    [[nodiscard]] std::size_t eviction_victim() const;
+
     std::uint32_t slots_;
     std::uint64_t clock_ = 0;
     std::vector<Entry> entries_;
