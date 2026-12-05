@@ -303,3 +303,22 @@ Durable finding -> docs/RESEARCH.md: gr_down FuseRows is a WASH for SVG (it over
 Next (iteration 11): lm_head screened 2-bit proxy head (council's #1, low risk): screen the 248320-vocab, full
 precision only for top-20, ~-190 us on the T=8 step, exact for top-20 so no acceptance trap. If it clears
 SVG>=1278 the goal is met; else moe_down TILE 16->8 (-120..150 us).
+
+## Overnight goal reframed (fable recommendation, 2026-12-06)
+The user asked whether "fastest" tonight = the benchmark numbers or real-use feel. Fable's verdict: REAL-USE FEEL,
+bench as guardrail only.
+- The bench goal is essentially met (aidator SVG 1273/1278, codegen 1053 over target); iterations 9-10 were both
+  bench-neutral. The desktop misses (1245/1028) are mostly quickshell noise (a row reads up to 15% low).
+- What drags is DECODE, not TTFT: follow-up turns start in 17 ms (snapshots); a 1-2k-token thinking answer at
+  ~600-700 tok/s is 1.5-3 s every turn — that is the wait. Short-prompt TTFT (~20-50 ms/turn) is imperceptible,
+  so drop it as a priority even though PROGRESS.md flagged it.
+- Tonight's levers, in order: (1) decode under Fast Friend's REAL settings (sampling + thinking) — add those
+  workloads to bench/pickle-bench as the keep criterion; then the lm_head screened 2-bit head (~-190 us on the
+  T=8 step, exact for top-20, helps chat/prose too) and per-round draft confidence for the verify width.
+  (2) cache-miss TTFT: fix the re-tokenise mismatch so turns resume at the generation end instead of
+  re-prefilling the whole answer.
+- Keep rule: real-settings decode improves AND no greedy metric >3% worse. Prefer exact levers (numerics changes
+  quietly cut draft acceptance — iteration 6 lost 9.6% on codegen that way). Draft acceptance itself is NOT a
+  lever tonight (no case for a drafter fine-tune; prose is hard for DFlash2 on either model).
+- Outside the loop: quickshell's GPU steal (up to 15% on the desktop) is the biggest single feel item and is
+  still undiagnosed; the loop cannot run GPU programs on the desktop to fix it.

@@ -3,10 +3,15 @@
 PickleEngine (this repo, started from qwengine) must become the fastest Qwen4-35B-A3B engine on the RTX 5090
 on EVERY metric at once: SVG >= 1278, code gen >= 1034, chat >= 501, prose >= 413, prefill >= 17447 tok/s,
 while keeping quality (QA >= 19/20, code >= 4/5) and greedy output correctness. Targets: docs/RESEARCH.md.
+The greedy bench is the GUARDRAIL, not the prize: the user feels decode under Fast Friend's real settings
+(sampling + thinking, ~600-730 tok/s, not the greedy 1028), and the desktop "misses" are mostly quickshell
+noise. Primary target = real-settings decode; keep a change only if it improves that with no greedy metric >3% worse.
 
 Each iteration:
 1. Read docs/RESEARCH.md, PROGRESS.md and results/best.json. Pick ONE concrete hypothesis for the weakest metric
-   (SVG and code gen are the remaining misses; chat, prose and prefill already meet target). Research it: read the relevant code in this repo and in the reference engines
+   (the greedy bench is essentially met - aidator SVG 1273/1278, codegen over target; the desktop misses are
+   mostly quickshell noise. Aim at decode under sampling+thinking, the way Fast Friend actually runs; the greedy
+   bench is the guardrail). Research it: read the relevant code in this repo and in the reference engines
    (Basalt ~/Work/basalt-test/src, Strata and llama.cpp checkouts in ~/Work/engine-refs), use FREE DeepSeek help
    first and generously: several deepseek_agent calls in parallel (they read files and run commands) and deepseek_swarm
    for many text tasks (accounts ["personal","teacher"]). Claude/Fable cost the user money: at most ONE claude_agent or
