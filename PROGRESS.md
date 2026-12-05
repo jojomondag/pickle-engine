@@ -104,3 +104,13 @@ ldmatrix.x4 one-float-per-register as Basalt's matrix_delta does for the solve) 
 ~0.4% -> ~0.15%; if the spec acceptance recovers within 3% while prefill stays >= ~17k, the TC scan
 becomes a keeper. If not, the GDN prefill lever is a dead end and the next hypothesis attacks the
 decode (prose/svg/chat) or a non-GDN prefill lever (gr_read A8, out-projection GEMM).
+
+## Fast prefill for long chunks (manual, 2026-12-05, kept)
+Merged iter6 (NVFP4 x NVFP4 MoE prefill) + iter8 (tensor-core GDN scan) and gated both on the chunk length
+(src/kernels/fast_prefill.h, PICKLE_FAST_PREFILL_MIN, default 2048). New bench workload `longcode` (codegen after ~4k
+tokens of context). aidator, same build, three settings:
+| setting | svg | codegen | longcode | chat | prose | prefill |
+| exact (-1) | 1268 | 1039 | 906 | 474 | 391 | 15254 |
+| gated 2048 | 1265 | 1037 | 988 | 474 | 424 | 20184 |
+| always (0) | 1140 | 990 | 989 | 462 | 431 | 20200 |
+Gated keeps short-prompt decode exact and gives +32% prefill and +9% decode after a long prompt. Merged to main.
