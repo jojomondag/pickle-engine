@@ -30,3 +30,6 @@ BF16 and run through m16n8k16 BF16 MMA; switch to W4A4 FP4 tensor cores like Bas
 (2) `gdn_recur` = 17.7%: FP32 scalar-FMA chunked scan, 236 MB workspace; tensor-core scan like Basalt gdn_prompt.cu
 (expected ~13% but changes numerics, needs a parity check). (3) `gr_read` = 11%: GR GEMMs at 65-69% of peak, try A8.
 Do moe_experts first (biggest, most contained).
+
+## Iteration 5 (ran out of context)
+Worked on the MoE experts W4A4 FP4 tensor-core idea but the session hit the 131k context limit before writing results (nothing committed). The window is now 256k and pi compacts earlier. Next: redo the MoE FP4 prefill attempt in smaller steps, writing PROGRESS notes as you go.

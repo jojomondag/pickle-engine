@@ -25,4 +25,8 @@ profilers or other GPU programs here. Every GPU experiment (profiling, test serv
 `ssh aidator1 '...'` (repo synced by bench/pickle-bench into ~/Work/pickle-engine there, checkpoints in
 ~/Work/basalt-test/ckpt). Only bench/pickle-bench may touch the local GPU.
 
+Context is limited: early in the iteration append '## Iteration N (in progress)' with your hypothesis to PROGRESS.md,
+and update it after each milestone (commit hashes, numbers), so nothing is lost if the session ends. Read big files in
+parts or let a deepseek_agent read them and report only what matters.
+
 Never write RALPH: DONE. The user stops the loop with `touch .ralph/stop`.
