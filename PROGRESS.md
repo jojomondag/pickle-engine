@@ -150,3 +150,30 @@ Desktop, same script as the 20:4x row (pickle-engine-release, OpenUncensored, me
 back-to-back benches at 21:27 on a439c74: svg 1269 / 1268, codegen 1036 / 1039, chat 477 / 477, prose 429 / 429,
 prefill 19519 / 19559, QA 20/20, code 5/5. The 20:4x row was 1197 / 916 / 461 / 408 / 19194: the first of the two
 runs per prompt used to pay the PLE page faults.
+
+## Engine matrix (tok/s; the table the user follows)
+
+🟢 = 97% or more of the column's best · 🟡 = 90–97% · 🔴 = below 90%. Bold = column best. Last row measured
+2026-12-05 21:27 on a439c74.
+
+| Engine | Model | SVG | Code gen | Chat | Prose | Prefill |
+|---|---|---|---|---|---|---|
+| llama.cpp (internet) | Q4 GGUF | 🔴 ~175–250 | 🔴 ~175–250 | 🔴 ~140–180 | 🔴 ~140–180 | 🔴 ~4–6.4k |
+| Strata (internet) | GGUF | 🔴 ~280–450 | 🔴 ~280–450 | 🔴 ~250–350 | 🔴 ~250–350 | 🔴 ~1.1–2.1k |
+| Basalt | Stock | 🔴 953 | 🔴 792 | 🟡 467 | 🟡 401 | 🔴 17,346 |
+| Basalt | Kitani | 🔴 958 | 🔴 790 | 🔴 436 | 🟡 402 | 🔴 17,447 |
+| Basalt | OpenUncensored | 🔴 896 | 🔴 738 | 🔴 431 | 🟡 396 | 🔴 16,992 |
+| qwengine | satellitedown | 🟡 1,176 | 🔴 947 | 🟡 478 | 🟡 413 | 🔴 13,083 |
+| qwengine | Stock | 🔴 1,123 | 🟡 992 | 🟢 **501** | 🔴 305 | 🔴 12,687 |
+| qwengine | Kitani | 🟡 1,247 | 🟡 1,017 | 🟡 465 | 🔴 239 | 🔴 12,857 |
+| qwengine | OpenUncensored | 🟢 1,278 | 🟢 1,034 | 🔴 407 | 🔴 304 | 🔴 11,873 |
+| PickleEngine start | OpenUncensored | 🟢 **1,287** | 🟢 **1,054** | 🟡 460 | 🟡 406 | 🔴 14,889 |
+| **PickleEngine now (the desktop)** | OpenUncensored | 🟢 1,269 | 🟢 1,038 | 🟡 477 | 🟢 **429** | 🟢 **19,539** |
+
+- The two "internet" rows are published numbers, not measured here.
+- Basalt and qwengine rows: the desktop, afternoon of 2026-12-05, same prompts and method as `bench/matrix_row.py`.
+- "PickleEngine start" was measured on aidator with `bench/bench.py`, so its SVG and code gen bests are not
+  strictly comparable with the desktop rows.
+- To refresh the last row: `bench/matrix_row.py '{"OpenUncensored":"Qwen4-35B-A3B-OpenUncensored-NVFP4-qe"}'`
+  (stops Fast Friend's server; `basalt-serve start` afterwards), then recolour every column against its best.
+  The other rows are not re-measured (the user's choice: those engines have not changed).
