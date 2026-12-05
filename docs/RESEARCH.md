@@ -167,12 +167,14 @@ Taken (merged to main), from upstream 23473b2:
   +27-45% on short sampled decode; on aidator it is bench-neutral (svg 1272, codegen 1053, chat 614, prose 547,
   prefill 20061 vs best 1273/1053/615/548/20163), and the bench does run the sampled kernel (see next point).
 - warmup_graphs: graphs for both sets and all widths captured at startup, not inside the first request.
-Held back on branch greedy-exact (one commit, a decision not a defect):
-- exact greedy: an explicit temperature 0 inherits the non-thinking presence_penalty 1.5, so "greedy" is a
-  penalised argmax and never uses the raw-greedy graphs. bench.py sends temperature 0, so the fix changes what
-  every bench prompt generates: svg 1272 -> 1206 (-5.2%), codegen 1053 -> 1022 (-2.9%), longcode 1003 -> 1056,
-  chat 614 -> 655 (+6.7%), prose 547 -> 592 (+8.2%), QA 20/20, code 5/5. Fast Friend (temperature 0.7) is not
-  affected either way. Merging it moves the loop's baselines, so re-baseline best-*.json in the same step.
+- exact greedy (merged second, on purpose): an explicit temperature 0 inherited the non-thinking
+  presence_penalty 1.5, so "greedy" was a penalised argmax and never used the raw-greedy graphs. bench.py sends
+  temperature 0, so the fix changes what every bench prompt generates: svg 1272 -> 1206 (-5.2%), codegen
+  1053 -> 1022 (-2.9%), longcode 1003 -> 1056, chat 614 -> 655 (+6.7%), prose 547 -> 592 (+8.2%), QA 20/20,
+  code 5/5. This is a different output, not a slower engine, so it is not a >3% regression in the loop's sense:
+  results/best-aidator.json was re-baselined to these numbers (tag upstream-sync). results/best.json (desktop)
+  is from before the fix: re-measure it before comparing greedy numbers on the desktop. Fast Friend
+  (temperature 0.7) is not affected.
 Not taken, with the reason:
 - PLE in VRAM (23473b2): needs ~21 GiB free after the weights; a 32 GB card has ~11. Its parallel host gather
   is ~1% prefill; the cold-prefill win is page faults, which the prefault thread already fixed.
