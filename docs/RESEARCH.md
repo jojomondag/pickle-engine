@@ -67,5 +67,8 @@ moe ~1980 us (experts ~1642, shared ~197, router ~102). Chunk size is NOT the ga
 (src/dense/internal.hpp:31). The gap is in the kernels.
 
 Landed (iteration 4): kNormWarps 1->16 in src/kernels/gdn/norm.cu. prefill 14889 -> 15250 (+2.4%), prose 406 -> 427,
-chat 460 -> 474. Basalt reference paths: src/dense/forward.cpp (chunk_gdn ~608, moe_apply ~336),
+chat 460 -> 474. The gdn_out mark split (gdn_out_norm vs gdn_out_gemm, verified with the profiler on aidator) shows
+the norm is now ~43 us/layer-chunk (~0.5% of prefill) while the out-projection GEMM is ~498 us (~5.4%): the GEMM, not
+the norm, is the remaining gdn_out cost, so a future gdn_out pass should target the dense out-projection.
+Basalt reference paths: src/dense/forward.cpp (chunk_gdn ~608, moe_apply ~336),
 src/kernels/cuda/gdn_prompt.cu, src/models/qwen4exp/prefill/gdn.cpp, include/basalt/kernels/gdn_prompt.hpp.
