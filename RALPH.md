@@ -7,8 +7,10 @@ while keeping quality (QA >= 19/20, code >= 4/5) and greedy output correctness. 
 Each iteration:
 1. Read docs/RESEARCH.md, PROGRESS.md and results/best.json. Pick ONE concrete hypothesis for the weakest metric
    (prefill and prose first). Research it: read the relevant code in this repo and in the reference engines
-   (Basalt ~/Work/basalt-test/src, Strata and llama.cpp checkouts in ~/Work/engine-refs), use deepseek_swarm to
-   summarize many files in parallel (accounts ["personal","teacher"]), fable_plan / claude_agent for hard CUDA design.
+   (Basalt ~/Work/basalt-test/src, Strata and llama.cpp checkouts in ~/Work/engine-refs), use FREE DeepSeek help
+   first and generously: several deepseek_agent calls in parallel (they read files and run commands) and deepseek_swarm
+   for many text tasks (accounts ["personal","teacher"]). Claude/Fable cost the user money: at most ONE claude_agent or
+   fable_plan call per iteration, only for hard CUDA design or verification that DeepSeek agents could not do.
 2. Implement it on a git branch. Keep changes small and correct.
 3. Measure with `bench/pickle-bench <short-tag>` (bash timeout 2400 s). It builds and benchmarks on aidator, the second
    RTX 5090 (ssh aidator1), and compares with results/best-aidator.json; if aidator is unreachable it runs here and
