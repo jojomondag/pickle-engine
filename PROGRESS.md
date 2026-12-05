@@ -30,3 +30,19 @@ BF16 and run through m16n8k16 BF16 MMA; switch to W4A4 FP4 tensor cores like Bas
 (2) `gdn_recur` = 17.7%: FP32 scalar-FMA chunked scan, 236 MB workspace; tensor-core scan like Basalt gdn_prompt.cu
 (expected ~13% but changes numerics, needs a parity check). (3) `gr_read` = 11%: GR GEMMs at 65-69% of peak, try A8.
 Do moe_experts first (biggest, most contained).
+
+## Iteration 7 (in progress)
+Hypothesis: `gdn_recur` = 17.7% of prefill is an FP32 scalar-FMA chunked scan (236 MB workspace,
+src/kernels/gdn/prefill.cu). Basalt's gdn_prompt.cu runs the same delta rule on tensor cores
+(16-token chunks, register-resident state, TF32/BF16 MMA) and its whole prefill is 17.4k tok/s.
+Replace the scan with a tensor-core version adapted from Basalt (HV=32 value heads, HK=16, S=128,
+CK=16, DV=64, state kept FP32 in registers, global state layout [head][v][k] unchanged -> transpose
+inside the CTA). Keep the FP32 scan behind PICKLE_GDN_SCAN=fp32 for A/B and a parity check.
+Expected: gdn_recur 17.7% -> 3-5%, prefill 15250 -> ~17.3-17.7k (target 17447). Risk: the numerics
+change (~1e-3 relative on the GDN state) feeds the verifier, the same failure mode that killed
+iteration 6; mitigation if it bites = TF32 q/k (no BF16 rounding) or 3xTF32 state products.
+Research done: 3 deepseek agents read the spec machinery, the GDN scan + Basalt's scan, and the
+GR/GEMM A8 path. Key facts: the DFlash2 draft eats the target's prefill taps (GR mix) so prefill
+numerics reach acceptance through the draft context AND the verify logits; the gr_read A8 lever is
+a 4-line change (+3-5% prefill) kept for a later iteration; the FP4 MoE branch (iter6) stays.
+Branch: iter7-gdn-tc (from main @ 40fb62c).
