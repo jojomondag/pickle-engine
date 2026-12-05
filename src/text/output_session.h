@@ -95,6 +95,8 @@ public:
     [[nodiscard]] std::uint32_t reasoning_tokens() const noexcept;
     [[nodiscard]] ThinkingBudgetStats thinking_stats() const noexcept;
     [[nodiscard]] std::optional<std::string> matched_stop_string() const;
+    // Token ids that end the generation (model defaults plus the request's).
+    [[nodiscard]] std::span<const TokenId> stop_token_ids() const noexcept;
 
 private:
     class Impl;

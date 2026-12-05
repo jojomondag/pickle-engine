@@ -23,6 +23,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -56,7 +57,11 @@ public:
     // Between requests: grows the pools so that parking the current sequence later is only a
     // device-to-host copy (no pinned allocation on the next request's critical path). Skipped
     // when parking it would need an eviction anyway.
-    void reserve(const model::ModelRuntime& rt, const SessionStore& store);
+    // `waiting` (optional) is asked before every allocation: pinning costs about 0.1 s per GiB,
+    // and a request that has arrived meanwhile must not wait for it. The rest is reserved after
+    // a later request.
+    void reserve(const model::ModelRuntime& rt, const SessionStore& store,
+                 const std::function<bool()>& waiting = {});
 
     [[nodiscard]] std::size_t budget_bytes() const noexcept { return budget_; }
     // Pinned bytes held: KV chunks and snapshot buffers, parked and pooled (<= budget).

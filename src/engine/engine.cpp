@@ -399,7 +399,10 @@ void Engine::Impl::run(std::promise<void>* ready) {
         }
         if (conversations_) {
             try {
-                conversations_->reserve(*rt_, *sessions_);
+                conversations_->reserve(*rt_, *sessions_, [this] {
+                    std::lock_guard lock(mu);
+                    return stopping || !queue.empty();
+                });
             } catch (const std::exception& error) {
                 spdlog::warn("conversation cache reserve failed: {}", error.what());
             }
@@ -651,6 +654,21 @@ void Engine::Impl::process(RequestState& rq) {
 
         const bool lookup_enabled = options.speculative.backend == SpeculativeBackend::Auto ||
                                     options.speculative.backend == SpeculativeBackend::Lookup;
+        // Drafts after a stop token are not offered. If the stop token is accepted the
+        // generation ends there; tokens verified past it would be thrown away and would leave
+        // the state, and the generation-end snapshot, beyond the point where the next prompt
+        // continues, so that prompt would prefill the whole answer again. A draft is offered or
+        // not by the drafts before it only, never by its own value.
+        const std::span<const TokenId> stop_tokens = session.stop_token_ids();
+        const auto until_stop = [&](const std::int32_t* drafts, int count) {
+            for (int i = 0; i < count; ++i) {
+                if (std::find(stop_tokens.begin(), stop_tokens.end(), drafts[i]) !=
+                    stop_tokens.end()) {
+                    return i + 1;
+                }
+            }
+            return count;
+        };
         result.speculative.accepted_per_position.assign(kMaxPositionStats, 0);
         const auto t_decode = Clock::now();
         struct {
@@ -709,10 +727,11 @@ void Engine::Impl::process(RequestState& rq) {
             if (lookup_enabled && kmax > 0) {
                 look_n = static_cast<int>(lookup_.propose(
                     seq_, std::span<TokenId>(look.data(), std::size_t(kmax))));
+                look_n = until_stop(look.data(), look_n);
                 if (look_n > 0) look_p = std::exp(lookup_.log_probability());
             }
-            const engine::SpecDecision choice =
-                controller_->decide(std::min(mtp_available, kmax), look_n, look_p);
+            const engine::SpecDecision choice = controller_->decide(
+                until_stop(mtp_drafts.data(), std::min(mtp_available, kmax)), look_n, look_p);
             record_timed();
             std::span<const std::int32_t> drafts;
             if (choice.source == engine::SpecSource::Mtp) {

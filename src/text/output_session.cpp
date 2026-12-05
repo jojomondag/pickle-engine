@@ -635,6 +635,10 @@ ThinkingBudgetStats OutputSession::thinking_stats() const noexcept {
     };
 }
 
+std::span<const TokenId> OutputSession::stop_token_ids() const noexcept {
+    return impl_->policy.token_ids;
+}
+
 std::optional<std::string> OutputSession::matched_stop_string() const {
     if (impl_ == nullptr || !impl_->state.matched_stop_order) { return std::nullopt; }
     const std::size_t index = *impl_->state.matched_stop_order;
