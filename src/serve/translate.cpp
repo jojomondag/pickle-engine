@@ -183,8 +183,32 @@ qwengine::PromptInput to_prompt_input(const GenerationRequest& request,
             message.tool_calls.push_back(qwengine::ToolCall{call.id, call.name, call.arguments_json});
         }
 
-        // Text parts concatenate in order (OpenAI content arrays carry no separators).
-        for (const ContentPart& part : turn.content) message.content += part.text;
+        bool has_images = false;
+        for (const ContentPart& part : turn.content) {
+            if (part.is_image) {
+                has_images = true;
+                break;
+            }
+        }
+        if (has_images) {
+            message.parts.reserve(turn.content.size());
+            for (const ContentPart& part : turn.content) {
+                if (part.is_image) {
+                    message.parts.push_back(qwengine::MessagePart{
+                        .kind = qwengine::MessagePart::Kind::ImageUrl,
+                        .image_url = part.image_url,
+                    });
+                } else {
+                    message.parts.push_back(qwengine::MessagePart{
+                        .kind = qwengine::MessagePart::Kind::Text,
+                        .text = part.text,
+                    });
+                }
+            }
+        } else {
+            // Text parts concatenate in order (OpenAI content arrays carry no separators).
+            for (const ContentPart& part : turn.content) message.content += part.text;
+        }
         // A loop an earlier turn fell into is copied by the next one: the turn is kept up to
         // where its loop began.
         if (semantics.drop_thinking_loops && !message.reasoning_content.empty()) {

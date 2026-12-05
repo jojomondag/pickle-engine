@@ -52,7 +52,8 @@ public:
     explicit SessionStore(std::uint32_t slots) : slots_(slots) {}
 
     struct Entry {
-        std::int32_t position = 0;
+        std::int32_t position   = 0;
+        std::int32_t rope_delta = 0;
         io::NgramHistory history{};
         std::uint64_t last_use = 0;
         // ModelRuntime::state_version() when the device last equalled this snapshot (taken or
