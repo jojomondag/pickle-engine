@@ -161,14 +161,18 @@ acceptance; gr_down FuseRows and the T=5..7 cliff are spent.
 65 DeepSeek agents read everything outside PickleEngine: upstream main after the fork point 29f025d (3 commits),
 PR #1 (vision), PR #2 (DGX Spark) and the forks w3joe, joeldeteves, josh4364, patp, SSHdotCodes, Franzferdinan51.
 The fork snapshot is exact (src tree of 01c9235 == 29f025d), so nothing from before the fork is missing.
-Taken (branch upstream-sync), all from upstream 23473b2:
+Taken (merged to main), from upstream 23473b2:
 - zero-CUB sampler (sampling.cu, sampling_device.cuh, speculative_round.cu; untouched here since the fork):
-  64+1 blocks per column instead of 485+20 and no multi-CTA barrier; same sort keys, same draws. Only sampled
-  requests (temperature > 0) gain, i.e. Fast Friend's chats; the greedy bench cannot move.
-- exact greedy: an explicit temperature 0 inherited the non-thinking presence_penalty 1.5, so "greedy" was a
-  penalised argmax and never used the raw-greedy graphs. This changes the output of every temperature-0 request,
-  the bench included.
+  64+1 blocks per column instead of 485+20 and no multi-CTA barrier; same sort keys, same draws. Upstream claims
+  +27-45% on short sampled decode; on aidator it is bench-neutral (svg 1272, codegen 1053, chat 614, prose 547,
+  prefill 20061 vs best 1273/1053/615/548/20163), and the bench does run the sampled kernel (see next point).
 - warmup_graphs: graphs for both sets and all widths captured at startup, not inside the first request.
+Held back on branch greedy-exact (one commit, a decision not a defect):
+- exact greedy: an explicit temperature 0 inherits the non-thinking presence_penalty 1.5, so "greedy" is a
+  penalised argmax and never uses the raw-greedy graphs. bench.py sends temperature 0, so the fix changes what
+  every bench prompt generates: svg 1272 -> 1206 (-5.2%), codegen 1053 -> 1022 (-2.9%), longcode 1003 -> 1056,
+  chat 614 -> 655 (+6.7%), prose 547 -> 592 (+8.2%), QA 20/20, code 5/5. Fast Friend (temperature 0.7) is not
+  affected either way. Merging it moves the loop's baselines, so re-baseline best-*.json in the same step.
 Not taken, with the reason:
 - PLE in VRAM (23473b2): needs ~21 GiB free after the weights; a 32 GB card has ~11. Its parallel host gather
   is ~1% prefill; the cold-prefill win is page faults, which the prefault thread already fixed.
