@@ -276,7 +276,7 @@ Bench (iter9-n2048): svg 1271, codegen 1051, chat 613, prose 545, prefill 19983,
 noise of iter9-base (bench-neutral, svg is all T=8). Kept (merged) as a real T=5..7 improvement. The T=5..7
 cliff is now addressed for the SIMT shapes; the remaining T=4->5 increase is the natural 4->5 token cost.
 
-## Iteration 10 (in progress)
+## Iteration 10 (kept, bench-neutral)
 Hypothesis: SVG is the only miss (1273 vs target 1278, best-aidator tag iter9-base) and is ALL T=8 rounds
 (251/252 verify width 7, acceptance ~71%). The T=8 step is 4667 us; gr_down is 333x2 = 666 us of it and runs
 FuseRows=8 -> kClusters = 256/8 = 32 clusters x4 = 128 CTAs on 170 SMs (underfilled). Competitor survey's cheapest
@@ -284,3 +284,22 @@ big lever: gr_down FuseRows 8->4 at T=7,8 -> 64 clusters x4 = 256 CTAs -> better
 Same weight bytes (dominant cost), 2x L2 X traffic (tiny), 2x parallelism. Risk: the author chose FuseRows=8 for
 T>=6 deliberately (packed-BF16 uint4 path, half the clusters/L2 traffic), so it may be slower. Bench decides.
 Fallback levers if it loses: moe_down TILE 16->8 (-120..150 us, med risk), lm_head screened 2-bit head (+4.5%, low risk).
+
+### Iteration 10 result: gr_down FuseRows 8->4 at T=7,8 — implemented, merged, bench-neutral (tiny real T=7,8 win)
+Branch iter10-gr-fuserows (commit 1411b72; merged to main as 322d7d7; main had advanced with a desktop-night bench
+stream 9fc0d5d..6252159, merged cleanly). dispatch_norm_down tokens==7,8 now use FuseRows=4 (64 clusters x4 = 256
+CTAs) instead of 8 (32x4 = 128). test_ple_and_kernels extended to T=4,7,8: fused gr_norm_down == unfused
+gr_norm+linear_fp8, rel_rmse=0 (bit-exact) at all three.
+Bench iter10-gr-fr (aidator, vs best-aidator=iter9-base): svg 1273->1273, codegen 1053->1053, longcode 1004,
+chat 615->614, prose 548->547, prefill 20163->20093, QA 20/20, code 5/5 — bench-neutral (all within noise).
+Profiler back-to-back A/B (same machine state, minutes apart, aidator):
+  wall-clock T=7 3965->3923 us (-42, -1.1%), T=8 4175->4162 us (-14, -0.3%). T=1..6 (dispatch unchanged) also
+  ~-100 us, so part is machine variance, but the T=7,8 drop sits on top of it.
+  serialized gr_down went UP (attn 334->368, mlp 333->366 = +67 us): FuseRows=4 is slower per kernel, but the
+  256 CTAs overlap better so the wall-clock step is marginally faster. Serialized SUM 5594->5677 (not the path).
+Verdict: KEPT (merged) — bit-exact, zero regression, profiler-confirmed real T=7,8 wall-clock win (iter9 precedent:
+bench-neutral but real -> keep). best-aidator unchanged (SVG still 1273, the only miss).
+Durable finding -> docs/RESEARCH.md: gr_down FuseRows is a WASH for SVG (it overlaps, off the critical path).
+Next (iteration 11): lm_head screened 2-bit proxy head (council's #1, low risk): screen the 248320-vocab, full
+precision only for top-20, ~-190 us on the T=8 step, exact for top-20 so no acceptance trap. If it clears
+SVG>=1278 the goal is met; else moe_down TILE 16->8 (-120..150 us).

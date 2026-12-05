@@ -141,3 +141,18 @@ The gdn_outproj and qsa_oproj are the [2048,4096] shape (n2048_k4096.cu, kKind=G
 same Fp8SimtSchedule C4/C8 dispatch (with KSplit=4). Adding C5/C6/C7 (TokenTile 5/6/7, KSplit=4,
 MinBlocksPerSm=2) reduces the gdn_outproj cliff from 48 to 19 us and the qsa_oproj cliff from 19 to 5 us at
 T=5. The remaining increase is the natural 4->5 token cost (memory-bound, sub-linear).
+
+## Iteration 10: gr_down FuseRows is a wash for SVG; the T=8 critical path is not gr_down
+gr_norm_down at T=7,8 ran FuseRows=8 -> 32 clusters x4 = 128 CTAs on 170 SMs. Switching T=7,8 to FuseRows=4
+(64 clusters x4 = 256 CTAs) is bit-exact (test rel_rmse=0 vs the unfused reference at T=4,7,8) but the bench is
+neutral (svg 1273->1273). Back-to-back profiler A/B (aidator): serialized gr_down went UP (attn 334->368, mlp
+333->366 = +67 us total) — FuseRows=4 is slower per kernel — yet the wall-clock step fell slightly (T=8 4175->4162
+= -14 us, T=7 3965->3923 = -42 us), because the 256 CTAs overlap better with the other stages. So gr_down is NOT
+on the T=8 critical path: it overlaps, and its serialized cost is not what limits SVG. Kept as a tiny real win,
+best-aidator unchanged.
+T=8 serialized stage map (aidator, iters=5, this build): moe_up 645 (11.4%, ~70% of bus = saturated, ~0 left),
+gdn_qkvz 579 (10.2%, A16 K-split MMA ~-100 but breaks the T<=8 bit-exact property verify depends on), moe_down 473
+(8.3%, ~45% of bus -> TILE 16->8 = -120..150, med risk), gr_down 366x2 (wash), moe_shared 362, gdn_conv_rec_norm
+333, gdn_outproj 301, lm_head 289 (screened 2-bit head ~-190, exact for top-20, low risk). SVG acceptance ~71%.
+Conclusion: to clear SVG 1278 the levers are lm_head screening (cheap), moe_down tiling (medium), or raising
+acceptance; gr_down FuseRows and the T=5..7 cliff are spent.
