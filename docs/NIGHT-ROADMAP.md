@@ -1,0 +1,66 @@
+# Night roadmap 2026-12-06/07 — build + test the levers, boost real-use performance
+
+Plan from Fable 5.2 (fable_plan), grounded in the three research passes
+(`docs/RESEARCH.md`, `docs/COMPETITOR-WINS.md`, `PROGRESS.md`). The loop executes it
+one lever per iteration; this doc is the order and the keep/drop rules.
+
+## Goal
+Boost **real-use decode** — Fast Friend's actual settings (sampling + thinking, ~540-585 tok/s
+seen live in `~/.cache/basalt-serve.log`), NOT the greedy bench. The greedy bench is a
+**guardrail**: keep a change only if real-settings decode improves by more than the measured
+noise floor AND no greedy metric drops >3% below `results/best-aidator.json`, quality holds
+(QA >= 19/20, code >= 4/5), and greedy output is unchanged for the exact levers.
+
+## The two machines (test on BOTH)
+- **aidator1 — the A/B lab.** The Ralph loop benches every candidate here (`bench/pickle-bench <tag>`,
+  `bench/on-aidator '<cmd>'`, bash timeout 2400 s), one GPU job at a time, never on the desktop.
+  Compares `results/best-aidator.json`. This is where wins are *found* and trusted.
+- **the desktop — real-use validator.** `bench/desktop-night.sh` (tmux `desktop-night`, watchdog
+  `desktop-night-watch.sh`) benches the real overclocked engine every ~40 min when the local model is
+  idle, by stopping/restarting the port-8090 server. Logs `results/desktop-night.log`, keeps
+  `results/best.json` current. Noisier (quickshell steals up to 15%, P0/P1 swings): a desktop change
+  counts only if >5% AND the same sign as on aidator. This is where wins are *confirmed on real hardware*.
+
+## Baseline the 3% guardrail compares against
+`results/best-aidator.json`, tag **upstream-sync** (after the exact-greedy fix re-baselined it):
+svg 1206, codegen 1022, longcode 1056, chat 655, prose 592, prefill 20085, QA 20, code 5.
+(Not the old 1273/1053 — the exact-greedy fix moved them; chat/prose went UP, svg/codegen DOWN.)
+
+## Night order (one lever per iteration; deepseek free, at most ONE claude/fable per iteration)
+1. **Real-settings bench (quick win, PREREQUISITE).** Add `real_chat`/`real_code`/`real_mixed`
+   workloads (sampling + thinking, 4 seeds each, streaming, max_tokens 1500) to `bench/bench.py` +
+   `bench/pickle-bench`; report `real` = geomean. Run `real-base` twice to get the **noise floor**.
+   This is the keep criterion for everything after. Branch `real-bench`, merge to main.
+2. **lm_head screened NVFP4 proxy head (deep, biggest broad gain).** Branch `iter11-lm-screen`
+   (already started). ~287 MB proxy vs 485 MiB FP8 -> ~160-180 us floor vs 303 us; helps EVERY decode
+   incl chat/prose. Gated by `PICKLE_LM_SCREEN`. **Parity test first** (argmax + top-20 agreement,
+   T=1..8, 0 missed members) before benching — the iter6/8 failure mode was ranking drift cutting
+   acceptance. Expected +5..15% on decode-heavy rows.
+3. **gr_down FuseRows 8->4 retest (quick).** iter10 was bench-neutral on aidator; retest under real
+   settings. Likely neutral -> drop for good. ~30 min.
+4. **Per-round draft confidence -> verify width (medium, the real SVG/codegen lever).** Branch
+   `iter12-round-conf`. Pick T per round from the drafter's own per-position confidences to maximise
+   accepted/cost. Greedy output must stay bit-identical. Gated by `PICKLE_ROUND_CONF`.
+5. **Exact faster block scorer at depth (deep, second track, bit-exact).** Branch `iter13-sel-exact`.
+   The real long-context limit: scoring costs 2.6->4.5 us per 1K tokens (~8 ms/step at 1M). Fix the
+   fallback above 65536 blocks. Verify QW_SEL_DUMP byte-identical at pos 60K/250K/500K. Matters because
+   live conversations already run ~125-133K-token prompts.
+6. **Cache-miss TTFT / resume (medium, CPU-only, exact).** Branch `iter14-resume`. Fix the re-tokenise
+   mismatch so a turn resumes at the generation end instead of re-prefilling the whole answer.
+7. **Suffix-lookup in DFlash mode (cheap, only if the night has time).** Branch `iter15-lookup`,
+   `PICKLE_DFLASH_LOOKUP`. Lookup is OFF in DFlash mode (engine.cpp ~657); allow it on long matches.
+
+## Deferred to a later night
+- RAM tier for old KV past 256K (only after lever 5 is kept) and the real-text quality check >256K.
+- Selector-lattice top-k drafting (deep; PROGRESS.md records draft acceptance is not a lever tonight).
+
+## End-of-night verification (did performance actually get boosted?)
+- **aidator (trusted):** `real` (geomean of real_chat/real_code/real_mixed) higher than the start-of-night
+  `real-base` mean by more than the noise floor (realistic total if levers 1+2 land: +8..15%), every greedy
+  metric within 3% of the upstream-sync baseline, QA >= 19/20, code >= 4/5, greedy output unchanged for the
+  exact levers. Each kept lever merged to main + pushed with a PROGRESS.md entry; dropped levers leave main
+  untouched.
+- **desktop (validator):** `results/desktop-night.log` shows the same direction on the real_* rows
+  (median of last runs vs first runs), counted only if >5% and same sign as aidator.
+- If `real` did not move beyond noise on aidator, the night did NOT boost performance, whatever the
+  greedy rows say.

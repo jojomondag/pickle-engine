@@ -8,7 +8,9 @@ The greedy bench is the GUARDRAIL, not the prize: the user feels decode under Fa
 noise. Primary target = real-settings decode; keep a change only if it improves that with no greedy metric >3% worse.
 
 Each iteration:
-1. Read docs/RESEARCH.md, PROGRESS.md and results/best.json. Pick ONE concrete hypothesis for the weakest metric
+1. Read docs/NIGHT-ROADMAP.md FIRST (the night's build+test order and keep/drop rules), then docs/RESEARCH.md,
+   PROGRESS.md and results/best.json. Follow the roadmap's order, one lever per iteration. Pick ONE concrete
+   hypothesis for the weakest metric
    (the greedy bench is essentially met - aidator SVG 1273/1278, codegen over target; the desktop misses are
    mostly quickshell noise. Aim at decode under sampling+thinking, the way Fast Friend actually runs; the greedy
    bench is the guardrail). Research it: read the relevant code in this repo and in the reference engines

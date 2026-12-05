@@ -322,3 +322,37 @@ bench as guardrail only.
   lever tonight (no case for a drafter fine-tune; prose is hard for DFlash2 on either model).
 - Outside the loop: quickshell's GPU steal (up to 15% on the desktop) is the biggest single feel item and is
   still undiagnosed; the loop cannot run GPU programs on the desktop to fix it.
+
+## Iteration 11 (in progress)
+Hypothesis: SVG is the only miss (1273 vs target 1278; best-aidator tag iter9-base) and it is all T=8 verify rounds.
+The T=8 step's lm_head = 289-303 us (94% of HBM peak, streaming the full 485 MiB FP8 head every call). Council's #1
+lever (COMPETITOR-WINS): a screened proxy head — stream a cheap proxy copy, pick candidates, rescore them exactly.
+Consumers need only: exact global argmax (greedy/verify), exact top-20 ids+values (sampling + spec acceptance),
+exact top-16 (dflash); everything else in the row is never read by value.
+Design (settled after reading Basalt q80_screen/q80p_vhead + PickleEngine's logit consumers):
+- Proxy = NVFP4 quantized copy of the lm_head (iter6's proven e2m1 + per-16 ue4m3 + per-row f32 g machinery,
+  m16n8k64 mxf4nvf4 MMA in src/kernels/common/mma.cuh): 254 MB codes + 32 MB block scales + 1 MB row scales
+  ~= 287 MB vs 485 MiB FP8 -> ~160-180 us floor instead of 303 us. Hardware reads e2m1 (no SIMT unpack cost —
+  a 2-bit SIMT score kernel was estimated ~390 us at T=8, worse than what it replaces).
+- Per lm_head call (rows <= 16, the whole small path): (a) quantize the BF16 mix rows to the same FP4 format
+  (mirror moe_prefill.cu fp4_quantize_kernel), (b) proxy GEMM m16n8k64 (M=rows padded to 16, N=248320 tiled)
+  writing proxy FP32 logits for ALL rows into the logits buffer, (c) per-token top-k: candidates = proxy >=
+  best - DELTA capped at CAP (defaults DELTA=4.0, CAP=256, env-tunable), (d) rescore candidates exactly with the
+  FP8 path's arithmetic (decode_fp8_e4m3x2, FP32 FMA, warp reduce, x row scale) overwriting their logits.
+  Non-candidate rows keep proxy values; consumers never read them except to find top-20/argmax, which the
+  DELTA window makes safe (parity test verifies).
+- Risk: proxy ranking drift -> a true top-20 member missed -> acceptance change (iter6/8 failure mode). Mitigation:
+  generous DELTA/CAP + parity test (argmax & top-20 agreement over random inputs at T=1..8) before the bench.
+- VRAM: +287 MB on ~20 GiB used of 32 GiB — fits. Gated by PICKLE_LM_SCREEN (A/B both ways on the bench).
+Branch: iter11-lm-screen.
+
+## Night roadmap + desktop-night fix (2026-12-06)
+- docs/NIGHT-ROADMAP.md: Fable's build+test order for the night (real-settings bench -> lm_head screen ->
+  gr_down retest -> per-round confidence -> block scorer -> TTFT resume -> suffix lookup; RAM tier + selector
+  lattice deferred). RALPH.md step 1 now points at it. Keep/drop = real-settings decode up beyond the noise
+  floor, no greedy metric >3% below best-aidator (upstream-sync: svg 1206, codegen 1022, chat 655, prose 592,
+  prefill 20085), QA >= 19, code >= 4.
+- desktop-night.sh fixed: the 698f599 skip logic matched any agent PROCESS (always true -> skipped forever,
+  never benched). Now skips only while the local model served a request within 120 s (server-log mtime = a
+  real mid-turn), force-benches after 12 skips, and runs under a crash watchdog (desktop-night-watch.sh,
+  tmux desktop-night). Test on BOTH machines: aidator = the loop's A/B lab, desktop = this real-use track.
