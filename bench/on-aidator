@@ -1,0 +1,10 @@
+#!/bin/bash
+# Run any GPU work on aidator (the second RTX 5090), never on this machine's GPU (it runs the loop's own model):
+#   bench/on-aidator '<command>'          syncs this repo to ~/Work/pickle-engine there, runs the command in it
+#   bench/on-aidator --file x.cu '<cmd>'  also copies a scratch file to ~/scratch/ there first
+# CUDA there: /opt/cuda (13.4), build dir ~/Work/pickle-engine/build, checkpoints ~/Work/basalt-test/ckpt.
+set -u
+H=${PICKLE_HOST:-aidator1}
+if [[ ${1:-} == --file ]]; then ssh "$H" 'mkdir -p ~/scratch' && scp -q "$2" "$H:scratch/"; shift 2; fi
+rsync -a --delete --exclude build --exclude .git --exclude results ./ "$H:Work/pickle-engine/"
+exec ssh "$H" "export PATH=/opt/cuda/bin:\$HOME/.local/bin:\$PATH; cd ~/Work/pickle-engine && $1"
