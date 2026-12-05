@@ -105,9 +105,9 @@ void test_ple_dequant() {
     require(max_err < 1e-6, "ple_dequant mismatch");
 }
 
-void test_gr_norm_down_equivalence() {
+void test_gr_norm_down_equivalence(int T) {
     // Compare fused gr_norm_down against unfused gr_norm + linear_fp8(256, 8192, SiluQuarter).
-    constexpr int T = 4;
+    // T=4 exercises the non-packed exact path; T=7,8 the packed-BF16 path (FuseRows 4 at T=7,8).
     std::mt19937 rng(99);
     std::normal_distribution<float> ndist(0.0f, 0.5f);
 
@@ -179,7 +179,7 @@ void test_gr_norm_down_equivalence() {
     double i_err = 0.0;
     for (std::size_t i = 0; i < h_i1.size(); ++i) i_err = std::max(i_err, std::fabs(double(h_i1[i] - h_i2[i])));
     const double rel = std::sqrt(r_err / r_ref);
-    std::cout << "  gr_norm_down vs unfused rel_rmse=" << rel << " inj_max_err=" << i_err << "\n";
+    std::cout << "  gr_norm_down T=" << T << " vs unfused rel_rmse=" << rel << " inj_max_err=" << i_err << "\n";
     require(rel < 1e-2 && i_err < 1e-4, "gr_norm_down equivalence failed");
 }
 
@@ -189,7 +189,9 @@ int main() {
     std::cout << "[test_ple_and_kernels]\n";
     test_ngram_hashing();
     test_ple_dequant();
-    test_gr_norm_down_equivalence();
+    test_gr_norm_down_equivalence(4);
+    test_gr_norm_down_equivalence(7);
+    test_gr_norm_down_equivalence(8);
     std::cout << "PASS\n";
     return 0;
 }
