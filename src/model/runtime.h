@@ -112,11 +112,23 @@ public:
     void snapshot_to(void* host) const;
     void restore_from(const void* host, int32_t position, const io::NgramHistory& history);
 
+    // Conversation cache: the position-addressed KV/indexer rows of positions < tokens (rounded
+    // up to whole 64-token pages), packed plane after plane into host chunks of chunk_bytes each
+    // (pinned, ceil(kv_prefix_bytes(tokens) / chunk_bytes) of them). from_host restores the rows
+    // < tokens of chunks written by kv_prefix_to_host(stored_tokens >= tokens).
+    [[nodiscard]] std::size_t kv_prefix_bytes(int32_t tokens) const;
+    void kv_prefix_to_host(int32_t tokens, std::span<void* const> chunks,
+                           std::size_t chunk_bytes) const;
+    void kv_prefix_from_host(int32_t tokens, int32_t stored_tokens,
+                             std::span<void* const> chunks, std::size_t chunk_bytes);
+
     [[nodiscard]] std::string summary() const;
 
 private:
     void prefill_chunk(const int32_t* tokens, int32_t T, bool has_next, int32_t next,
                        const PrefillHooks* hooks);
+    void kv_prefix_copy(int32_t tokens, int32_t stored_tokens, std::span<void* const> chunks,
+                        std::size_t chunk_bytes, bool to_host) const;
 
     RuntimeOptions options_;
     ModelConfig config_;

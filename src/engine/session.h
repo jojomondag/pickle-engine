@@ -67,6 +67,18 @@ public:
     void drop_above(std::int32_t position);
     void clear() { drop_above(0); }
 
+    // Position restore_best would restore (0 when none applies), without restoring it.
+    [[nodiscard]] std::int32_t best_position(std::size_t lcp, std::size_t prompt_len) const;
+
+    // Conversation cache hand-over: release() moves every snapshot out (the store is then empty
+    // for a new sequence), adopt() takes back snapshots of the sequence that becomes current
+    // (the store must be empty), recycle() keeps an unused snapshot buffer while slots allow.
+    [[nodiscard]] std::vector<Entry> release();
+    void adopt(std::vector<Entry> entries);
+    void recycle(std::unique_ptr<PinnedHostBuffer> buffer);
+    [[nodiscard]] const std::vector<Entry>& entries() const noexcept { return entries_; }
+    [[nodiscard]] std::size_t entry_bytes() const noexcept;
+
     [[nodiscard]] std::uint32_t slots() const noexcept { return slots_; }
     [[nodiscard]] std::uint32_t occupied() const noexcept {
         return static_cast<std::uint32_t>(entries_.size());

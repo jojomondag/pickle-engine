@@ -152,4 +152,10 @@ std::vector<ModelState::Region> ModelState::snapshot_regions() const {
   return r;
 }
 
+std::vector<ModelState::PositionPlane> ModelState::position_planes() const {
+  std::vector<PositionPlane> planes;
+  for (const PositionRegion& r : position_regions(options_)) planes.push_back({base_ + r.offset, r.bytes_per_token});
+  return planes;
+}
+
 }  // namespace qwengine::model
