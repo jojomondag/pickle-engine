@@ -221,3 +221,14 @@ misses: SVG 1265 vs target 1278 and codegen 1037 vs 1034 (best-aidator.json, tag
 decode-dominated and keep the FULL width 7 (acceptance ~71% / ~57%), so a cheaper wide step is a direct
 svg/codegen win. Find which stage of the verify step the cliff is in (per-stage profile at T=4 and T=5 on
 aidator), fix it, re-measure the shape, keep if svg/codegen improve >3% with nothing else >3% worse.
+
+### Iteration 9 finding: the width 4->5 cliff is the FP8 A16 C4->C8 switch (per-stage profile, aidator)
+qwengine-profile (apps/profile) wall-clock CUDA-graph step times, OpenUncensored+DFlash2, aidator:
+T=1 2890, T=2 3107, T=3 3287, T=4 3428, T=5 **3857** (+429), T=6 3967, T=7 4119, T=8 4282 us.
+Serialized per-stage breakdown T=4 vs T=5 (iters=5): the stages that JUMP at T=5 then go FLAT are the
+FP8 A16 dense GEMMs that dispatch C4 (TokenTile=4) for T<=4 and C8 (TokenTile=8) for T<=8:
+gdn_qkvz 559->604 (+45, flat at T=8), gdn_outproj 255->303 (+48, flat), gdn_ab 106->125 (+19),
+qsa_qkv_idx 178->202 (+24), qsa_oproj 85->103 (+17). The gr_down/gr_up/moe_up/moe_down stages scale
+smoothly with T (not the cliff). lm_head is flat (KSplit<40> tile). So the cliff = the C8 kernel doing
+8-token-tile work for T=5..7 (only T=8 fills the tile). Fix direction: give T=5..7 a schedule that does
+exactly T-token work (a TokenTile=5/6/7 SIMT schedule, or chunk T into 4+rest) instead of rounding up to 8.
