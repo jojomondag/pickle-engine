@@ -7,6 +7,7 @@
 //     (layout after basalt src/prefill/moe_fp4.cu, verified by test/fp4_layout_test.cu);
 //   BF16 (PICKLE_MOE_BF16=1): on-the-fly NVFP4 weight decoding into BF16 MMA tiles.
 
+#include "kernels/fast_prefill.h"
 #include "kernels/moe/moe.h"
 
 #include "core/device.h"
@@ -935,7 +936,7 @@ void moe_prefill(const __nv_bfloat16* x, const float* router_logits, std::int32_
     CUDA_CHECK(cudaGetLastError());
 
     const int pairs = T * kTopK;
-    if (ws.fp4) {
+    if (ws.fp4 && fast_prefill(T)) {
         // quantize x -> up (+SwiGLU) -> quantize h -> down, all on NVFP4 x NVFP4 MMAs.
         launch_fp4_quantize<kHidden, true>(x, ws.pair_token, pairs, ws.a4x_codes, ws.a4x_scales,
                                            ws.a4x_gs, stream);

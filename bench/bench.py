@@ -53,8 +53,11 @@ SPEED = {
     "chat": ("Explain to a friend, casually, why the sky is blue and sunsets are red.", 500),
     "prose": ("Write a 700-word short story about a lighthouse keeper who finds a message in a bottle.", 1000),
 }
+LONG_PREFIX = None  # set below FILLER: ~4,000 tokens of context before the codegen prompt (long-prompt decode)
 FILLER = ("The history of the lighthouse goes back to ancient times, when fires were lit on hilltops to guide ships. "
           "Later, towers were built with lamps and lenses that could be seen from far away. ") * 400
+LONG_PREFIX = FILLER[: len(FILLER) // 4] + "\n\nThat was background reading only. Now a separate task: "
+SPEED["longcode"] = (LONG_PREFIX + SPEED["codegen"][0], 1200)
 
 
 def post(body, stream=False, timeout=600):
@@ -160,5 +163,5 @@ for label, stem in PACKS.items():
         print(f"{label:16s} ERROR {r['error']}", flush=True)
     else:
         print(f"{label:16s} QA {r['qa']}/{len(QA)}  code {r['code']}/{len(CODE)}  svg {r['svg']}  code-gen {r["codegen"]}"
-              f"  chat {r['chat']}  prose {r['prose']}  prefill {r['prefill']} tok/s  mem {r['mem_clock']} profile {r['profile_after']}", flush=True)
+              f"  longcode {r.get("longcode")}  chat {r["chat"]}  prose {r['prose']}  prefill {r['prefill']} tok/s  mem {r['mem_clock']} profile {r['profile_after']}", flush=True)
 print("BENCH_DONE", flush=True)

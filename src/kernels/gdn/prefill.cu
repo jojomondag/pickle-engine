@@ -26,6 +26,7 @@
 //   S         = S e^{G_last} + sum_t v_new_t (k_t e^{G_last-G_t})^T
 // with S stored [v][k] (qwengine/cinference layout) and q, k L2-normalized in FP32.
 
+#include "kernels/fast_prefill.h"
 #include "kernels/gdn/gdn.h"
 #include "kernels/gdn/layout.h"
 #include "kernels/gdn/recurrent.cuh"
@@ -992,7 +993,7 @@ void gdn_prefill(const __nv_bfloat16* conv_out, const float* g, const float* bet
                  std::int32_t tokens, void* workspace, std::size_t workspace_bytes,
                  cudaStream_t stream) {
     gdn_prefill_ex(conv_out, g, beta, state_in, state_out, core, tokens, workspace, workspace_bytes,
-                   stream, gdn_scan_fp32());
+                   stream, gdn_scan_fp32() || !fast_prefill(tokens));
 }
 
 void gdn_prefill_ex(const __nv_bfloat16* conv_out, const float* g, const float* beta,

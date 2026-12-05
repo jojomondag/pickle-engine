@@ -14,7 +14,7 @@ if [[ -n $PICKLE_HOST ]] && ! timeout 15 ssh -o BatchMode=yes "$PICKLE_HOST" tru
 fi
 if [[ -n ${PICKLE_HOST:-} ]]; then
   rsync -a --delete --exclude build --exclude .git ./ "$PICKLE_HOST:Work/pickle-engine/" && \
-  ssh "$PICKLE_HOST" "cd Work/pickle-engine && PICKLE_HOST= bench/pickle-bench $tag" ; rc=$?
+  ssh "$PICKLE_HOST" "cd Work/pickle-engine && PICKLE_FAST_PREFILL_MIN=${PICKLE_FAST_PREFILL_MIN:-} PICKLE_HOST= bench/pickle-bench $tag" ; rc=$?
   rsync -a "$PICKLE_HOST:Work/pickle-engine/results/" results/; exit $rc
 fi
 export PATH=/opt/cuda/bin:$PATH
