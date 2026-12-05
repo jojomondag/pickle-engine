@@ -65,7 +65,8 @@ void moe_down_combine_decode(const __nv_bfloat16* act, std::int32_t M, const std
                              const float* inj, float* X, bool pdl, cudaStream_t stream);
 
 // ------------------------------------------------------------------------------------- prefill
-// Prefill (eager, any T >= 1): expert-grouped BF16 tensor-core GEMMs over on-the-fly decoded NVFP4.
+// Prefill (eager, any T >= 1): expert-grouped tensor-core GEMMs, NVFP4 x NVFP4 by default, or
+// BF16 over on-the-fly decoded NVFP4 when PICKLE_MOE_BF16=1 is set at workspace creation.
 
 struct MoePrefillWorkspace {
     std::int32_t* idx        = nullptr;  // [T * 8]
@@ -77,6 +78,14 @@ struct MoePrefillWorkspace {
     std::int32_t* pair_dst   = nullptr;  // [T * 8]
     __nv_bfloat16* act       = nullptr;  // [T * 8][512]
     __nv_bfloat16* down      = nullptr;  // [T * 8][2048]
+    // FP4 path: NVFP4 activation planes in expert-sorted pair order (see moe_prefill.cu).
+    std::uint8_t* a4x_codes  = nullptr;  // [T * 8][terms * 1024] E2M1 codes of the gathered x rows
+    std::uint8_t* a4x_scales = nullptr;  // [T * 8][terms * 128]  UE4M3, one per 16 values
+    float* a4x_gs            = nullptr;  // [T * 8] FP32 row scale
+    std::uint8_t* a4h_codes  = nullptr;  // [T * 8][terms * 256]  same for the SwiGLU output h
+    std::uint8_t* a4h_scales = nullptr;  // [T * 8][terms * 32]
+    float* a4h_gs            = nullptr;  // [T * 8]
+    bool fp4                 = false;    // set by make_moe_prefill_workspace; PICKLE_MOE_BF16=1 clears it
 };
 
 std::size_t moe_prefill_workspace_bytes(std::int32_t max_tokens);
