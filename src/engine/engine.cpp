@@ -612,7 +612,12 @@ void Engine::Impl::process(RequestState& rq) {
             return;
         }
         local_.computed_prefill_tokens += std::uint64_t(n - reused);
-        sessions_->take(*rt_);  // prompt end
+        // Prompt-end snapshot (a copy of about 75 MB to host). With MTP the first-token pass
+        // appends to the MTP layer's state, so the snapshot has to come first. Otherwise that
+        // pass only reads the sequence state, and the snapshot waits until the first token is
+        // on its way to the client.
+        const bool snapshot_before_first_token = rt_->options().mtp;
+        if (snapshot_before_first_token) sessions_->take(*rt_);
 
         model::StepResult step         = runner_->first_token(n);
         t_first                        = Clock::now();
@@ -628,6 +633,7 @@ void Engine::Impl::process(RequestState& rq) {
         std::copy(std::begin(step.mtp_drafts), std::end(step.mtp_drafts), mtp_drafts.begin());
         int mtp_available = step.mtp_count;
         decision          = feed(std::span<const TokenId>(&anchor, 1));
+        if (!snapshot_before_first_token) sessions_->take(*rt_);
 
         const bool lookup_enabled = options.speculative.backend == SpeculativeBackend::Auto ||
                                     options.speculative.backend == SpeculativeBackend::Lookup;
@@ -752,7 +758,6 @@ void Engine::Impl::process(RequestState& rq) {
         result.timings.decode_seconds          = seconds_between(t_decode, t_end);
         result.timings.generation_wall_seconds = seconds_between(t_first, t_end);
         local_.decode_seconds += result.timings.decode_seconds;
-        sessions_->take(*rt_);  // generation end
     } catch (...) {
         seq_.clear();
         sessions_->clear();
@@ -770,6 +775,16 @@ void Engine::Impl::process(RequestState& rq) {
         rq.preparation.seconds + seconds_between(rq.submitted, Clock::now());
     publish_stats();
     rq.finish(std::move(result));
+
+    // Generation-end snapshot, after the client has its answer: the next request cannot start
+    // before this function returns, so the state is the same as before the hand-over.
+    try {
+        sessions_->take(*rt_);
+    } catch (const std::exception& error) {
+        spdlog::warn("generation-end snapshot failed: {}", error.what());
+        seq_.clear();
+        sessions_->clear();
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
