@@ -360,6 +360,7 @@ int main(int argc, char** argv) {
             else if (a == "--pos" && i + 1 < argc) ctx_pos = std::stoi(argv[++i]);
             else if (a == "--iters" && i + 1 < argc) iters = std::stoi(argv[++i]);
             else if (a == "--no-mtp") opt.mtp = false;
+            else if (a == "--widths" && i + 1 < argc) ++i;  // width list; parsed by the breakdown loop below
             else throw std::invalid_argument("unknown arg: " + std::string(a));
         }
 
@@ -417,14 +418,27 @@ int main(int argc, char** argv) {
             }
         }
 
-        // 2. Stage-by-stage breakdown
-        rt.reset_sequence();
-        rt.prefill(prompt);
-        profile_step_breakdown(rt, rt.has_dflash() ? 8 : 1, iters);
-        if (!rt.has_dflash()) {
+        // 2. Stage-by-stage breakdown. Default: the cliff widths (4, 5) plus the full width, so a
+        //    per-stage T=4 vs T=5 diff localizes any kernel that switches code paths at T=5.
+        std::vector<int32_t> widths;
+        for (int i = 1; i < argc; ++i) {
+            if (std::string_view(argv[i]) == "--widths" && i + 1 < argc) {
+                std::string_view list = argv[++i];
+                while (!list.empty()) {
+                    const std::size_t comma = list.find(',');
+                    widths.push_back(std::stoi(std::string(list.substr(0, comma))));
+                    list = comma == std::string_view::npos ? "" : std::string(list.substr(comma + 1));
+                }
+            }
+        }
+        if (widths.empty()) {
+            if (rt.has_dflash()) widths = {4, 5, 8};
+            else widths = {1, 4};
+        }
+        for (int32_t tb : widths) {
             rt.reset_sequence();
             rt.prefill(prompt);
-            profile_step_breakdown(rt, 4, iters);
+            profile_step_breakdown(rt, tb, iters);
         }
         return 0;
     } catch (const std::exception& e) {
