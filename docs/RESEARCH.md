@@ -124,3 +124,14 @@ Durable facts:
   2234 -> 203), but by targets-met iter4 meets 2/5 and iter8 only 1/5, and the rule is explicit.
 - The TC scan is the only prefill lever that reaches 17447 (gr_read A8 +3-5%, out-projection GEMM ~5.4%,
   FP4 MoE +11.8% but below target). So the GDN prefill lever is worth one more shot with FP32 q/k.
+
+## Iteration 9: the T=5..7 decode-width cliff and the C5/C6/C7 fix
+The FP8 A16 dense GEMMs dispatch C4 (TokenTile=4) for T<=4 and C8 (TokenTile=8) for T<=8, so T=5..7 round
+up to the 8-token tile and pay for 8-token work. Adding C5/C6/C7 (TokenTile 5/6/7) to k2048_store.cuh and
+wiring tokens==5/6/7 removes the cliff for the k2048_store shapes (gdn_qkvz, qsa.qkv, ple.key, ple.value,
+mtp.fc_*); it is bit-exact (identical per-token FP32 arithmetic across T<=8). The K-split shapes
+(gdn_outproj) and the other SIMT shapes still cliff at T=5. MinBlocksPerSm follows the C4(4)/C8(2) rule
+MinBlocksPerSm*TokenTile~16: C5=3, C6=2, C7=2.
+SVG width distribution: PICKLE_SPEC_STATS=1 shows SVG verifies width 7 (T=8) in 251/252 rounds, acceptance
+~71% (1244/1757 drafts), 113/251 rounds accept all 7. So SVG is a T=8 step; the T=5..7 cliff is irrelevant
+to it.

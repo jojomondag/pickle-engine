@@ -241,3 +241,20 @@ verified = 1495 tok, ~5.95 tok/round, acceptance 1244/(251*7) = 70.8%. So SVG = 
 ~71% acceptance; to speed it up only a faster T=8 step or higher acceptance helps. The T=8 serialized
 breakdown's biggest stages: moe_up 663 us, gdn_qkvz 604, moe_down 479, gr_down 333x2, moe_shared 362,
 gdn_conv_rec_norm 338, lm_head 303. Next: look for a T=8 (decode-width) kernel win, not the T=5 cliff.
+
+### Iteration 9: the cliff fix (C5/C6/C7) — implemented, merged, bench-neutral
+Added C5/C6/C7 Fp8SimtSchedule (TokenTile 5/6/7, MinBlocksPerSm 3/2/2) to k2048_store.cuh and wired
+tokens==5/6/7 in launch_a16_tile, so the FP8 A16 dense GEMMs do exactly T-token work at T=5..7 instead of
+rounding up to the C8 (TokenTile=8) tile. Bit-exact (k2048_store.cuh: identical per-token FP32 arithmetic
+across T<=8).
+Profiler (aidator, iters=2): T=5 3857->3708, T=6 3967->3813, T=7 4119->3983 us/step; the T=4->5 cliff
+narrowed 429->390 us. Only the k2048_store shapes (gdn_qkvz, qsa.qkv) are fixed; the K-split shapes
+(gdn_outproj, qsa_oproj) still cliff at T=5.
+Bench (iter9-cliff): svg 1269, codegen 1050, longcode 1002, chat 614, prose 546, prefill 20005, QA 20/20,
+code 5/5 — all within noise of iter9-base (svg 1273, codegen 1053, chat 615, prose 548, prefill 20163).
+Bench-neutral because SVG is all T=8 (251/252 rounds), so a T=5..7 fix cannot show.
+Verdict: kept (merged to main) as a real, clean T=5..7 decode improvement; best-aidator stays at iter9-base
+(the bench did not improve). The cliff is only partially removed.
+Next: SVG is at its ceiling (1273 vs 1278). Remaining levers: a T=8 decode-width kernel win (biggest stages
+moe_up 663, gdn_qkvz 604, moe_down 479, gr_down 333x2, moe_shared 362, gdn_conv_rec_norm 338, lm_head 303 us)
+or raising SVG acceptance (~71%; 113/251 rounds accept all 7 drafts).
