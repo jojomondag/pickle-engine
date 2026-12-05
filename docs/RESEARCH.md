@@ -72,3 +72,26 @@ the norm is now ~43 us/layer-chunk (~0.5% of prefill) while the out-projection G
 the norm, is the remaining gdn_out cost, so a future gdn_out pass should target the dense out-projection.
 Basalt reference paths: src/dense/forward.cpp (chunk_gdn ~608, moe_apply ~336),
 src/kernels/cuda/gdn_prompt.cu, src/models/qwen4exp/prefill/gdn.cpp, include/basalt/kernels/gdn_prompt.hpp.
+
+## MoE FP4 prefill (iteration 6, dropped)
+
+W4A4 FP4 tensor cores for the MoE experts (m16n8k64, Basalt's moe_fp4.cu) on the prefill path:
+prefill 15250 -> 17057 (+11.8%), the biggest single prefill lever found so far. But svg 1268 -> 1222
+(-3.6%) and codegen 1040 -> 940 (-9.6%), so it was dropped.
+
+The regression is NOT the decode path (unchanged): the FP4 prefill changes the numerics, which changes the
+speculative-decoding acceptance rate (codegen spec 934/1853 = 50.4% vs 959/1673 = 57.3%), which slows the
+decode-dominated svg/codegen. The svg/codegen are stable run-to-run (1268 vs 1267), so this is a real effect.
+
+Durable facts for a retry:
+- The hardware fragment layout for m16n8k64 .e2m1 and the plane repack permutation are verified in
+  test/fp4_layout_test.cu (sequential activation plane + swizzled smem write, matching Basalt's quantize()
+  non-TOKENS path). All four tests PASS.
+- The weight plane is assembled in smem (no global repack), so decode keeps sharing the weight arrays.
+- Single-pass A4 quantization: per-row FP32 scale g=amax/(6*448) + per-16 UE4M3 block scale, the per-row
+  scale folded into the epilogue. The CPU oracle reproduces the quantization math but not the hardware
+  cvt.rn.satfinite.e2m1 tie-breaking, so the FP4 prefill tolerance is 6e-2 (the activation quantization
+  adds ~1-4.5% relative RMSE on white-noise inputs).
+- The branch iter6-moe-fp4 (commits f10f2bd + bed6cb4 + 2ec7297) stays for a retry; main is untouched.
+- A retry should recover the spec acceptance: the FP4 numerics change the draft-model agreement. Either
+  tune the spec policy for the FP4 numerics, or accept the prefill win and re-measure the spec effect.
