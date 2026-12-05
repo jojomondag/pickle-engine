@@ -6,7 +6,7 @@
 # Stop with: touch ~/Work/pickle-engine/.ralph/stop
 cd "$HOME/Work/pickle-engine" || exit 1
 LOG=results/desktop-night.log
-sleep 180   # let the orchestrating turn finish and report first
+sleep 3   # first cycle starts almost immediately
 while [[ ! -f .ralph/stop ]]; do
   tag="desktop-$(date +%m%d-%H%M)"
   {
