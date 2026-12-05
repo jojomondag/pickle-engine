@@ -1,0 +1,10 @@
+{
+ "qa": 20,
+ "code": 5,
+ "svg": 1287,
+ "codegen": 1054,
+ "chat": 460,
+ "prose": 406,
+ "prefill": 14889,
+ "tag": "aidator-baseline"
+}

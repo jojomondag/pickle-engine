@@ -10,9 +10,11 @@ Each iteration:
    (Basalt ~/Work/basalt-test/src, Strata and llama.cpp checkouts in ~/Work/engine-refs), use deepseek_swarm to
    summarize many files in parallel (accounts ["personal","teacher"]), fable_plan / claude_agent for hard CUDA design.
 2. Implement it on a git branch. Keep changes small and correct.
-3. Measure with `bench/pickle-bench <short-tag>` (use a bash timeout of 1500 s; it borrows the GPU and gives it back).
+3. Measure with `bench/pickle-bench <short-tag>` (bash timeout 2400 s). It builds and benchmarks on aidator, the second
+   RTX 5090 (ssh aidator1), and compares with results/best-aidator.json; if aidator is unreachable it runs here and
+   compares with results/best.json. Compare numbers only within one machine.
 4. Keep it only if quality holds and the target metric improves without making another metric >3% worse:
-   merge to main, update results/best.json (copy the new numbers), commit, `git push`. Otherwise drop the branch.
+   merge to main, update that machine's best file (copy the new numbers), commit, `git push`. Otherwise drop the branch.
 5. Append to PROGRESS.md: hypothesis, change, numbers before/after, kept or dropped, and the next idea.
    Also add durable findings to docs/RESEARCH.md.
 

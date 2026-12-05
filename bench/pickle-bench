@@ -6,6 +6,11 @@
 set -u
 cd "$(dirname "$0")/.."
 tag=${1:-$(git rev-parse --short HEAD 2>/dev/null || date +%s)}
+# default: benchmark on aidator (the second RTX 5090) so Fast Friend keeps this GPU; PICKLE_HOST= runs it here
+PICKLE_HOST=${PICKLE_HOST-aidator1}
+if [[ -n $PICKLE_HOST ]] && ! timeout 15 ssh -o BatchMode=yes "$PICKLE_HOST" true 2>/dev/null; then
+  echo "($PICKLE_HOST unreachable, benchmarking on this machine)"; PICKLE_HOST=
+fi
 if [[ -n ${PICKLE_HOST:-} ]]; then
   rsync -a --delete --exclude build --exclude .git ./ "$PICKLE_HOST:Work/pickle-engine/" && \
   ssh "$PICKLE_HOST" "cd Work/pickle-engine && PICKLE_HOST= bench/pickle-bench $tag" ; rc=$?
@@ -20,13 +25,16 @@ had_ff=0; curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null && had_ff=1
 python3 bench/bench.py "$PWD/build/apps/qwengine-serve" "$tag" 2>&1 | grep -E "QA|ERROR|Traceback|Error" ; rc=${PIPESTATUS[0]}
 # give the GPU back before the caller's next model request
 [[ $had_ff == 1 ]] && { "$HOME/.local/bin/basalt-serve" start >/dev/null 2>&1; for _ in $(seq 60); do curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null && break; sleep 1; done; }
-python3 - "$tag" <<'PY'
+# each machine compares with its own best: aidator has no LACT memory overclock, so its numbers run lower
+best_file=results/best.json; [[ $(hostname) != jojomondag ]] && best_file=results/best-$(hostname).json
+python3 - "$tag" "$best_file" <<'PY'
 import json, os, sys
-tag = sys.argv[1]; f = f"results/bench-{tag}.json"
+tag = sys.argv[1]; f = f"results/bench-{tag}.json"; best_file = sys.argv[2]
 if not os.path.exists(f): print("no result file"); sys.exit(1)
 r = json.load(open(f)).get("pickle", {})
 keys = ["qa", "code", "svg", "codegen", "chat", "prose", "prefill"]
-best = json.load(open("results/best.json")) if os.path.exists("results/best.json") else {}
+best = json.load(open(best_file)) if os.path.exists(best_file) else {}
+print(f"machine best: {best_file}")
 print("metric   this    best   target(best engine)")
 target = {"svg": 1278, "codegen": 1034, "chat": 501, "prose": 413, "prefill": 17447}
 for k in keys:

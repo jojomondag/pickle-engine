@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare Basalt packs on answer quality (exact-answer questions + executed code tasks) and speed
 (decode per workload, prefill). usage: bench_all.py '{"label": "pack-stem", ...}'"""
-import json, os, re, signal, statistics, subprocess, sys, tempfile, time, urllib.request
+import shutil, json, os, re, signal, statistics, subprocess, sys, tempfile, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 B = os.path.expanduser("~/Work/basalt-test")
@@ -126,7 +126,8 @@ def bench(label, stem):
         if not wait_loaded(p):
             res["error"] = "did not load"
             return res
-        subprocess.run(["lact", "cli", "profile", "set", PROFILE], capture_output=True)
+        if shutil.which("lact"):   # memory overclock profile, only on the main desktop
+            subprocess.run(["lact", "cli", "profile", "set", PROFILE], capture_output=True)
         time.sleep(2)
         with ThreadPoolExecutor(1) as ex:
             qa = list(ex.map(lambda x: bool(re.search(x[1], ask(x[0]), re.I)), QA))
@@ -137,7 +138,8 @@ def bench(label, stem):
             res[k] = round(statistics.median(r["decode"] for r in runs))
         res["mem_clock"] = subprocess.run(["nvidia-smi", "--query-gpu=clocks.mem", "--format=csv,noheader"],
                                           capture_output=True, text=True).stdout.strip()
-        res["profile_after"] = subprocess.run(["lact", "cli", "profile", "get"], capture_output=True, text=True).stdout.strip()
+        res["profile_after"] = (subprocess.run(["lact", "cli", "profile", "get"], capture_output=True, text=True).stdout.strip()
+                                if shutil.which("lact") else "none")
         pf = stream_speed("Summarize this text in one sentence:\n\n" + FILLER, 30)
         res["prefill"] = round(pf["prompt_tokens"] / pf["ttft"]) if pf["ttft"] else 0
         res["prefill_tokens"] = pf["prompt_tokens"]

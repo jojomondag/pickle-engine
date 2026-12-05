@@ -45,3 +45,6 @@ Strata 0.2.26-27 ~250-450 decode, ~1.1-2.1k prefill.
 - qwengine (base of PickleEngine, Apache-2.0): https://github.com/satellitedown/qwengine
 - Basalt (MIT): https://github.com/jesdga95/basalt, local checkout ~/Work/basalt-test/src
 - Strata: https://github.com/Niko1221/Strata ; llama.cpp: https://github.com/ggml-org/llama.cpp
+
+## Machine 2 baseline (aidator, RTX 5090, no LACT profile)
+svg 1287, codegen 1054, chat 460, prose 406, prefill 14889, QA 20/20, code 5/5. Benchmarks now run there by default (bench/pickle-bench).
