@@ -266,3 +266,12 @@ docs/COMPETITOR-WINS.md. Top picks by us: moe_down 45%->full bus (-120..150), gr
 (-250), fuse/screened lm_head (+4.5%), per-draft confidence for width choice, suffix-lookup splice
 (lookup is off in DFlash mode). Upstream qwengine is a strict superset — nothing dropped; re-measure
 kBlockStepShape on the desktop GPU (2-4% chat/prose).
+
+### Iteration 9 (cont.): the cliff fix extended to the [2048,4096] GR-write shape (gdn.out/qsa.o)
+The gdn_outproj and qsa_oproj cliffs (the two biggest remaining at T=5) are the [2048,4096] shape
+(n2048_k4096.cu, kKind=GrWrite), which uses the same Fp8SimtSchedule C4/C8 dispatch. Added C5/C6/C7
+(TokenTile 5/6/7, KSplit=4, MinBlocksPerSm=2) and wired tokens==5/6/7. Profiler (aidator, iters=1):
+gdn_outproj cliff 48->19 us, qsa_oproj cliff 19->5 us at T=5; the total T=4->5 serialized cliff 320->264 us.
+Bench (iter9-n2048): svg 1271, codegen 1051, chat 613, prose 545, prefill 19983, QA 20/20, code 5/5 — within
+noise of iter9-base (bench-neutral, svg is all T=8). Kept (merged) as a real T=5..7 improvement. The T=5..7
+cliff is now addressed for the SIMT shapes; the remaining T=4->5 increase is the natural 4->5 token cost.

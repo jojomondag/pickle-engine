@@ -135,3 +135,9 @@ MinBlocksPerSm*TokenTile~16: C5=3, C6=2, C7=2.
 SVG width distribution: PICKLE_SPEC_STATS=1 shows SVG verifies width 7 (T=8) in 251/252 rounds, acceptance
 ~71% (1244/1757 drafts), 113/251 rounds accept all 7. So SVG is a T=8 step; the T=5..7 cliff is irrelevant
 to it.
+
+## Iteration 9 (cont.): the [2048,4096] GR-write shape (gdn.out/qsa.o)
+The gdn_outproj and qsa_oproj are the [2048,4096] shape (n2048_k4096.cu, kKind=GrWrite), which uses the
+same Fp8SimtSchedule C4/C8 dispatch (with KSplit=4). Adding C5/C6/C7 (TokenTile 5/6/7, KSplit=4,
+MinBlocksPerSm=2) reduces the gdn_outproj cliff from 48 to 19 us and the qsa_oproj cliff from 19 to 5 us at
+T=5. The remaining increase is the natural 4->5 token cost (memory-bound, sub-linear).
