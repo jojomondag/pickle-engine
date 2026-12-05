@@ -43,3 +43,64 @@ Work (branch iter6-moe-fp4, commits f10f2bd + bed6cb4 + 2ec7297, not merged):
 Numbers (aidator, before -> after): prefill 15250 -> 17057 (+11.8%), svg 1268 -> 1222 (-3.6%), codegen 1040 -> 940 (-9.6%), chat 474 -> 478 (+0.8%), prose 427 -> 421 (-1.4%), QA 20/20, code 5/5.
 Dropped: the prefill (the target) improved, but codegen is 9.6% worse (>3%). The cause is NOT the decode path (it is unchanged): the FP4 prefill changes the numerics, which changes the speculative-decoding acceptance rate (codegen spec 934/1853 = 50.4% vs 959/1673 = 57.3%), which slows the decode-dominated svg/codegen. The svg/codegen are stable run-to-run (1268 vs 1267), so this is a real effect, not noise.
 Next: the FP4 prefill lever works (prefill +11.8%) but the spec-acceptance side effect costs more than it gains. Options: (a) keep the FP4 prefill and recover the spec acceptance (the FP4 numerics change the draft-model agreement); (b) move to the next prefill lever, `gdn_recur` = 17.7% (FP32 scalar-FMA chunked scan, 236 MB workspace; tensor-core scan like Basalt gdn_prompt.cu, expected ~13% but changes numerics, needs a parity check); (c) `gr_read` = 11% (GR GEMMs at 65-69% of peak, try A8). The branch stays for a possible retry; main is untouched.
+
+## Iteration 7 (in progress)
+Hypothesis: `gdn_recur` = 17.7% of prefill is an FP32 scalar-FMA chunked scan (236 MB workspace,
+src/kernels/gdn/prefill.cu). Basalt's gdn_prompt.cu runs the same delta rule on tensor cores
+(16-token chunks, register-resident state, TF32/BF16 MMA) and its whole prefill is 17.4k tok/s.
+Replace the scan with a tensor-core version adapted from Basalt (HV=32 value heads, HK=16, S=128,
+CK=16, DV=64, state kept FP32 in registers, global state layout [head][v][k] unchanged -> transpose
+inside the CTA). Keep the FP32 scan behind PICKLE_GDN_SCAN=fp32 for A/B and a parity check.
+Expected: gdn_recur 17.7% -> 3-5%, prefill 15250 -> ~17.3-17.7k (target 17447). Risk: the numerics
+change (~1e-3 relative on the GDN state) feeds the verifier, the same failure mode that killed
+iteration 6; mitigation if it bites = TF32 q/k (no BF16 rounding) or 3xTF32 state products.
+Research done: 3 deepseek agents read the spec machinery, the GDN scan + Basalt's scan, and the
+GR/GEMM A8 path. Key facts: the DFlash2 draft eats the target's prefill taps (GR mix) so prefill
+numerics reach acceptance through the draft context AND the verify logits; the gr_read A8 lever is
+a 4-line change (+3-5% prefill) kept for a later iteration; the FP4 MoE branch (iter6) stays.
+Branch: iter7-gdn-tc (from main @ 40fb62c).
+
+(Iteration 7 was interrupted at 19:04 when its window closed; branch iter7-gdn-tc holds its work so far.)
+
+## Iteration 8 (dropped)
+Hypothesis (same as iteration 7, now implemented): `gdn_recur` = 17.7% of prefill is an FP32 scalar-FMA
+chunked scan (chunk 64, 256 CTAs, state tile in smem). Replace with Basalt's tensor-core design:
+CK=16 chunks, a `gdn_prepare` kernel (grid chunks x HV) building the L2-normalized BF16 q/k packet +
+(I+L)^-1 diag(beta) WY solve + decayed q.k on m16n8k16 BF16 / m16n8k8 TF32 MMA, and a `gdn_chunk` kernel
+(64 CTAs = HV x S/DV) carrying the FP32 [key][value] state stripe in registers across all chunks with a
+2-deep cp.async pipeline. Adaptations: qh = head/2 (qwengine grouping, not Basalt's head%HK), state stays
+[head][v][k] globally (transposed into registers on load/store), conv_out is BF16 (In=bf16 only), output
+written BF16 to core (round before the out-norm, as today). FP32 scan kept behind PICKLE_GDN_SCAN=fp32
+for A/B; gdn_prefill_ex(..., bool fp32) for a parity test. Workspace = max(fp32, tc) so both fit.
+Expected: gdn_recur 17.7% -> ~5%, prefill 15250 -> ~17.3k. Risk: numerics -> spec acceptance (iter6's
+failure mode); mitigation = TF32 q/k / TF32 state products if it bites.
+
+Implemented on branch iter7-gdn-tc (commit 07c9740): gdn_prepare_tc_kernel + gdn_chunk_tc_kernel in
+src/kernels/gdn/prefill.cu, gdn_prefill_ex(..., bool fp32) in gdn.h, parity test tests/test_gdn.cu.
+Parity (TC vs FP32 scan, identical inputs): core rel RMSE 0.38-0.43%, state rel RMSE 0.23-0.31% — the
+q/k BF16 rounding dominates; far milder than iteration 6's FP4 (1-4.5%).
+
+Bench `iter8-gdn-tc` on aidator (vs results/best-aidator.json = iter4-normwarps):
+  prefill  15250 -> 17918  (+17.5%, TARGET 17447 MET — the biggest miss, fixed)
+  svg       1268 ->  1201  (-5.3%)
+  codegen   1040 ->   987  (-5.1%)
+  chat       474 ->   470  (-0.8%)
+  prose      427 ->   365  (-14.5%)
+  QA 20/20, code 5/5 (quality holds)
+Spec acceptance (long streaming runs): svg 71.5% -> 66.7%, codegen 57.3% -> 52.9%; prose drafts much
+less (6712 vs 9701 drafted) at a similar ~13% rate. The 0.4% core change reaches the DFlash2 draft
+through the prefill GR mix and the verify logits, exactly iteration 6's failure mode but milder.
+Mitigation tried: Q S -> TF32 (state truncated to 10 bits instead of BF16's 8) moved the core RMSE
+only 0.40% -> 0.35% — the q/k BF16 rounding is the dominant term, so the state products are not the
+lever. Full fix needs FP32 q/k (no BF16 rounding) = a QkChunk layout rewrite.
+
+DROPPED (rule: another metric >3% worse; same call as iteration 6). Branch iter7-gdn-tc kept (like
+iter6-moe-fp4) as the starting point. Note: by absolute shortfall iter8 is much closer to the goal
+(prefill was -2197, now +471; total shortfall 2234 -> 203) but by targets-met iter4 meets 2/5 and
+iter8 only 1/5, and the rule is explicit.
+
+Next idea (iteration 9): FP32-q/k TF32 tensor-core scan — store q/k in FP32 (square-block swizzle,
+ldmatrix.x4 one-float-per-register as Basalt's matrix_delta does for the solve) so the core RMSE drops
+~0.4% -> ~0.15%; if the spec acceptance recovers within 3% while prefill stays >= ~17k, the TC scan
+becomes a keeper. If not, the GDN prefill lever is a dead end and the next hypothesis attacks the
+decode (prose/svg/chat) or a non-GDN prefill lever (gr_read A8, out-projection GEMM).

@@ -95,3 +95,32 @@ Durable facts for a retry:
 - The branch iter6-moe-fp4 (commits f10f2bd + bed6cb4 + 2ec7297) stays for a retry; main is untouched.
 - A retry should recover the spec acceptance: the FP4 numerics change the draft-model agreement. Either
   tune the spec policy for the FP4 numerics, or accept the prefill win and re-measure the spec effect.
+
+## Iteration 8: GDN prefill on tensor cores (Basalt's gdn_prompt design) — dropped
+
+`gdn_recur` (17.7% of prefill) replaced with Basalt's tensor-core chunked scan: CK=16 chunks,
+gdn_prepare_tc_kernel (grid chunks x HV) builds the L2-normalized BF16 q/k packet + (I+L)^-1 diag(beta)
+WY solve + decayed q.k on m16n8k16 BF16 / m16n8k8 TF32 MMA; gdn_chunk_tc_kernel (64 CTAs = HV x S/DV)
+carries the FP32 [key][value] state stripe in registers across all chunks (2-deep cp.async). Adapted from
+Basalt src/kernels/cuda/gdn_prompt.cu: qh = head/2 (qwengine grouping), global state stays [head][v][k]
+(transposed into the register stripe on load/store), conv_out BF16, output BF16 to core. FP32 scan kept
+behind PICKLE_GDN_SCAN=fp32; gdn_prefill_ex(..., bool fp32) + tests/test_gdn.cu parity test.
+
+Result (bench iter8-gdn-tc vs best-aidator = iter4-normwarps): prefill 15250 -> 17918 (+17.5%, TARGET
+17447 MET), but svg 1268 -> 1201 (-5.3%), codegen 1040 -> 987 (-5.1%), prose 427 -> 365 (-14.5%), chat
+474 -> 470. QA 20/20, code 5/5. Dropped (rule: another metric >3% worse), branch iter7-gdn-tc kept.
+
+Durable facts:
+- Parity TC vs FP32 scan: core rel RMSE 0.38-0.43%, state rel RMSE 0.23-0.31%. The q/k BF16 rounding
+  dominates; milder than iteration 6's FP4 (1-4.5%).
+- Same failure mode as iteration 6: the prefill numerics reach the DFlash2 draft through the prefill GR
+  mix and the verify logits. Spec acceptance (long runs): svg 71.5% -> 66.7%, codegen 57.3% -> 52.9%;
+  prose drafts much less (6712 vs 9701) at a similar ~13% rate. The decode kernels are unchanged.
+- Q S -> TF32 (state truncated to 10 bits instead of BF16's 8) moved the core RMSE only 0.40% -> 0.35%:
+  the state products are NOT the lever; the q/k BF16 rounding is. A retry needs FP32 q/k (no BF16
+  rounding) = a QkChunk layout rewrite (square-block swizzle, ldmatrix.x4 one-float-per-register as
+  Basalt's matrix_delta does for the solve/mqk).
+- By absolute shortfall iter8 is much closer to the goal (prefill was -2197, now +471; total shortfall
+  2234 -> 203), but by targets-met iter4 meets 2/5 and iter8 only 1/5, and the rule is explicit.
+- The TC scan is the only prefill lever that reaches 17447 (gr_read A8 +3-5%, out-projection GEMM ~5.4%,
+  FP4 MoE +11.8% but below target). So the GDN prefill lever is worth one more shot with FP32 q/k.

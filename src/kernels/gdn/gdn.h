@@ -172,6 +172,12 @@ void gdn_prefill(const __nv_bfloat16* conv_out, const float* g, const float* bet
                  const float* state_in, float* state_out, __nv_bfloat16* core,
                  std::int32_t tokens, void* workspace, std::size_t workspace_bytes,
                  cudaStream_t stream);
+// Same, with the scan selected explicitly (false = tensor-core scan, true = the FP32 SIMT scan);
+// gdn_prefill reads PICKLE_GDN_SCAN (default: tensor cores). Used by the parity test.
+void gdn_prefill_ex(const __nv_bfloat16* conv_out, const float* g, const float* beta,
+                    const float* state_in, float* state_out, __nv_bfloat16* core,
+                    std::int32_t tokens, void* workspace, std::size_t workspace_bytes,
+                    cudaStream_t stream, bool fp32_scan);
 
 // ---------------------------------------------------------------------------------------------
 // Gated output norm. core BF16 [T][6144]; z = qkvz + 10240 with row stride z_ld (16384);
