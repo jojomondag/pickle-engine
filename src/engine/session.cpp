@@ -44,17 +44,26 @@ std::vector<SessionStore::Entry> SessionStore::release() {
     return out;
 }
 
-void SessionStore::adopt(std::vector<Entry> entries) {
+std::vector<std::unique_ptr<PinnedHostBuffer>> SessionStore::adopt(std::vector<Entry> entries) {
     clear();
     for (Entry& e : entries) {
         e.last_use = ++clock_;
         entries_.push_back(std::move(e));
     }
-    while (!free_.empty() && entries_.size() + free_.size() > slots_) free_.pop_back();
+    std::vector<std::unique_ptr<PinnedHostBuffer>> excess;
+    while (!free_.empty() && entries_.size() + free_.size() > slots_) {
+        excess.push_back(std::move(free_.back()));
+        free_.pop_back();
+    }
+    return excess;
 }
 
-void SessionStore::recycle(std::unique_ptr<PinnedHostBuffer> buffer) {
-    if (buffer && entries_.size() + free_.size() < slots_) free_.push_back(std::move(buffer));
+std::unique_ptr<PinnedHostBuffer> SessionStore::recycle(std::unique_ptr<PinnedHostBuffer> buffer) {
+    if (buffer && entries_.size() + free_.size() < slots_) {
+        free_.push_back(std::move(buffer));
+        return nullptr;
+    }
+    return buffer;
 }
 
 std::size_t SessionStore::entry_bytes() const noexcept {

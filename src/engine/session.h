@@ -72,10 +72,11 @@ public:
 
     // Conversation cache hand-over: release() moves every snapshot out (the store is then empty
     // for a new sequence), adopt() takes back snapshots of the sequence that becomes current
-    // (the store must be empty), recycle() keeps an unused snapshot buffer while slots allow.
+    // and returns the buffers that no longer fit the slots, recycle() keeps an unused snapshot
+    // buffer while slots allow and otherwise hands it back.
     [[nodiscard]] std::vector<Entry> release();
-    void adopt(std::vector<Entry> entries);
-    void recycle(std::unique_ptr<PinnedHostBuffer> buffer);
+    [[nodiscard]] std::vector<std::unique_ptr<PinnedHostBuffer>> adopt(std::vector<Entry> entries);
+    [[nodiscard]] std::unique_ptr<PinnedHostBuffer> recycle(std::unique_ptr<PinnedHostBuffer> buffer);
     [[nodiscard]] const std::vector<Entry>& entries() const noexcept { return entries_; }
     [[nodiscard]] std::size_t entry_bytes() const noexcept;
 

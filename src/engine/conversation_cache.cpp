@@ -43,6 +43,7 @@ std::size_t ConversationCache::used_bytes() const noexcept {
 
 std::size_t ConversationCache::held_bytes() const noexcept {
     std::size_t total = chunk_bytes_allocated_;
+    for (const auto& b : spare_) total += b->size();
     for (const Parked& c : parked_) {
         for (const auto& e : c.entries) total += e.buffer->size();
     }
@@ -76,7 +77,13 @@ void ConversationCache::release_chunks(std::vector<std::unique_ptr<PinnedHostBuf
     chunks.clear();
 }
 
+void ConversationCache::give_back(SessionStore& store, std::unique_ptr<PinnedHostBuffer> buffer) {
+    buffer = store.recycle(std::move(buffer));
+    if (buffer) spare_.push_back(std::move(buffer));
+}
+
 void ConversationCache::trim_pool() {
+    while (!spare_.empty() && held_bytes() > budget_) spare_.pop_back();
     while (!pool_.empty() && held_bytes() > budget_) {
         pool_.pop_back();
         chunk_bytes_allocated_ -= kChunkBytes;
@@ -93,7 +100,7 @@ bool ConversationCache::evict_lru(SessionStore& store, std::uint64_t protect) {
     spdlog::info("conversation cache: evicted a parked conversation of {} tokens ({:.0f} MiB)",
                  victim->seq.size(), double(victim->bytes()) / kMiB);
     release_chunks(victim->chunks);
-    for (auto& e : victim->entries) store.recycle(std::move(e.buffer));
+    for (auto& e : victim->entries) give_back(store, std::move(e.buffer));
     parked_.erase(victim);
     return true;
 }
@@ -147,6 +154,16 @@ std::optional<std::uint64_t> ConversationCache::park(model::ModelRuntime& rt, Se
     const std::uint64_t id = c.id;
     const std::size_t bytes = c.bytes();
     parked_.push_back(std::move(c));
+    // Refill the emptied store from the spare snapshot buffers (no pinned allocation while
+    // the next sequence takes its snapshots).
+    while (!spare_.empty()) {
+        auto rest = store.recycle(std::move(spare_.back()));
+        spare_.pop_back();
+        if (rest) {
+            spare_.push_back(std::move(rest));
+            break;
+        }
+    }
     trim_pool();
     spdlog::info("conversation cache: parked {} tokens ({:.0f} MiB) in {:.1f} ms; {} parked, "
                  "held {:.3f} GiB of {:.3f} GiB",
@@ -202,9 +219,10 @@ std::optional<std::int32_t> ConversationCache::prepare(model::ModelRuntime& rt,
     if (target->id != resident_id && common_prefix(target->seq, prompt) >= target->prompt_len) {
         // The prompt continues the parked conversation: it becomes the current sequence again.
         seq = std::move(target->seq);
-        store.adopt(std::move(target->entries));
+        for (auto& b : store.adopt(std::move(target->entries))) spare_.push_back(std::move(b));
         release_chunks(target->chunks);
         parked_.erase(parked_.begin() + (target - parked_.data()));
+        trim_pool();
         spdlog::info("conversation cache: resumed a parked conversation at {} tokens in {:.1f} ms; "
                      "{} parked",
                      position, ms_since(t0), parked_.size());

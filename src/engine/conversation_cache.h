@@ -14,7 +14,9 @@
 //
 // Parking applies when the prompt does not extend the previous prompt (lcp < its length) and
 // at least kMinParkTokens of snapshotted state would be dropped. Bounded by a host-RAM budget
-// (KV chunks, pooled, plus snapshot buffers), least recently used conversation evicted first.
+// (parked KV chunks and snapshot buffers plus pooled free ones), least recently used
+// conversation evicted first. Free KV chunks and snapshot buffers are pooled (snapshot buffers
+// refill the SessionStore after a park) so steady-state switching allocates no pinned memory.
 
 #include "core/arena.h"
 #include "engine/session.h"
@@ -52,7 +54,7 @@ public:
                                         std::size_t last_prompt_len);
 
     [[nodiscard]] std::size_t budget_bytes() const noexcept { return budget_; }
-    // Pinned bytes held: KV chunks (in use and pooled) + parked snapshot buffers (<= budget).
+    // Pinned bytes held: KV chunks and snapshot buffers, parked and pooled (<= budget).
     [[nodiscard]] std::size_t held_bytes() const noexcept;
     [[nodiscard]] std::size_t parked() const noexcept { return parked_.size(); }
 
@@ -79,6 +81,7 @@ private:
                                       std::uint64_t protect);
     bool evict_lru(SessionStore& store, std::uint64_t protect);
     void release_chunks(std::vector<std::unique_ptr<PinnedHostBuffer>>& chunks);
+    void give_back(SessionStore& store, std::unique_ptr<PinnedHostBuffer> buffer);
     void trim_pool();
     [[nodiscard]] std::size_t used_bytes() const noexcept;
     [[nodiscard]] Parked* find(std::uint64_t id) noexcept;
@@ -87,7 +90,8 @@ private:
     std::uint64_t clock_   = 0;
     std::uint64_t next_id_ = 1;
     std::vector<Parked> parked_;
-    std::vector<std::unique_ptr<PinnedHostBuffer>> pool_;  // free KV chunks
+    std::vector<std::unique_ptr<PinnedHostBuffer>> pool_;   // free KV chunks
+    std::vector<std::unique_ptr<PinnedHostBuffer>> spare_;  // free snapshot buffers
     std::size_t chunk_bytes_allocated_ = 0;                // in use + pooled
 };
 
