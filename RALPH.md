@@ -1,0 +1,19 @@
+# Goal: PickleEngine, research-driven improvement loop (runs until the user stops it)
+
+PickleEngine (this repo, started from qwengine) must become the fastest Qwen4-35B-A3B engine on the RTX 5090
+on EVERY metric at once: SVG >= 1278, code gen >= 1034, chat >= 501, prose >= 413, prefill >= 17447 tok/s,
+while keeping quality (QA >= 19/20, code >= 4/5) and greedy output correctness. Targets: docs/RESEARCH.md.
+
+Each iteration:
+1. Read docs/RESEARCH.md, PROGRESS.md and results/best.json. Pick ONE concrete hypothesis for the weakest metric
+   (prefill and prose first). Research it: read the relevant code in this repo and in the reference engines
+   (Basalt ~/Work/basalt-test/src, Strata and llama.cpp checkouts in ~/Work/engine-refs), use deepseek_swarm to
+   summarize many files in parallel (accounts ["personal","teacher"]), fable_plan / claude_agent for hard CUDA design.
+2. Implement it on a git branch. Keep changes small and correct.
+3. Measure with `bench/pickle-bench <short-tag>` (use a bash timeout of 1500 s; it borrows the GPU and gives it back).
+4. Keep it only if quality holds and the target metric improves without making another metric >3% worse:
+   merge to main, update results/best.json (copy the new numbers), commit, `git push`. Otherwise drop the branch.
+5. Append to PROGRESS.md: hypothesis, change, numbers before/after, kept or dropped, and the next idea.
+   Also add durable findings to docs/RESEARCH.md.
+
+Never write RALPH: DONE. The user stops the loop with `touch .ralph/stop`.

@@ -1,0 +1,36 @@
+add_executable(test_nvfp4_moe test_nvfp4_moe.cu)
+qwengine_internal_includes(test_nvfp4_moe)
+target_link_libraries(test_nvfp4_moe PRIVATE
+  qwengine_kernels_moe
+  qwengine_kernels_linear
+  qwengine_core
+  CUDA::cudart)
+add_test(NAME nvfp4_moe COMMAND test_nvfp4_moe)
+
+add_executable(test_ple_and_kernels test_ple_and_kernels.cu)
+qwengine_internal_includes(test_ple_and_kernels)
+target_link_libraries(test_ple_and_kernels PRIVATE
+  qwengine_kernels_ple
+  qwengine_kernels_gr
+  qwengine_kernels_linear
+  qwengine_io
+  qwengine_core
+  CUDA::cudart)
+add_test(NAME ple_and_kernels COMMAND test_ple_and_kernels)
+
+add_executable(test_text_and_spec test_text_and_spec.cpp)
+qwengine_internal_includes(test_text_and_spec)
+target_link_libraries(test_text_and_spec PRIVATE
+  qwengine_text
+  qwengine_speculation
+  qwengine_serve_protocol)
+add_test(NAME text_and_spec COMMAND test_text_and_spec)
+
+add_executable(test_dflash2 test_dflash2.cu)
+qwengine_internal_includes(test_dflash2)
+target_link_libraries(test_dflash2 PRIVATE
+  qwengine_kernels_dflash
+  qwengine_kernels_linear
+  qwengine_core
+  CUDA::cudart)
+add_test(NAME dflash2 COMMAND test_dflash2)

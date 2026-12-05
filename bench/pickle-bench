@@ -1,0 +1,35 @@
+#!/bin/bash
+# PickleEngine benchmark, safe to call from Fast Friend itself (takes ~6-10 min):
+#   bench/pickle-bench <tag>     build, borrow the GPU from Fast Friend's server, benchmark, give the GPU back
+# Prints the result next to the best so far (results/best.json) and the reference engines (docs/RESEARCH.md).
+# Machine 2: PICKLE_HOST=<tailscale name> runs the build and benchmark there over ssh instead (no GPU borrowing).
+set -u
+cd "$(dirname "$0")/.."
+tag=${1:-$(git rev-parse --short HEAD 2>/dev/null || date +%s)}
+if [[ -n ${PICKLE_HOST:-} ]]; then
+  rsync -a --delete --exclude build --exclude .git ./ "$PICKLE_HOST:Work/pickle-engine/" && \
+  ssh "$PICKLE_HOST" "cd Work/pickle-engine && PICKLE_HOST= bench/pickle-bench $tag" ; rc=$?
+  rsync -a "$PICKLE_HOST:Work/pickle-engine/results/" results/; exit $rc
+fi
+export PATH=/opt/cuda/bin:$PATH
+[[ -d build ]] || cmake --preset release -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc > results/build-$tag.log 2>&1
+if ! cmake --build build -j 16 >> results/build-$tag.log 2>&1; then echo "BUILD FAILED, last lines:"; grep -E "error|Error" results/build-$tag.log | head -n 20; exit 1; fi
+had_ff=0; curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null && had_ff=1
+[[ $had_ff == 1 ]] && "$HOME/.local/bin/basalt-serve" stop >/dev/null 2>&1
+"$HOME/.local/bin/pi-qwen" --stop >/dev/null 2>&1
+python3 bench/bench.py "$PWD/build/apps/qwengine-serve" "$tag" 2>&1 | grep -E "QA|ERROR|Traceback|Error" ; rc=${PIPESTATUS[0]}
+# give the GPU back before the caller's next model request
+[[ $had_ff == 1 ]] && { "$HOME/.local/bin/basalt-serve" start >/dev/null 2>&1; for _ in $(seq 60); do curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null && break; sleep 1; done; }
+python3 - "$tag" <<'PY'
+import json, os, sys
+tag = sys.argv[1]; f = f"results/bench-{tag}.json"
+if not os.path.exists(f): print("no result file"); sys.exit(1)
+r = json.load(open(f)).get("pickle", {})
+keys = ["qa", "code", "svg", "codegen", "chat", "prose", "prefill"]
+best = json.load(open("results/best.json")) if os.path.exists("results/best.json") else {}
+print("metric   this    best   target(best engine)")
+target = {"svg": 1278, "codegen": 1034, "chat": 501, "prose": 413, "prefill": 17447}
+for k in keys:
+    print(f"{k:8s} {r.get(k, '-')!s:7s} {best.get(k, '-')!s:7s} {target.get(k, '')}")
+PY
+exit $rc

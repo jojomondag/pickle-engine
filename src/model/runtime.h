@@ -1,0 +1,151 @@
+#pragma once
+
+// ModelRuntime owns everything one loaded Qwen4-35B-A3B model needs: GPU-resident weights (FP8
+// dense + NVFP4 routed experts + optional MTP), mmap/RAM FP8 PLE n-gram table, per-sequence
+// state, workspace, and the Forward composer. It runs eager prefill chunks; decode/verify graphs
+// are built on top of it by StepRunner (model/step_graph.h).
+#include "core/arena.h"
+#include "core/host_memory.h"
+#include "io/ple_store.h"
+#include "kernels/linear/linear.h"
+#include "kernels/qsa/qsa.h"
+#include "model/config.h"
+#include "model/dflash_weights.h"
+#include "model/forward.h"
+#include "model/state.h"
+#include "model/weights.h"
+#include "model/workspace.h"
+
+#include <cuda_runtime.h>
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace qwengine::model {
+
+struct RuntimeOptions {
+    std::filesystem::path model_dir;
+    int32_t max_context              = 131072;
+    int32_t prefill_chunk            = 4096;
+    kernels::QsaKvFormat kv          = kernels::QsaKvFormat::K8V8;
+    bool dense_bf16                  = false;
+    kernels::Fp8LinearPath fp8_path  = kernels::Fp8LinearPath::Auto;
+    bool mtp                         = true;
+    std::filesystem::path dflash_dir;
+    bool dflash_use_draft_head       = true;
+    int32_t logit_rows               = 16;
+    int read_threads                 = 8;
+};
+
+struct PrefillHooks {
+    // Called (after a stream sync) once the embedding (layer = -1) and each main layer finished
+    // for the chunk at rows [0, T) = positions [pos0, pos0 + T).
+    std::function<void(int32_t layer, int32_t pos0, int32_t T)> after_layer;
+    // When set, logits are computed for every position of the chunk in slices of logit_rows and
+    // passed as device FP32 [rows][248320] (valid until the callback returns).
+    std::function<void(int32_t pos0, int32_t rows, const float* logits)> on_logits;
+    // Called after every completed chunk with the new position (e.g. to take session snapshots).
+    std::function<void(int32_t position)> after_chunk;
+};
+
+class ModelRuntime {
+public:
+    explicit ModelRuntime(const RuntimeOptions& options);
+    ~ModelRuntime();
+    ModelRuntime(const ModelRuntime&)            = delete;
+    ModelRuntime& operator=(const ModelRuntime&) = delete;
+
+    [[nodiscard]] const RuntimeOptions& options() const noexcept { return options_; }
+    [[nodiscard]] const ModelConfig& config() const noexcept { return config_; }
+    [[nodiscard]] const ModelWeights& weights() const noexcept { return weights_; }
+    [[nodiscard]] const DFlashWeights& dflash_weights() const noexcept { return dflash_weights_; }
+    [[nodiscard]] bool has_dflash() const noexcept { return dflash_weights_.loaded(); }
+    [[nodiscard]] ModelState& state() noexcept { return *state_; }
+    [[nodiscard]] const ModelState& state() const noexcept { return *state_; }
+    [[nodiscard]] Workspace& ws() noexcept { return workspace_->get(); }
+    [[nodiscard]] const WorkspaceBuffer& workspace_buffer() const noexcept { return *workspace_; }
+    [[nodiscard]] Forward& forward() noexcept { return *forward_; }
+    [[nodiscard]] cudaStream_t stream() const noexcept { return stream_; }
+    [[nodiscard]] io::PleStore& ple_store() noexcept { return *ple_store_; }
+    [[nodiscard]] const io::PleStore& ple_store() const noexcept { return *ple_store_; }
+    [[nodiscard]] uint8_t* ple_staging_host() const noexcept {
+        return static_cast<uint8_t*>(ple_buf_.data());
+    }
+    [[nodiscard]] const uint8_t* ple_staging_device() const noexcept {
+        return static_cast<const uint8_t*>(ple_buf_.device_ptr());
+    }
+    [[nodiscard]] std::size_t host_pinned_bytes() const noexcept {
+        return ple_buf_.size() + (input_staging_ ? input_staging_->size() : 0);
+    }
+
+    // New sequence: zero all state, position 0, n-gram history at sequence start.
+    void reset_sequence();
+    [[nodiscard]] int32_t position() const noexcept { return position_; }
+    [[nodiscard]] const io::NgramHistory& ngram_history() const noexcept { return history_; }
+
+    // Eager prefill of `tokens` at the current position (chunks of prefill_chunk). When MTP is
+    // enabled, the MTP layer runs over every prompt position whose next token is known.
+    void prefill(std::span<const int32_t> tokens, const PrefillHooks* hooks = nullptr,
+                 std::optional<int32_t> next_token = std::nullopt);
+    [[nodiscard]] int32_t last_rows() const noexcept { return last_rows_; }
+
+    // Next nonzero step sequence number (used by draft RNG).
+    uint32_t next_seq();
+
+    // Advance position/history after tokens were committed by a decode/verify step.
+    void commit(std::span<const int32_t> tokens);
+
+    // DFlash2 per-sequence recently-used out-of-draft-vocab token supplement (<= 512 ids).
+    void reset_dflash_supplement(std::span<const int32_t> seed_tokens = {});
+    void note_dflash_tokens(std::span<const int32_t> tokens);
+    void sync_dflash_supplement(cudaStream_t s);
+
+    // Session snapshots (GDN recurrent + conv, PLE conv, indexer raw-key rings).
+    [[nodiscard]] std::size_t snapshot_bytes() const;
+    void snapshot_to(void* host) const;
+    void restore_from(const void* host, int32_t position, const io::NgramHistory& history);
+
+    [[nodiscard]] std::string summary() const;
+
+private:
+    void prefill_chunk(const int32_t* tokens, int32_t T, bool has_next, int32_t next,
+                       const PrefillHooks* hooks);
+
+    RuntimeOptions options_;
+    ModelConfig config_;
+    cudaStream_t stream_     = nullptr;
+    cudaStream_t bg_stream_  = nullptr;  // lowest priority; verify GDN/PLE folds
+    cudaStream_t aux_stream_ = nullptr;  // short parallel branches inside a layer
+    ModelWeights weights_;
+    DFlashWeights dflash_weights_;
+    std::unique_ptr<io::PleStore> ple_store_;
+    std::unique_ptr<ModelState> state_;
+    std::unique_ptr<WorkspaceBuffer> workspace_;
+    std::unique_ptr<kernels::CublasLtContext> cublas_;
+    MappedHostBuffer ple_buf_;
+    std::unique_ptr<PinnedHostBuffer> input_staging_;
+    std::unique_ptr<Forward> forward_;
+    io::NgramHistory history_{};
+    int32_t position_  = 0;
+    int32_t last_rows_ = 0;
+    uint32_t seq_      = 0;
+
+    // Host tracking for DFlash2 per-sequence supplement (only active when draft_head is built).
+    std::vector<uint8_t> dflash_in_draft_vocab_;
+    std::vector<uint32_t> dflash_supp_stamp_;
+    uint32_t dflash_supp_epoch_ = 1;
+    std::array<int32_t, kernels::kDflashMaxSupplement> dflash_supp_ids_{};
+    int32_t dflash_supp_count_     = 0;
+    int32_t dflash_supp_write_pos_ = 0;
+    bool dflash_supp_dirty_        = true;
+    std::unique_ptr<PinnedHostBuffer> dflash_supp_stage_;
+};
+
+}  // namespace qwengine::model

@@ -1,0 +1,10 @@
+{
+ "qa": 20,
+ "code": 5,
+ "svg": 1275,
+ "codegen": 1047,
+ "chat": 478,
+ "prose": 371,
+ "prefill": 13132,
+ "tag": "baseline"
+}

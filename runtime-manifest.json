@@ -1,0 +1,76 @@
+{
+  "name": "Qwen4-35B-A3B NVFP4 Abliterated - qwengine",
+  "model": {
+    "repo_id": "satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated",
+    "revision": "2dd42dc94227ae5b34176053e5298d42f1b543dc",
+    "directory": "Qwen4-35B-A3B-NVFP4-Abliterated",
+    "files": {
+      "config.json": {
+        "size": 26326,
+        "sha256": "018d75a4c98b57e2fc37708ee25bb8e813f9ee098374309f46c28116d5d48990"
+      },
+      "generation_config.json": {
+        "size": 214,
+        "sha256": "41ada76e72a046d97b8fd01dce882fc74e896f47d505de86865208b051c2fa44"
+      },
+      "model.safetensors.index.json": {
+        "size": 13846407,
+        "sha256": "8e6a4071a3b4d5ca42c374b9a74f71c6b7d0ba35cff66a136e3f69905f9b8c85"
+      },
+      "model-00001-of-00003.safetensors": {
+        "size": 10006116632,
+        "sha256": "9727285d0f6978aef4890525ae8f7a2f3f49bee26c9eef3889ceb25ee980602a"
+      },
+      "model-00002-of-00003.safetensors": {
+        "size": 10007327728,
+        "sha256": "aa569a02dfca02cfa3f52830d088ed5b050cb7fb24eb37c92aaa9e59bad100f9"
+      },
+      "model-00003-of-00003.safetensors": {
+        "size": 4773412320,
+        "sha256": "2a1af0547d12c147719f6c7f3d2751a741731e80f019a009f4f9ff98731dc44a"
+      },
+      "model-fp8-mtp-ple.safetensors": {
+        "size": 21286170818,
+        "sha256": "49f3224ba6425c8d820adfa73ff97c0236bf3e461acf8ceb2a55d33bcaa05f30"
+      },
+      "tokenizer-compat/chat_template.jinja": {
+        "size": 11897,
+        "sha256": "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0"
+      },
+      "tokenizer-compat/tokenizer.json": {
+        "size": 13305274,
+        "sha256": "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"
+      },
+      "tokenizer-compat/tokenizer_config.json": {
+        "size": 8645,
+        "sha256": "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9"
+      }
+    }
+  },
+  "serving": {
+    "host": "127.0.0.1",
+    "port": 8004,
+    "ctx": 262144,
+    "prefill_chunk": 4096,
+    "default_max_tokens": 32768,
+    "kv": "k8v8",
+    "spec": "auto",
+    "model_id": "qwen4-35b-a3b"
+  },
+  "runtime": {
+    "cuda": "13.4.92",
+    "cuda_packages": [
+      "nvidia-cuda-nvcc==13.4.92",
+      "nvidia-cuda-crt==13.4.92",
+      "nvidia-nvvm==13.4.92",
+      "nvidia-cuda-runtime==13.4.92",
+      "nvidia-cuda-cccl==13.3.4.3.1",
+      "nvidia-nvtx==13.4.92",
+      "nvidia-cublas==13.8.0.4"
+    ],
+    "build_tools": [
+      "cmake==4.4.4",
+      "ninja==1.13.2"
+    ]
+  }
+}
