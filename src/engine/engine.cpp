@@ -326,6 +326,7 @@ void Engine::Impl::start_runtime() {
     rt_     = std::make_unique<model::ModelRuntime>(ro);
     runner_ = std::make_unique<model::StepRunner>(*rt_, options.use_cuda_graph, mtp,
                                                   /*logit_diagnostics=*/false, dflash);
+    runner_->warmup_graphs();
     const int source_cap = dflash ? engine::SpeculationController::kMaxDflashDrafts
                                   : engine::SpeculationController::kMaxMtpDrafts;
     const int max_mtp = options.speculative.max_mtp_drafts == 0

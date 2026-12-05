@@ -98,6 +98,39 @@ void StepRunner::reset_graphs() {
     }
 }
 
+// Captures the decode/verify CUDA graphs at startup, for both the sampled and the raw-greedy set and for every width
+// the speculation schedule can pick, so no request pays the capture stall (first token, or the first step at a new
+// width or after a greedy/sampling switch). Ported from upstream qwengine 23473b2; PickleEngine's block schedule uses
+// every width up to kStepMaxTokens, not only {1, 8}. A capture failure leaves the lazy path in step() in charge.
+void StepRunner::warmup_graphs() {
+    if (!use_graphs_) return;
+    cudaStream_t s              = rt_.stream();
+    const bool saved_raw_greedy = raw_greedy_;
+    const bool draft_en         = mtp_ || dflash_;
+    const int32_t max_width     = dflash_ ? int32_t(kStepMaxTokens) : (mtp_ ? 4 : 1);
+    try {
+        for (const bool greedy_mode : {false, true}) {
+            raw_greedy_      = greedy_mode;
+            GraphSet& graphs = graphs_[greedy_mode ? 1 : 0];
+            for (int32_t T = 1; T <= max_width && T <= int32_t(kStepMaxTokens); ++T) {
+                if (graphs[std::size_t(T)]) continue;
+                DecodeGraphDefinition def;
+                def.capture(s, [&] { enqueue_step(T, s, draft_en); });
+                auto g = std::make_unique<DecodeGraphExecutable>();
+                g->instantiate(def);
+                g->upload(s);
+                graphs[std::size_t(T)] = std::move(g);
+            }
+        }
+        CUDA_CHECK(cudaStreamSynchronize(s));
+    } catch (...) {
+        raw_greedy_ = saved_raw_greedy;
+        reset_graphs();
+        return;
+    }
+    raw_greedy_ = saved_raw_greedy;
+}
+
 void StepRunner::enqueue_mtp(int32_t T, const float* x_src, cudaStream_t s, bool transition_done) {
     Forward& fwd        = rt_.forward();
     Workspace& ws       = rt_.ws();

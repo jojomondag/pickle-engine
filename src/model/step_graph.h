@@ -57,6 +57,7 @@ class StepRunner {
 
   // Drops captured graphs (e.g. after the KV/state buffers were reallocated).
   void reset_graphs();
+  void warmup_graphs();
 
  private:
   void enqueue_step(int32_t T, cudaStream_t s, bool draft);

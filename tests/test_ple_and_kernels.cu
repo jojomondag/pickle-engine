@@ -4,6 +4,7 @@
 #include "core/model_dims.h"
 #include "io/ple_store.h"
 #include "kernels/gr/gr.h"
+#include "kernels/head/head.h"
 #include "kernels/linear/linear.h"
 #include "kernels/ple/ple.h"
 
@@ -11,9 +12,12 @@
 #include <cuda_fp8.h>
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
+#include <numeric>
 #include <random>
 #include <vector>
 
@@ -105,6 +109,129 @@ void test_ple_dequant() {
     require(max_err < 1e-6, "ple_dequant mismatch");
 }
 
+// Ported from upstream qwengine 23473b2: the warp-bitonic sampler against a host reference.
+void test_warp_bitonic_sampling() {
+    constexpr int32_t kDomain = 32768;
+    constexpr int32_t kRows   = 2;
+    std::mt19937 rng(12345);
+    std::normal_distribution<float> ndist(0.0f, 3.0f);
+
+    std::vector<float> h_logits(std::size_t(kRows) * kDomain);
+    for (auto& v : h_logits) v = ndist(rng);
+    // Inject controlled spikes so top-20 ordering and penalty adjustment are non-trivial.
+    h_logits[1234]          = 14.5f;
+    h_logits[20001]         = 13.8f;
+    h_logits[kDomain + 777] = 15.2f;
+
+    std::vector<int32_t> h_idmap(kDomain);
+    for (int32_t i = 0; i < kDomain; ++i) h_idmap[std::size_t(i)] = i * 3 + 5;
+    std::vector<int32_t> h_counts(dims::kVocab, 0);
+    h_counts[std::size_t(h_idmap[1234])] = 2;
+    const int32_t h_overlay[1]           = {h_idmap[20001]};
+    const int32_t h_pos[kRows]           = {10, 11};
+    const uint32_t h_draw                = 7u;
+
+    DeviceBuffer d_logits(h_logits.size() * sizeof(float));
+    DeviceBuffer d_idmap(h_idmap.size() * sizeof(int32_t));
+    DeviceBuffer d_counts(h_counts.size() * sizeof(int32_t));
+    DeviceBuffer d_overlay(sizeof(h_overlay));
+    DeviceBuffer d_pos(sizeof(h_pos));
+    DeviceBuffer d_draw(sizeof(h_draw));
+    DeviceBuffer d_out(sizeof(int32_t) * kRows);
+    DeviceBuffer d_dist(sizeof(DraftDistribution) * kRows);
+    DeviceBuffer d_cfg(sizeof(SamplingConfig));
+    const std::size_t ws_bytes = sampling_workspace_bytes(kDomain, kRows);
+    DeviceBuffer d_ws(ws_bytes);
+
+    CUDA_CHECK(cudaMemcpy(d_logits.p, h_logits.data(), d_logits.bytes, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_idmap.p, h_idmap.data(), d_idmap.bytes, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_counts.p, h_counts.data(), d_counts.bytes, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_overlay.p, h_overlay, sizeof(h_overlay), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_pos.p, h_pos, sizeof(h_pos), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_draw.p, &h_draw, sizeof(h_draw), cudaMemcpyHostToDevice));
+
+    // 1. Greedy with presence+frequency penalty + overlay
+    SamplingConfig cfg{};
+    cfg.temperature       = 0.0f;
+    cfg.top_k             = 20;
+    cfg.top_p             = 0.95f;
+    cfg.presence_penalty  = 1.5f;
+    cfg.frequency_penalty = 0.5f;
+    cfg.seed              = 99999ULL;
+    cfg.token_counts      = static_cast<int32_t*>(d_counts.p);
+    CUDA_CHECK(cudaMemcpy(d_cfg.p, &cfg, sizeof(cfg), cudaMemcpyHostToDevice));
+    sample_drafts(static_cast<const float*>(d_logits.p), kRows, kDomain, kDomain,
+                  static_cast<const int32_t*>(d_idmap.p),
+                  static_cast<const SamplingConfig*>(d_cfg.p),
+                  static_cast<const int32_t*>(d_pos.p), 2, static_cast<const uint32_t*>(d_draw.p),
+                  static_cast<const int32_t*>(d_overlay.p), 1, static_cast<int32_t*>(d_out.p),
+                  static_cast<DraftDistribution*>(d_dist.p), d_ws.p, d_ws.bytes, nullptr);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    int32_t got_greedy[kRows] = {};
+    CUDA_CHECK(cudaMemcpy(got_greedy, d_out.p, sizeof(got_greedy), cudaMemcpyDeviceToHost));
+    for (int r = 0; r < kRows; ++r) {
+        float best_v = -1e30f;
+        int best_i   = -1;
+        for (int i = 0; i < kDomain; ++i) {
+            int cnt = h_counts[std::size_t(h_idmap[std::size_t(i)])] +
+                      (h_idmap[std::size_t(i)] == h_overlay[0] ? 1 : 0);
+            float v = h_logits[std::size_t(r) * kDomain + std::size_t(i)];
+            if (cnt > 0) v -= cfg.presence_penalty;
+            v -= cfg.frequency_penalty * float(cnt);
+            if (v > best_v) {
+                best_v = v;
+                best_i = i;
+            }
+        }
+        require(got_greedy[r] == h_idmap[std::size_t(best_i)],
+                "sample_drafts greedy with penalties mismatch");
+    }
+
+    // 2. Stochastic top-k/top-p with penalties + DraftDistribution verification
+    cfg.temperature = 0.8f;
+    cfg.top_k       = 12;
+    cfg.top_p       = 0.9f;
+    CUDA_CHECK(cudaMemcpy(d_cfg.p, &cfg, sizeof(cfg), cudaMemcpyHostToDevice));
+    sample_drafts(static_cast<const float*>(d_logits.p), kRows, kDomain, kDomain,
+                  static_cast<const int32_t*>(d_idmap.p),
+                  static_cast<const SamplingConfig*>(d_cfg.p),
+                  static_cast<const int32_t*>(d_pos.p), 2, static_cast<const uint32_t*>(d_draw.p),
+                  static_cast<const int32_t*>(d_overlay.p), 1, static_cast<int32_t*>(d_out.p),
+                  static_cast<DraftDistribution*>(d_dist.p), d_ws.p, d_ws.bytes, nullptr);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    int32_t got_tok[kRows]          = {};
+    DraftDistribution got_dist[kRows] = {};
+    CUDA_CHECK(cudaMemcpy(got_tok, d_out.p, sizeof(got_tok), cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(got_dist, d_dist.p, sizeof(got_dist), cudaMemcpyDeviceToHost));
+    for (int r = 0; r < kRows; ++r) {
+        std::vector<std::pair<float, int>> items(kDomain);
+        for (int i = 0; i < kDomain; ++i) {
+            int cnt = h_counts[std::size_t(h_idmap[std::size_t(i)])] +
+                      (h_idmap[std::size_t(i)] == h_overlay[0] ? 1 : 0);
+            float v = h_logits[std::size_t(r) * kDomain + std::size_t(i)];
+            if (cnt > 0) v -= cfg.presence_penalty;
+            v -= cfg.frequency_penalty * float(cnt);
+            items[std::size_t(i)] = {v, i};
+        }
+        std::partial_sort(items.begin(), items.begin() + cfg.top_k, items.end(),
+                          [](const auto& a, const auto& b) {
+                              return a.first != b.first ? a.first > b.first : a.second < b.second;
+                          });
+        require(got_dist[r].n >= 1 && got_dist[r].n <= cfg.top_k, "bad DraftDistribution support");
+        float psum = 0.0f;
+        bool found = false;
+        for (int j = 0; j < got_dist[r].n; ++j) {
+            require(got_dist[r].ids[j] == h_idmap[std::size_t(items[std::size_t(j)].second)],
+                    "warp-bitonic top-k id order mismatch");
+            psum += got_dist[r].probs[j];
+            if (got_dist[r].ids[j] == got_tok[r]) found = true;
+        }
+        require(std::fabs(psum - 1.0f) < 1e-4f, "DraftDistribution probabilities do not sum to 1");
+        require(found, "sampled draft token outside DraftDistribution support");
+    }
+    std::cout << "  warp-bitonic sampling & sample_drafts ok\n";
+}
+
 void test_gr_norm_down_equivalence(int T) {
     // Compare fused gr_norm_down against unfused gr_norm + linear_fp8(256, 8192, SiluQuarter).
     // T=4 exercises the non-packed exact path; T=7,8 the packed-BF16 path (FuseRows 4 at T=7,8).
@@ -189,6 +316,7 @@ int main() {
     std::cout << "[test_ple_and_kernels]\n";
     test_ngram_hashing();
     test_ple_dequant();
+    test_warp_bitonic_sampling();
     test_gr_norm_down_equivalence(4);
     test_gr_norm_down_equivalence(7);
     test_gr_norm_down_equivalence(8);
