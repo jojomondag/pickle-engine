@@ -48,3 +48,24 @@ Strata 0.2.26-27 ~250-450 decode, ~1.1-2.1k prefill.
 
 ## Machine 2 baseline (aidator, RTX 5090, no LACT profile)
 svg 1287, codegen 1054, chat 460, prose 406, prefill 14889, QA 20/20, code 5/5. Benchmarks now run there by default (bench/pickle-bench).
+
+## Prefill root cause (iteration 4 profiler, aidator, 16034 tok, 4 chunks)
+
+PICKLE_PREFILL_PROFILE=1 CUDA-event breakdown of the 1.11 s prefill (first "chunk" is a ~53 ms warmup, excluded):
+
+| Cost | % prefill | Root cause vs Basalt | Candidate fix |
+|---|---|---|---|
+| moe_experts | 23.6% | NVFP4 decoded on the fly -> BF16, m16n8k16 BF16 MMA | W4A4 FP4 tensor cores (Basalt moe_fp4.cu), ~600 us expected |
+| gdn_recur | 17.7% | FP32 scalar FMA scan, no tensor cores, 236 MB workspace | tensor-core scan (Basalt gdn_prompt.cu); needs parity check |
+| qsa_attn | 12.1% | not yet studied | - |
+| gr_read | 11.0% | GR GEMMs at 65-69% of peak | A8 for GR GEMMs (~2 lines) |
+| gdn_gemm_qkvz | 10.6% | - | - |
+| gdn_out | 6.7% | gdn_out_norm = 131072 single-warp CTAs | kNormWarps 1->16 (DONE, +2% prefill) |
+
+Steady-state per-chunk per-layer: GDN attn ~3450 us (recur ~1670, qkvz ~990, out ~628), gr_read ~730 us,
+moe ~1980 us (experts ~1642, shared ~197, router ~102). Chunk size is NOT the gap: Basalt also uses kChunk = 4096
+(src/dense/internal.hpp:31). The gap is in the kernels.
+
+Landed (iteration 4): kNormWarps 1->16 in src/kernels/gdn/norm.cu. prefill 14889 -> 15250 (+2.4%), prose 406 -> 427,
+chat 460 -> 474. Basalt reference paths: src/dense/forward.cpp (chunk_gdn ~608, moe_apply ~336),
+src/kernels/cuda/gdn_prompt.cu, src/models/qwen4exp/prefill/gdn.cpp, include/basalt/kernels/gdn_prompt.hpp.

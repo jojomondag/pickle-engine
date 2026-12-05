@@ -13,3 +13,20 @@ The model spent its whole 32k output budget thinking in one reply and never acte
 
 ## Iteration 3 (crashed)
 ask_advisor crashed pi (its a2a-advisor helper was missing after the reinstall). Fixed: the advisor now asks Claude directly and can no longer crash the session. Iteration 3 had been reading the GatedDeltaNet recurrent/prefill kernels (src/kernels/gdn) for the prefill gap.
+
+## Iteration 4 (kept)
+Hypothesis: the prefill profiler (scaffolding from iterations 1-3, run on aidator via scripts/prefill-prof.sh) put
+`gdn_out` at 6.7% of prefill and showed `gdn_out_norm` launches 131072 single-warp CTAs (`kNormWarps = 1`,
+src/kernels/gdn/norm.cu). Basalt's gdn_prompt.cu uses 16 warps per CTA for the same shape.
+Change: `kNormWarps` 1 -> 16 (10240 CTAs of 512 threads; per-warp `warp_sum` reductions stay independent, PDL is
+per-CTA); split the `gdn_out` profiler mark into `gdn_out_norm` + `gdn_out_gemm` so the next profiling run gets the
+exact split. Commit 663af9a on iter1-prefill.
+Numbers (aidator, before -> after, two independent runs): prefill 14889 -> 15197 / 15250 (+2.2-2.4%),
+prose 406 -> 427, chat 460 -> 474, svg 1287 -> 1268, codegen 1054 -> 1040, QA 20/20, code 5/5.
+Kept: prefill (the target) improved, quality holds, no metric >3% worse (svg/codegen -1.5% is within tolerance; the
+chat/prose gains are consistent across both runs). Merged to main, best-aidator.json updated.
+Next: the big prefill levers, in order. (1) `moe_experts` = 23.6% of prefill: NVFP4 weights decoded on the fly to
+BF16 and run through m16n8k16 BF16 MMA; switch to W4A4 FP4 tensor cores like Basalt's moe_fp4.cu (expected ~15%).
+(2) `gdn_recur` = 17.7%: FP32 scalar-FMA chunked scan, 236 MB workspace; tensor-core scan like Basalt gdn_prompt.cu
+(expected ~13% but changes numerics, needs a parity check). (3) `gr_read` = 11%: GR GEMMs at 65-69% of peak, try A8.
+Do moe_experts first (biggest, most contained).
