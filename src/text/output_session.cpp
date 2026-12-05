@@ -1,14 +1,12 @@
 // Modified for qwengine from cinference:src/models/qwen3_5/frontend/output_session.cpp @ 383e5db. See NOTICE.
 #include "text/output_session.h"
 #include "text/chat_template.h"
+#include "text/loop_guard.h"
 #include "text/tokenizer.h"
 #include "text/tool_call_parser.h"
 #include "text/unicode.h"
 #include <algorithm>
 #include <array>
-#include <cstdio>
-#include <cstdlib>
-#include <functional>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -130,24 +128,6 @@ struct DecoderState {
     std::optional<std::uint32_t> matched_stop_order;
 };
 
-// Thinking loop guard. A model that gets stuck repeats a handful of short lines ("Let me run it.",
-// "OK.", "Invoking bash.") until the thinking budget runs out, and every such loop left in the
-// conversation makes the next turn loop sooner. When the last kLoopWindow non-empty thinking lines
-// hold kLoopMaxDistinct or fewer distinct lines, the thinking is closed early with the same control
-// suffix the budget uses. Normal reasoning and drafted code stay far above that. PICKLE_LOOP_GUARD=0
-// turns it off.
-inline constexpr std::size_t kLoopWindow      = 48;
-inline constexpr std::size_t kLoopMaxDistinct = 12;
-inline constexpr std::size_t kLoopLineCap     = 240;
-
-bool loop_guard_enabled() {
-    static const bool enabled = [] {
-        const char* value = std::getenv("PICKLE_LOOP_GUARD");
-        return value == nullptr || std::string_view(value) != "0";
-    }();
-    return enabled;
-}
-
 struct SemanticThinkingState {
     std::optional<std::uint32_t> budget;
     std::string close_pending;
@@ -156,53 +136,19 @@ struct SemanticThinkingState {
     bool in_reasoning                   = false;
     bool control_pending                = false;
     bool applied                        = false;
-    // loop guard
-    std::string line;
-    std::array<std::uint64_t, kLoopWindow> recent{};
-    std::size_t recent_count = 0;
-    bool looping             = false;
+    // Loop guard (text/loop_guard.h); both stay idle when the request did not ask for it.
+    bool loop_guard = false;
+    RepeatTracker thinking_repeats{RepeatRule::Thinking};
+    RepeatTracker answer_repeats{RepeatRule::Answer};
+    // Set when looping thinking was closed: thinking_repeats then reads the answer's prose too,
+    // until a tool call starts.
+    bool carry_into_answer        = false;
+    LoopGuardTrip loop_guard_trip = LoopGuardTrip::None;
 };
-
-void loop_guard_push_line(SemanticThinkingState& state) {
-    std::string_view text = state.line;
-    while (!text.empty() && (text.front() == ' ' || text.front() == '\t' || text.front() == '\r')) {
-        text.remove_prefix(1);
-    }
-    while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r')) {
-        text.remove_suffix(1);
-    }
-    if (!text.empty()) {
-        state.recent[state.recent_count % kLoopWindow] = std::hash<std::string_view>{}(text);
-        ++state.recent_count;
-        if (state.recent_count >= kLoopWindow && !state.looping) {
-            std::array<std::uint64_t, kLoopWindow> sorted = state.recent;
-            std::sort(sorted.begin(), sorted.end());
-            const auto distinct = static_cast<std::size_t>(
-                std::unique(sorted.begin(), sorted.end()) - sorted.begin());
-            state.looping = distinct <= kLoopMaxDistinct;
-        }
-    }
-    state.line.clear();
-}
-
-void feed_loop_guard(SemanticThinkingState& state, std::string_view bytes) {
-    // A "line" ends at a newline or at a sentence end (". ", "! ", "? "), so a loop written on one
-    // long line counts too.
-    for (const char c : bytes) {
-        const bool sentence_end = c == ' ' && !state.line.empty() &&
-                                  (state.line.back() == '.' || state.line.back() == '!' ||
-                                   state.line.back() == '?');
-        if (c == '\n' || sentence_end) {
-            loop_guard_push_line(state);
-        } else if (state.line.size() < kLoopLineCap) {
-            state.line.push_back(c);
-        }
-    }
-}
 
 void feed_semantic_thinking(SemanticThinkingState& state, std::string_view bytes) {
     if (!state.in_reasoning || bytes.empty()) { return; }
-    if (!state.applied && loop_guard_enabled()) { feed_loop_guard(state, bytes); }
+    if (state.loop_guard && !state.applied) { state.thinking_repeats.feed(bytes); }
     state.close_pending.append(bytes);
     if (state.close_pending.find(kThinkClose) != std::string::npos) {
         state.close_pending.clear();
@@ -385,12 +331,12 @@ public:
         }
         state.in_reasoning        = split_reasoning;
         semantic.budget           = thinking.budget;
+        semantic.loop_guard       = thinking.loop_guard && !output.raw;
         // The presentation decoder already tracks normal reasoning output. Keep the independent
-        // semantic tracker dormant unless a cap needs it, so the default unlimited path does not
-        // decode every model token twice.
-        // The loop guard needs it too.
+        // semantic tracker dormant unless a cap or the loop guard needs it, so the plain
+        // unlimited path does not decode every model token twice.
         semantic.in_reasoning =
-            starts_in_reasoning && (thinking.budget.has_value() || loop_guard_enabled());
+            starts_in_reasoning && (thinking.budget.has_value() || semantic.loop_guard);
     }
 
     std::shared_ptr<const Tokenizer> tokenizer;
@@ -495,6 +441,16 @@ OutputDecision OutputSession::preview_model(std::span<const TokenId> tokens,
                 throw std::logic_error("model output exceeded the licensed thinking budget");
             }
             feed_semantic_thinking(impl_->preview_semantic, decoded.bytes);
+        } else if (impl_->preview_semantic.loop_guard) {
+            SemanticThinkingState& guard = impl_->preview_semantic;
+            guard.answer_repeats.feed(decoded.bytes);
+            if (guard.carry_into_answer) {
+                if (decoded.bytes.find("<tool_call>") != std::string_view::npos) {
+                    guard.carry_into_answer = false;
+                } else {
+                    guard.thinking_repeats.feed(decoded.bytes);
+                }
+            }
         }
 
         const bool stop_token =
@@ -538,13 +494,24 @@ OutputDecision OutputSession::preview_model(std::span<const TokenId> tokens,
         terminalize(impl_->preview_state, impl_->policy, impl_->preview_output, count);
         return complete(count, limit_reason);
     }
-    if (impl_->preview_semantic.in_reasoning && impl_->preview_semantic.looping &&
-        !impl_->preview_semantic.applied && impl_->thinking_control_tokens &&
-        !impl_->thinking_control_tokens->empty()) {
-        std::fprintf(stderr, "[loop-guard] thinking repeats itself after %u tokens; closing it\n",
-                     impl_->preview_semantic.model_thinking_tokens);
-        impl_->preview_semantic.control_pending = true;
-        return complete(count, FinishReason::None, ContinuationAction::ApplyTargetControl);
+    if (impl_->preview_semantic.loop_guard) {
+        SemanticThinkingState& guard = impl_->preview_semantic;
+        // Thinking that repeats itself is closed like thinking that ran out of budget. The
+        // suffix and one token after it have to fit; otherwise the output limit ends it soon.
+        if (guard.in_reasoning && !guard.applied && guard.thinking_repeats.looping() &&
+            impl_->thinking_control_tokens && !impl_->thinking_control_tokens->empty() &&
+            total_budget_remaining - count > impl_->thinking_control_tokens->size()) {
+            guard.loop_guard_trip = LoopGuardTrip::Thinking;
+            guard.control_pending = true;
+            return complete(count, FinishReason::None, ContinuationAction::ApplyTargetControl);
+        }
+        if (!guard.in_reasoning &&
+            (guard.answer_repeats.looping() ||
+             (guard.carry_into_answer && guard.thinking_repeats.looping()))) {
+            guard.loop_guard_trip = LoopGuardTrip::Answer;
+            terminalize(impl_->preview_state, impl_->policy, impl_->preview_output, count);
+            return complete(count, FinishReason::OutputLimit);
+        }
     }
     if (impl_->preview_semantic.in_reasoning && impl_->preview_semantic.budget &&
         impl_->preview_semantic.model_thinking_tokens == *impl_->preview_semantic.budget) {
@@ -611,6 +578,10 @@ OutputDecision OutputSession::preview_control(std::span<const TokenId> tokens,
     }
     if (impl_->split_reasoning && impl_->preview_state.in_reasoning) {
         throw std::logic_error("canonical thinking control did not close the reasoning channel");
+    }
+    if (impl_->preview_semantic.loop_guard_trip == LoopGuardTrip::Thinking) {
+        impl_->preview_semantic.thinking_repeats.restart_window();
+        impl_->preview_semantic.carry_into_answer = true;
     }
     impl_->preview_semantic.control_pending = false;
     impl_->preview_semantic.applied         = true;
@@ -706,6 +677,7 @@ ThinkingBudgetStats OutputSession::thinking_stats() const noexcept {
         .model_thinking_tokens = impl_->semantic.model_thinking_tokens,
         .injected_tokens       = impl_->semantic.injected_tokens,
         .applied               = impl_->semantic.applied,
+        .loop_guard            = impl_->semantic.loop_guard_trip,
     };
 }
 

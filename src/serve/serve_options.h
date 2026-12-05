@@ -33,6 +33,9 @@ struct ServeOptions {
     std::optional<bool> enable_thinking;
     std::optional<bool> preserve_thinking;
     std::optional<std::uint32_t> default_thinking_budget;
+    // Close thinking that repeats itself, end an answer that does, and leave earlier turns' loops
+    // out of the prompt (text/loop_guard.h). --no-loop-guard or PICKLE_LOOP_GUARD=0 turns it off.
+    bool loop_guard        = true;
     int default_max_tokens = kDefaultMaxTokens;
     bool enable_cors       = false; // permissive CORS headers for browser UIs
     // Process-level overrides layered between model/mode defaults and request fields.

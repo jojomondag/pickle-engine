@@ -121,7 +121,8 @@ def wait_loaded(p):
 
 
 def bench(label, stem):
-    env = dict(os.environ, PATH=f"{B}/venv/bin:/opt/cuda/bin:" + os.environ["PATH"])
+    # The loop guard stays off: a bench measures what the model writes, to its last token.
+    env = dict(os.environ, PICKLE_LOOP_GUARD="0", PATH=f"{B}/venv/bin:/opt/cuda/bin:" + os.environ["PATH"])
     log = open(OUT + ".server.log", "w")
     p = subprocess.Popen([SERVE, "--model-dir", f"{B}/ckpt/{stem}", "--dflash-dir", f"{B}/ckpt/Qwen4-35B-A3B-Dflash2", "--ctx", "32768", "--prefill-chunk", CHUNK, "--kv", "k8v8", "--spec", "auto", "--host", "127.0.0.1", "--port", str(PORT)],
                          stdout=log, stderr=log, env=env, start_new_session=True)

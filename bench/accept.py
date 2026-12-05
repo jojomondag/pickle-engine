@@ -31,7 +31,8 @@ out = {}
 for label, stem in json.loads(sys.argv[1]).items():
     p = subprocess.Popen([SERVE, "--model-dir", f"{B}/ckpt/{stem}", "--dflash-dir", f"{B}/ckpt/Qwen4-35B-A3B-Dflash2",
                           "--ctx", "32768", "--kv", "k8v8", "--spec", "auto", "--host", "127.0.0.1", "--port", str(PORT)],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                         env=dict(os.environ, PICKLE_LOOP_GUARD="0"))
     try:
         for _ in range(300):
             try: urllib.request.urlopen(f"http://127.0.0.1:{PORT}/v1/models", timeout=2); break

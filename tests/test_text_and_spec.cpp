@@ -4,10 +4,12 @@
 #include "qwengine/types.h"
 #include "serve/cli_common.h"
 #include "text/frontend.h"
+#include "text/loop_guard.h"
 #include "text/output_session.h"
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -81,8 +83,292 @@ void test_speculation_controller() {
     std::cout << "  speculation_controller ok\n";
 }
 
+// QWENGINE_TEST_TOKENIZER_DIR names a tokenizer-compat directory for the tests that need one.
+std::filesystem::path tokenizer_dir() {
+    const char* dir = std::getenv("QWENGINE_TEST_TOKENIZER_DIR");
+    return dir != nullptr ? dir : "/mnt/data/qwen4/nvfp4/tokenizer-compat";
+}
+
+// ---- loop guard ---------------------------------------------------------------------------
+
+// Healthy thinking: every sentence new, with the filler a model sprinkles in.
+std::string healthy_thinking(int sentences) {
+    std::string text;
+    for (int i = 0; i < sentences; ++i) {
+        text += "Step " + std::to_string(i) + " reads the row at offset " + std::to_string(i * 37) +
+                " and checks it.\n";
+        if (i % 7 == 3) { text += "Hmm.\n"; }
+        if (i % 11 == 5) { text += "Let me reconsider.\n"; }
+    }
+    return text;
+}
+
+// The loop of the 2026-12-05 agent session, as the model wrote it.
+std::string action_loop(int rounds) {
+    std::string text;
+    for (int i = 0; i < rounds; ++i) {
+        text += "Invoking bash.\n\nLet me run it.\n\nOK.\n\n";
+        text += i % 3 == 0 ? "Enough. Invoking bash.\n\n" : "Actually, let me invoke it.\n\n";
+    }
+    return text;
+}
+
+// Going round in circles: filler between the same few facts, in a changing order.
+std::string rumination(int rounds) {
+    static const char* const facts[] = {
+        "The weight row is 1024 bytes.",        "So load_w reads the row and the row after it.",
+        "But the decode handles one row.",      "Unless r0 and r1 are two halves of one row.",
+        "And the K dimension is 32 values.",    "So the fragment is two registers.",
+        "But scale_vec::4X is four vectors.",   "The gate and up rows are interleaved.",
+        "So the layout is not row-interleaved."};
+    std::string text;
+    for (int i = 0; i < rounds; ++i) {
+        text += facts[(i * 5) % 9];
+        text += "\nHmm.\n";
+        text += i % 2 == 0 ? "Let me reconsider.\n" : "Actually — let me reconsider.\n";
+        if (i % 4 == 1) { text += "Round " + std::to_string(i) + " of this.\n"; }
+    }
+    return text;
+}
+
+bool loops(text::RepeatRule rule, std::string_view text) {
+    text::RepeatTracker tracker(rule);
+    tracker.feed(text);
+    return tracker.looping();
+}
+
+void test_loop_guard_rules() {
+    using text::RepeatRule;
+    require(!loops(RepeatRule::Thinking, healthy_thinking(600)), "healthy thinking must pass");
+    require(loops(RepeatRule::Thinking, action_loop(40)), "action loop must trip");
+    require(loops(RepeatRule::Thinking, rumination(60)), "rumination must trip");
+    require(!loops(RepeatRule::Thinking, action_loop(8)), "a few repeats are not a loop");
+    // A loop on one long line: sentence ends cut it into units.
+    std::string one_line;
+    for (int i = 0; i < 80; ++i) { one_line += "Let me run it. OK. Invoking bash. "; }
+    require(loops(RepeatRule::Thinking, one_line), "loop on one line must trip");
+    // Healthy thinking first, then the loop: found within about a window of the loop's start.
+    {
+        text::RepeatTracker tracker(RepeatRule::Thinking);
+        tracker.feed(healthy_thinking(200));
+        const std::uint64_t before = tracker.units();
+        const std::string loop = action_loop(60);
+        std::size_t fed = 0;
+        while (!tracker.looping() && fed < loop.size()) { tracker.feed(loop.substr(fed++, 1)); }
+        require(tracker.looping(), "loop after healthy thinking must trip");
+        require(tracker.units() - before <= 70, "loop must trip within 70 units of its start");
+    }
+    // The split of the byte stream does not matter.
+    {
+        const std::string text = healthy_thinking(50) + rumination(40);
+        text::RepeatTracker whole(RepeatRule::Thinking), bytes(RepeatRule::Thinking);
+        whole.feed(text);
+        for (const char c : text) { bytes.feed(std::string_view(&c, 1)); }
+        require(whole.units() == bytes.units() && whole.looping() == bytes.looping(),
+                "feed split changed the result");
+    }
+    // A code draft repeats braces and fences, not itself.
+    {
+        std::string code;
+        for (int i = 0; i < 120; ++i) {
+            code += "```cpp\nfor (int n = 0; n < " + std::to_string(i) + "; ++n) {\n    acc[" +
+                    std::to_string(i) + "] += row[n];\n}\n```\nThat covers case " +
+                    std::to_string(i) + ".\n";
+        }
+        require(!loops(RepeatRule::Thinking, code), "code draft must pass");
+    }
+
+    // Answer rule: an edit that carries its old text and the new one, twice the same lines.
+    {
+        std::string block;
+        for (int i = 0; i < 150; ++i) {
+            block += "    CUDA_CHECK(cudaFuncSetAttribute(kernel_" + std::to_string(i) + ", attr));\n";
+        }
+        require(!loops(RepeatRule::Answer, block + block), "edit with old and new text must pass");
+    }
+    {
+        std::string table, zeros, tiles;
+        for (int i = 0; i < 400; ++i) {
+            table += "| " + std::to_string(i) + " | " + std::to_string(i * i) + " | prime |\n";
+            zeros += "0,\n";
+            tiles += i % 9 == 0 ? "#..............#\n" : "################\n";
+        }
+        require(!loops(RepeatRule::Answer, table), "table must pass");
+        require(!loops(RepeatRule::Answer, zeros), "short data rows must pass");
+        require(loops(RepeatRule::Answer, tiles), "400 rows from two patterns is past the rule");
+    }
+    require(loops(RepeatRule::Answer, action_loop(60)), "answer loop must trip");
+    require(!loops(RepeatRule::Answer, action_loop(40)), "answer rule waits for 192 units");
+    require(!loops(RepeatRule::Answer, healthy_thinking(600)), "healthy answer must pass");
+    // Lines inside a JSON string arrive as the two characters \n.
+    {
+        std::string json = "{\"command\": \"";
+        for (int i = 0; i < 260; ++i) { json += i % 2 ? "echo retrying now\\n" : "sleep 1 && true\\n"; }
+        require(loops(RepeatRule::Answer, json), "escaped newlines must split units");
+    }
+
+    // without_thinking_loop: keeps what came before the loop.
+    {
+        const std::string head = healthy_thinking(100);
+        const std::string text = head + action_loop(100);
+        const std::string_view kept = text::without_thinking_loop(text);
+        require(kept.size() < text.size(), "loop must be cut");
+        require(kept.size() + 800 > head.size() && kept.size() < head.size() + 400,
+                "cut must land near the loop's start");
+        require(text::without_thinking_loop(head) == head, "healthy thinking is returned whole");
+        require(text::without_thinking_loop(kept) == kept, "the cut text is stable");
+        require(text::without_thinking_loop(action_loop(100)).size() < 120,
+                "all loop: only its first round is kept");
+    }
+    // without_loops: an answer that keeps the thinking's loop going is cut too; an answer after
+    // looping thinking that says something new is kept, and so is a turn that never looped.
+    {
+        const std::string thinking = healthy_thinking(100) + rumination(120);
+        const std::string fresh    = "The layout is row-interleaved after all. I will read mma.cuh.";
+        const std::string stuck    = fresh + "\n" + rumination(120);
+        const auto fine = text::without_loops(thinking, fresh);
+        require(fine.thinking.size() < thinking.size() && fine.answer == fresh,
+                "a fresh answer after looping thinking is kept");
+        const auto cut = text::without_loops(thinking, stuck);
+        require(cut.answer.size() < 400 && cut.answer.substr(0, 20) == fresh.substr(0, 20),
+                "an answer that keeps looping is cut near its start");
+        const auto whole = text::without_loops(healthy_thinking(100), stuck);
+        require(whole.answer == stuck, "a turn whose thinking did not loop is returned whole");
+    }
+    std::cout << "  loop guard rules ok\n";
+}
+
+struct SessionRun {
+    std::string reasoning, content;
+    FinishReason finish = FinishReason::None;
+    ThinkingBudgetStats stats;
+    std::uint32_t tokens = 0;
+};
+
+// Drives an output session the way Engine::generate does, five tokens a round.
+SessionRun run_session(const text::Frontend& fe, const text::PreparedText& prompt,
+                       const std::string& model_text, ThinkingControlOptions thinking,
+                       std::uint32_t budget) {
+    auto session = fe.make_output_session(prompt, StopPolicy{}, OutputOptions{}, thinking);
+    const std::vector<TokenId> ids = fe.tokenize_text(model_text);
+    SessionRun run;
+    const auto publish = [&](text::PublishedOutput output) {
+        for (const auto& delta : output) {
+            (delta.channel == OutputChannel::Reasoning ? run.reasoning : run.content) += delta.text;
+        }
+    };
+    std::size_t next = 0;
+    bool after_control = false;
+    while (next < ids.size() && run.tokens < budget) {
+        std::size_t n = std::min<std::size_t>({5, ids.size() - next, budget - run.tokens});
+        const auto decision = session.preview_model(
+            std::span<const TokenId>(ids.data() + next, n), budget - run.tokens,
+            FinishReason::OutputLimit);
+        publish(session.commit_preview());
+        run.tokens += decision.accepted_tokens;
+        next += decision.accepted_tokens;
+        if (decision.finished()) {
+            run.finish = decision.finish_reason;
+            break;
+        }
+        if (decision.continuation == text::ContinuationAction::ApplyTargetControl) {
+            const auto span = session.pending_control_tokens();
+            const std::vector<TokenId> control(span.begin(), span.end());
+            const auto closed = session.preview_control(control, budget - run.tokens);
+            publish(session.commit_preview());
+            run.tokens += closed.accepted_tokens;
+            // The model answers after the forced close; skip the rest of its loop.
+            if (!after_control) {
+                const auto answer = model_text.find("</think>");
+                require(answer != std::string::npos, "test text needs an answer part");
+                const auto prefix = fe.tokenize_text(model_text.substr(0, answer + 8));
+                next          = prefix.size();
+                after_control = true;
+            }
+        }
+    }
+    run.stats = session.thinking_stats();
+    return run;
+}
+
+void test_loop_guard_session_if_present() {
+    const std::filesystem::path tok_dir = tokenizer_dir();
+    if (!std::filesystem::exists(tok_dir / "tokenizer.json")) {
+        std::cout << "  loop guard session skipped (set QWENGINE_TEST_TOKENIZER_DIR)\n";
+        return;
+    }
+    auto fe = text::Frontend::load(tok_dir, text::FrontendOptions{{}, 8192});
+    PromptInput input;
+    input.messages.push_back({ChatRole::User, "Run the build."});
+    const auto prompt = fe.prepare(input);
+    require(prompt.starts_in_reasoning, "prompt starts in reasoning");
+    const std::string answer = "</think>\n\nRunning the build now.<|im_end|>";
+    const std::string looping = "I need to run the build.\n\n" + action_loop(400) + answer;
+
+    // Guard on: the thinking is closed early and the answer follows.
+    {
+        const auto run = run_session(fe, prompt, looping, ThinkingControlOptions{{}, true}, 8000);
+        require(run.stats.loop_guard == LoopGuardTrip::Thinking, "guard must close the thinking");
+        require(run.stats.applied && run.stats.injected_tokens > 0, "control suffix must be applied");
+        require(run.stats.model_thinking_tokens < 700, "thinking must close within 700 tokens");
+        require(run.content.find("Running the build now.") != std::string::npos, "answer follows");
+        require(run.finish == FinishReason::StopToken, "request ends at the stop token");
+    }
+    // Guard off (the library default): the loop runs to the end of its text.
+    {
+        const auto run = run_session(fe, prompt, looping, ThinkingControlOptions{}, 8000);
+        require(run.stats.loop_guard == LoopGuardTrip::None && !run.stats.applied, "guard is opt-in");
+        require(run.stats.model_thinking_tokens == 0 || run.reasoning.size() > 10000,
+                "without the guard the whole loop is thinking");
+    }
+    // The thinking budget still closes thinking the guard has no quarrel with.
+    {
+        const std::string long_thinking = healthy_thinking(300) + answer;
+        const auto run =
+            run_session(fe, prompt, long_thinking, ThinkingControlOptions{{200}, true}, 8000);
+        require(run.stats.applied && run.stats.loop_guard == LoopGuardTrip::None,
+                "budget close is not a guard trip");
+        require(run.stats.model_thinking_tokens == 200, "budget close at the budget");
+    }
+    // Healthy thinking passes untouched.
+    {
+        const auto run = run_session(fe, prompt, healthy_thinking(300) + answer,
+                                     ThinkingControlOptions{{}, true}, 20000);
+        require(!run.stats.applied && run.stats.loop_guard == LoopGuardTrip::None,
+                "healthy thinking must not be closed");
+        require(run.finish == FinishReason::StopToken, "healthy run ends at the stop token");
+    }
+    // No room left for the control suffix: the output limit ends the request instead.
+    {
+        const auto run = run_session(fe, prompt, looping, ThinkingControlOptions{{}, true}, 330);
+        require(run.finish == FinishReason::OutputLimit || run.stats.applied,
+                "tight budget ends by limit or by a close that fit");
+        require(run.tokens <= 330, "never past the output budget");
+    }
+    // Looping thinking is closed and the loop goes on in the answer: the request ends soon.
+    {
+        const std::string text = "I need to run the build.\n\n" + action_loop(400) + "</think>\n\n" +
+                                 action_loop(400) + "<|im_end|>";
+        const auto run = run_session(fe, prompt, text, ThinkingControlOptions{{}, true}, 20000);
+        require(run.stats.loop_guard == LoopGuardTrip::Answer, "carried loop must end the answer");
+        require(run.finish == FinishReason::OutputLimit, "carried loop ends with the length reason");
+        require(run.tokens < 1500, "carried loop ends within 1500 tokens");
+    }
+    // A loop in the answer ends the request.
+    {
+        const std::string text = "Short thought.</think>\n\n" + action_loop(400) + "<|im_end|>";
+        const auto run = run_session(fe, prompt, text, ThinkingControlOptions{{}, true}, 8000);
+        require(run.stats.loop_guard == LoopGuardTrip::Answer, "answer loop must trip");
+        require(run.finish == FinishReason::OutputLimit, "answer loop ends with the length reason");
+        require(run.tokens < 1500, "answer loop ends within 1500 tokens");
+        const auto off = run_session(fe, prompt, text, ThinkingControlOptions{}, 40000);
+        require(off.finish == FinishReason::StopToken, "guard off: the answer loop runs out");
+    }
+    std::cout << "  loop guard in the output session ok\n";
+}
+
 void test_qwen4_frontend_if_present() {
-    const std::filesystem::path tok_dir = "/mnt/data/qwen4/nvfp4/tokenizer-compat";
+    const std::filesystem::path tok_dir = tokenizer_dir();
     if (!std::filesystem::exists(tok_dir / "tokenizer.json")) {
         std::cout << "  qwen4 frontend skipped (model dir not present)\n";
         return;
@@ -139,6 +425,8 @@ int main() {
     std::cout << "[test_text_and_spec]\n";
     test_reasoning_effort_and_cli();
     test_speculation_controller();
+    test_loop_guard_rules();
+    test_loop_guard_session_if_present();
     test_qwen4_frontend_if_present();
     std::cout << "PASS\n";
     return 0;

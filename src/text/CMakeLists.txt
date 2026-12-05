@@ -18,6 +18,7 @@ add_library(qwengine_text STATIC
   prompt_layout.cpp
   tool_call_parser.cpp
   output_session.cpp
+  loop_guard.cpp
   prompt_lookup.cpp
   frontend.cpp
 )

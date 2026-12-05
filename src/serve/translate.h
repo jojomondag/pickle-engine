@@ -15,6 +15,8 @@ struct ResolvedPromptSemantics {
     std::optional<qwengine::ReasoningEffort> reasoning_effort;
     std::optional<bool> preserve_thinking;
     std::string chat_template_kwargs_json;
+    // Leave the looping part of earlier turns' thinking out of the prompt (text/loop_guard.h).
+    bool drop_thinking_loops = false;
 };
 
 ResolvedPromptSemantics resolve_prompt_semantics(const GenerationRequest& req,

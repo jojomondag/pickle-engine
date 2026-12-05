@@ -54,13 +54,19 @@ void HttpServer::RequestLifecycle::done(const GenerationOutcome& outcome) {
         m.generation_wall_seconds > 0.0 && outcome.completion_tokens > 1
             ? (outcome.completion_tokens - 1) / m.generation_wall_seconds
             : 0.0;
+    const char* loop_guard = outcome.thinking.loop_guard == LoopGuardTrip::Thinking
+                                 ? " loop_guard=thinking"
+                             : outcome.thinking.loop_guard == LoopGuardTrip::Answer
+                                 ? " loop_guard=answer"
+                                 : "";
     owner_->logger_->info(
         "request {} done prompt={} reused={} completion={} reasoning={} tool_calls={} "
-        "ttft={:.3f}s prefill={:.3f}s decode={:.1f} tok/s spec={}/{} total={:.3f}s",
+        "ttft={:.3f}s prefill={:.3f}s decode={:.1f} tok/s spec={}/{} total={:.3f}s{}",
         id_, outcome.prompt_tokens, m.reused_prompt_tokens, outcome.completion_tokens,
         outcome.reasoning_tokens, outcome.tool_calls.size(), m.ttft_seconds, m.prefill_seconds,
         decode_rate, m.speculative_accepted_tokens, m.speculative_draft_tokens,
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - started_).count());
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - started_).count(),
+        loop_guard);
 }
 
 void HttpServer::RequestLifecycle::failure(const std::string& reason) {

@@ -75,6 +75,7 @@ PromptInput prompt_from_messages_file(const std::filesystem::path& path,
         const OpenAIChatRequest request = parse_chat_completion_request(body, RequestLimits{});
         ServeOptions server;
         server.enable_thinking = enable_thinking;
+        server.loop_guard      = false; // the bench and CLI tools feed a messages file as written
         return to_prompt_input(request.generation,
                                resolve_prompt_semantics(request.generation, server));
     } catch (const ApiException& error) {

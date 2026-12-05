@@ -2,6 +2,7 @@
 // qwengine changes: text-only message lowering, no cache markers/media/continuation.
 #include "serve/translate.h"
 #include "serve/request_json.h"
+#include "text/loop_guard.h"
 
 #include <nlohmann/json.hpp>
 
@@ -153,6 +154,7 @@ ResolvedPromptSemantics resolve_prompt_semantics(const GenerationRequest& reques
         .enable_thinking           = thinking ? thinking : server.enable_thinking,
         .preserve_thinking         = preserve ? preserve : server.preserve_thinking,
         .chat_template_kwargs_json = kwargs.dump(),
+        .drop_thinking_loops       = server.loop_guard,
     };
     if (effort) {
         const bool enables = *effort != qwengine::ReasoningEffort::None;
@@ -183,6 +185,18 @@ qwengine::PromptInput to_prompt_input(const GenerationRequest& request,
 
         // Text parts concatenate in order (OpenAI content arrays carry no separators).
         for (const ContentPart& part : turn.content) message.content += part.text;
+        // A loop an earlier turn fell into is copied by the next one: the turn is kept up to
+        // where its loop began.
+        if (semantics.drop_thinking_loops && !message.reasoning_content.empty()) {
+            const text::LoopFreeTurn kept =
+                text::without_loops(message.reasoning_content, message.content);
+            if (kept.answer.size() != message.content.size()) {
+                message.content = std::string(kept.answer);
+            }
+            if (kept.thinking.size() != message.reasoning_content.size()) {
+                message.reasoning_content = std::string(kept.thinking);
+            }
+        }
         input.messages.push_back(std::move(message));
     }
 
@@ -208,6 +222,7 @@ qwengine::RequestOptions to_request_options(const GenerationRequest& request,
         options.execution.thinking.budget =
             request.thinking_budget ? request.thinking_budget : server.default_thinking_budget;
     }
+    options.execution.thinking.loop_guard  = server.loop_guard;
     options.execution.sampling             = resolve_sampling_overrides(request.sampling, server);
     options.output.raw                     = false;
     options.output.preserve_special_tokens = request.uses_tools() || request.has_tool_history();

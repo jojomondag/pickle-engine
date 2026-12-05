@@ -2,9 +2,11 @@
 // qwengine changes: qwengine engine flags, defaults port 8002 / model id qwen3.8-flash-next.
 #include "serve/serve_options.h"
 
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace qwengine::serve {
 
@@ -26,6 +28,8 @@ std::string serve_usage_text(const char* argv0) {
            "  --default-thinking-budget N  cap model thinking tokens per request\n"
            "  --no-thinking             default enable_thinking=false\n"
            "  --no-preserve-thinking    default preserve_thinking=false\n"
+           "  --no-loop-guard           let thinking and answers repeat themselves until a limit\n"
+           "                            ends them (also PICKLE_LOOP_GUARD=0)\n"
            "  --log-stats-interval-ms N periodic engine stats log (default 5000, 0 = off)\n"
            "  --cors                    permissive CORS headers\n"
            "  --greedy                  force temperature 0 (exact argmax)\n"
@@ -36,6 +40,10 @@ std::string serve_usage_text(const char* argv0) {
 
 ServeOptions parse_serve_options(int argc, char** argv) {
     ServeOptions options;
+    if (const char* guard = std::getenv("PICKLE_LOOP_GUARD");
+        guard != nullptr && std::string_view(guard) == "0") {
+        options.loop_guard = false;
+    }
     options.startup_argv.reserve(static_cast<std::size_t>(argc));
     bool redact_next = false;
     for (int i = 0; i < argc; ++i) {
@@ -102,6 +110,8 @@ ServeOptions parse_serve_options(int argc, char** argv) {
             options.enable_thinking = false;
         } else if (arg == "--no-preserve-thinking") {
             options.preserve_thinking = false;
+        } else if (arg == "--no-loop-guard") {
+            options.loop_guard = false;
         } else if (arg == "--log-stats-interval-ms") {
             options.log_stats_interval_ms = static_cast<std::uint32_t>(
                 parse_nonnegative_int(value("--log-stats-interval-ms"), "log-stats-interval-ms"));

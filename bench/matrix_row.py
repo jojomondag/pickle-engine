@@ -126,7 +126,8 @@ def wait_loaded(p):
 def bench(label, stem):
     subprocess.run([os.path.expanduser("~/.local/bin/basalt-serve"), "stop"], capture_output=True)
     subprocess.run([os.path.expanduser("~/.local/bin/pi-qwen"), "--stop"], capture_output=True)
-    env = dict(os.environ, PATH=f"{B}/venv/bin:/opt/cuda/bin:" + os.environ["PATH"])
+    # The loop guard stays off: a bench measures what the model writes, to its last token.
+    env = dict(os.environ, PICKLE_LOOP_GUARD="0", PATH=f"{B}/venv/bin:/opt/cuda/bin:" + os.environ["PATH"])
     log = open(f"{B}/qe-bench-{label}.log", "w")
     p = subprocess.Popen([QE_BIN, "--model-dir", f"{B}/ckpt/{stem}", "--dflash-dir", f"{B}/ckpt/Qwen4-35B-A3B-Dflash2", "--ctx", "32768", "--prefill-chunk", "4096", "--kv", "k8v8", "--spec", "auto", "--host", "127.0.0.1", "--port", str(PORT)],
                          stdout=log, stderr=log, env=env, start_new_session=True)

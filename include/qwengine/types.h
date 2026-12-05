@@ -173,6 +173,9 @@ struct ThinkingControlOptions {
     // Omitted means unlimited. Injected control tokens consume the total output budget but not
     // this model-origin budget.
     std::optional<std::uint32_t> budget;
+    // Close thinking that has started to repeat itself, and end an answer that has
+    // (text/loop_guard.h). Off here; qwengine-serve turns it on.
+    bool loop_guard = false;
 };
 
 struct ExecutionOptions {
@@ -454,11 +457,19 @@ struct SpeculativeStats {
     std::vector<std::uint64_t> accepted_per_position;
 };
 
+// What the loop guard did to a request.
+enum class LoopGuardTrip : std::uint8_t {
+    None,
+    Thinking, // the thinking repeated itself and was closed early
+    Answer,   // the answer repeated itself and the request ended with finish_reason "length"
+};
+
 struct ThinkingBudgetStats {
     std::optional<std::uint32_t> configured_budget;
     std::uint32_t model_thinking_tokens = 0;
     std::uint32_t injected_tokens       = 0;
     bool applied                        = false;
+    LoopGuardTrip loop_guard            = LoopGuardTrip::None;
 };
 
 struct GenerationResult {
