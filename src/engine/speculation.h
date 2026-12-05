@@ -61,6 +61,9 @@
 //    text and the width opens again when the first drafts start being accepted.
 //  - At least one draft is always verified: it keeps the estimates observed and costs under 7%
 //    of a step.
+//  - The whole block is verified unless a narrower width is expected to be more than 4% faster:
+//    on code and SVG the widths 6 to 8 are within a percent of each other, and the estimates are
+//    not that exact.
 //  Measured on RTX 5090 (2026-12-05, tok/s, always 7 drafts → this rule): chat 470 → ~590,
 //  prose 423 → ~530, SVG and code unchanged (they keep the full width). Re-measure the shape
 //  with PICKLE_SPEC_K=<drafts> (fixed width) and PICKLE_SPEC_STATS=1 (per-width step times).
@@ -122,6 +125,7 @@ class SpeculationController {
   static constexpr double kPooledAlpha = 0.05;         // pooled per-token acceptance
   static constexpr double kPooledStart = 0.8;
   static constexpr double kUnobservedDrift = 0.10;     // per round, toward the pooled acceptance
+  static constexpr double kBlockFullMargin = 0.04;     // gain a narrower width must promise
   static constexpr double kStartWeight = 10.0;   // observations a starting value counts as
   static constexpr double kMaxWeight = 50.0, kMinWeight = 5.0;
   static constexpr double kWeightDecay = 0.99;   // per round that does not offer the position

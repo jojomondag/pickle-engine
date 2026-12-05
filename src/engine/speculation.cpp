@@ -145,6 +145,11 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
   if (dflash_mode && best.source == SpecSource::None && kmtp > 0) {
     best = {SpecSource::Mtp, 1, value(SpecSource::Mtp, 1)};
   }
+  // ... and all of them unless a narrower width promises a clear gain.
+  if (dflash_mode && best.source == SpecSource::Mtp && best.k < kmtp) {
+    const double full = value(SpecSource::Mtp, kmtp);
+    if (full >= best.value * (1.0 - kBlockFullMargin)) best = {SpecSource::Mtp, kmtp, full};
+  }
   // Probe: one draft more or fewer than the best choice, from its source (from plain decode: the
   // first draft of a source that has one), so that γ keeps being observed. The rounds between
   // probes grow with the throughput the model expects a probe to lose, which keeps that loss
