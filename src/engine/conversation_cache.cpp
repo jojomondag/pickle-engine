@@ -105,6 +105,25 @@ bool ConversationCache::evict_lru(SessionStore& store, std::uint64_t protect) {
     return true;
 }
 
+void ConversationCache::reserve(const model::ModelRuntime& rt, const SessionStore& store) {
+    const std::int32_t tokens = store.newest_position().value_or(0);
+    if (tokens < kMinParkTokens) return;
+    const std::size_t nchunks = (rt.kv_prefix_bytes(tokens) + kChunkBytes - 1) / kChunkBytes;
+    const std::size_t nsnap   = store.entries().size();
+    const std::size_t snap    = rt.snapshot_bytes();
+    if (used_bytes() + nchunks * kChunkBytes + nsnap * snap > budget_) return;
+    try {
+        while (pool_.size() < nchunks) {
+            pool_.push_back(std::make_unique<PinnedHostBuffer>(kChunkBytes));
+            chunk_bytes_allocated_ += kChunkBytes;
+        }
+        while (spare_.size() < nsnap) spare_.push_back(std::make_unique<PinnedHostBuffer>(snap));
+    } catch (const std::exception& error) {
+        spdlog::warn("conversation cache: pinned allocation failed: {}", error.what());
+    }
+    trim_pool();
+}
+
 std::optional<std::uint64_t> ConversationCache::park(model::ModelRuntime& rt, SessionStore& store,
                                                      std::vector<std::int32_t>& seq,
                                                      std::size_t prompt_len,

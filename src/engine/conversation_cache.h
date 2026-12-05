@@ -53,6 +53,11 @@ public:
                                         std::span<const std::int32_t> prompt, bool allow_reuse,
                                         std::size_t last_prompt_len);
 
+    // Between requests: grows the pools so that parking the current sequence later is only a
+    // device-to-host copy (no pinned allocation on the next request's critical path). Skipped
+    // when parking it would need an eviction anyway.
+    void reserve(const model::ModelRuntime& rt, const SessionStore& store);
+
     [[nodiscard]] std::size_t budget_bytes() const noexcept { return budget_; }
     // Pinned bytes held: KV chunks and snapshot buffers, parked and pooled (<= budget).
     [[nodiscard]] std::size_t held_bytes() const noexcept;

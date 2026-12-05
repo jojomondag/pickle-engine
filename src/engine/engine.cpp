@@ -397,6 +397,13 @@ void Engine::Impl::run(std::promise<void>* ready) {
         } catch (...) {
             request->fail(std::current_exception());
         }
+        if (conversations_) {
+            try {
+                conversations_->reserve(*rt_, *sessions_);
+            } catch (const std::exception& error) {
+                spdlog::warn("conversation cache reserve failed: {}", error.what());
+            }
+        }
         publish_stats();
         std::lock_guard lock(mu);
         active = false;
