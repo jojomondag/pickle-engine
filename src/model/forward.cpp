@@ -203,11 +203,13 @@ void Forward::gdn(int32_t l, const StepIo& io, cudaStream_t s) {
                                 st.gdn_records(), T, ws.core, s);
         break;
     }
-    if (prof_on) prof.mark(s, "gdn_out");
+    if (prof_on) prof.mark(s, "gdn_out_norm");
     k::gdn_out_norm(ws.core, ws.qkvz + dims::kGdnConvChannels, dims::kGdnQkvzRows, w.norm.data,
                     ws.normed, T, s);
+    if (prof_on) prof.mark_end(s, "gdn_out_norm");
     const bool ablate_attn = ctx_.ablation && ctx_.ablation->dir_attn && ctx_.ablation->w_attn &&
                              (io.pass != Pass::Prefill || ((ctx_.ablation->attn_mask >> l) & 1ull));
+    if (prof_on) prof.mark(s, "gdn_out_gemm");
     if (ablate_attn) {
         check(cudaMemsetAsync(ws.X_mtp, 0,
                               std::size_t(T) * dims::kStreamHidden * sizeof(float), s),
@@ -221,7 +223,7 @@ void Forward::gdn(int32_t l, const StepIo& io, cudaStream_t s) {
     } else {
         dense(ws.normed, T, w.out, k::linear_gr_write(ws.X, ws.inj), s);
     }
-    if (prof_on) prof.mark_end(s, "gdn_out");
+    if (prof_on) prof.mark_end(s, "gdn_out_gemm");
 }
 
 void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* X, const StepIo& io,

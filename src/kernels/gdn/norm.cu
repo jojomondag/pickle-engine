@@ -26,7 +26,7 @@ bool aligned(const void* pointer, std::uintptr_t alignment) {
     return pointer != nullptr && (reinterpret_cast<std::uintptr_t>(pointer) & (alignment - 1)) == 0;
 }
 
-constexpr int kNormWarps = 1;
+constexpr int kNormWarps = 16;
 
 // One warp per (token, value head); each lane owns 4 consecutive dims. Programmatic dependent
 // (pdl.cuh): the weight loads before pdl_wait(), core and z after it.
