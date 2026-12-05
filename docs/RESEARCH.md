@@ -156,3 +156,33 @@ gdn_qkvz 579 (10.2%, A16 K-split MMA ~-100 but breaks the T<=8 bit-exact propert
 333, gdn_outproj 301, lm_head 289 (screened 2-bit head ~-190, exact for top-20, low risk). SVG acceptance ~71%.
 Conclusion: to clear SVG 1278 the levers are lm_head screening (cheap), moe_down tiling (medium), or raising
 acceptance; gr_down FuseRows and the T=5..7 cliff are spent.
+
+## Upstream review 2026-12-06 (qwengine main, PRs, forks)
+65 DeepSeek agents read everything outside PickleEngine: upstream main after the fork point 29f025d (3 commits),
+PR #1 (vision), PR #2 (DGX Spark) and the forks w3joe, joeldeteves, josh4364, patp, SSHdotCodes, Franzferdinan51.
+The fork snapshot is exact (src tree of 01c9235 == 29f025d), so nothing from before the fork is missing.
+Taken (branch upstream-sync), all from upstream 23473b2:
+- zero-CUB sampler (sampling.cu, sampling_device.cuh, speculative_round.cu; untouched here since the fork):
+  64+1 blocks per column instead of 485+20 and no multi-CTA barrier; same sort keys, same draws. Only sampled
+  requests (temperature > 0) gain, i.e. Fast Friend's chats; the greedy bench cannot move.
+- exact greedy: an explicit temperature 0 inherited the non-thinking presence_penalty 1.5, so "greedy" was a
+  penalised argmax and never used the raw-greedy graphs. This changes the output of every temperature-0 request,
+  the bench included.
+- warmup_graphs: graphs for both sets and all widths captured at startup, not inside the first request.
+Not taken, with the reason:
+- PLE in VRAM (23473b2): needs ~21 GiB free after the weights; a 32 GB card has ~11. Its parallel host gather
+  is ~1% prefill; the cold-prefill win is page faults, which the prefault thread already fixed.
+- dynamic SM count (23473b2): max(128, 170-42) = 128 on a 5090 = our constant.
+- dual graph banks (23473b2): already here (one set per mode).
+- PR #2 FP8 A8 prefill (QWENGINE_FP8_A8_MIN_TOKENS): the known +3-5% prefill lever, at a KLD cost (0.049 vs
+  0.034) that feeds spec acceptance. Its fp8_a8.cu K cases fix a latent "unsupported K" throw on a path nothing
+  selects today. The rest of PR #2 is aarch64/GB10.
+- PR #1 vision: a feature (+10k lines, ~852 MiB VRAM), no text-path fix.
+- josh4364 1f14a12 (re-probe DFlash2 after a plain-decode fallback): their bug, not ours; speculation.cpp
+  always offers at least one draft in block mode. Its host-RAM KV paging and w3joe's expert offload answer OOM
+  on smaller cards. joeldeteves's branchless codecs are the Ampere fallback and are not compiled on sm_120.
+- mac-port (MLX, Python): no idea our speculation lacks.
+- upstream 8d8d559 pins a v2 abliterated checkpoint (KLD 0.0289 -> 0.0082, same layout, shards 2+3 re-baked):
+  a quality option for the stock-abliterated model, no engine change; we serve a different checkpoint.
+Watch: `qwengine-watch` (user timer, daily) reviews new upstream/fork commits; reports in
+~/.local/state/qwengine-watch/reports/.
