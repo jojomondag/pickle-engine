@@ -540,7 +540,7 @@ void launch_pdl(void (*kernel)(Params...), dim3 grid, int threads, bool pdl, cud
     cfg.stream = stream;
     cudaLaunchAttribute attr[1];
     attr[0].id = cudaLaunchAttributeProgrammaticStreamSerialization;
-    attr[0].val.programmaticStreamSerializationAllowed = 1;
+    attr[0].val.programmaticStreamSerializationAllowed = qwengine::kernels::pdl_allowed();
     cfg.attrs = attr;
     cfg.numAttrs = pdl ? 1 : 0;
     CUDA_CHECK(cudaLaunchKernelEx(&cfg, kernel, static_cast<Params>(args)...));

@@ -4,9 +4,17 @@
 #include <cuda_runtime.h>
 
 #include <cstddef>
+#include <cstdlib>
 #include <utility>
 
 namespace qwengine::pdl {
+
+// PickleEngine: PICKLE_PDL=0 launches every PDL kernel as an ordinary launch (A/B switch; the device-side
+// trigger/wait are no-ops then). TensorFold measured PDL on 5090 GEMV chains 1.3-12% slower.
+inline int pdl_allowed() {
+    static const int on = [] { const char* e = std::getenv("PICKLE_PDL"); return (e && e[0] == '0') ? 0 : 1; }();
+    return on;
+}
 
 struct LaunchConfig {
     dim3 grid;
@@ -23,7 +31,7 @@ template <class... KernelArgs, class... CallArgs>
 launch_dependent(const LaunchConfig& launch, void (*kernel)(KernelArgs...), CallArgs&&... args) {
     cudaLaunchAttribute attribute{};
     attribute.id = cudaLaunchAttributeProgrammaticStreamSerialization;
-    attribute.val.programmaticStreamSerializationAllowed = 1;
+    attribute.val.programmaticStreamSerializationAllowed = pdl_allowed();
 
     cudaLaunchConfig_t config{};
     config.gridDim          = launch.grid;
