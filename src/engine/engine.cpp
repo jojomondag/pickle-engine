@@ -618,6 +618,11 @@ void Engine::Impl::process(RequestState& rq) {
         // on its way to the client.
         const bool snapshot_before_first_token = rt_->options().mtp;
         if (snapshot_before_first_token) sessions_->take(*rt_);
+        std::vector<unsigned char> state_before;  // PICKLE_VERIFY_STATE only
+        if (!snapshot_before_first_token && engine::verify_state()) {
+            state_before.resize(rt_->snapshot_bytes());
+            rt_->snapshot_to(state_before.data());
+        }
 
         model::StepResult step         = runner_->first_token(n);
         t_first                        = Clock::now();
@@ -633,7 +638,16 @@ void Engine::Impl::process(RequestState& rq) {
         std::copy(std::begin(step.mtp_drafts), std::end(step.mtp_drafts), mtp_drafts.begin());
         int mtp_available = step.mtp_count;
         decision          = feed(std::span<const TokenId>(&anchor, 1));
-        if (!snapshot_before_first_token) sessions_->take(*rt_);
+        if (!snapshot_before_first_token) {
+            if (!state_before.empty()) {
+                if (rt_->snapshot_equals(state_before.data())) {
+                    spdlog::info("state check: the first-token pass left the state unchanged");
+                } else {
+                    spdlog::error("state check FAILED: the first-token pass changed the state");
+                }
+            }
+            sessions_->take(*rt_);
+        }
 
         const bool lookup_enabled = options.speculative.backend == SpeculativeBackend::Auto ||
                                     options.speculative.backend == SpeculativeBackend::Lookup;

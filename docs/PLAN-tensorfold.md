@@ -22,3 +22,11 @@ COPY_CAP, X15, stash-pool fixes.
 | 5 | DFlash2 tree verify inside width 8 (best-first tree from selector scores; TF D-drafter: true token in top-16 55% vs 28% on the chain) | speculative_round.cu, qsa verify mask, GDN replay | chat/prose +5-15% (estimate) | 40-60 h, high risk |
 | 6 | Wide lookup rounds (16-32 rows) when prompt lookup is confident | speculation, non-graph verify | agent traffic, uncertain on MoE | 20-30 h |
 | 7 | Drafter fine-tune on OpenUncensored (SpecForge offline: engine dumps ws.dflash_feat, reverse converter for the sglang artifact) | forward.cpp:353, runtime.cpp:355 | chat/prose toward stock level, if acceptance is the cause | 1.5-2 days |
+
+## Status (2026-12-05, evening)
+- Step 1 (PDL switch A/B): done, PDL on is ~6% faster on decode here; the switch stays, default on.
+- Step 4 (multi-conversation cache): done and merged (`--conversation-cache-gib`, default 16).
+- Step 7 (drafter fine-tune for the uncensored model): dropped, acceptance is the same as on the stock model.
+- Open: step 3 (short-chunk prefill), 5 (tree verify), 6 (wide lookup rounds).
+- Not in the original plan, done: see "Real-use speed" in PROGRESS.md (PLE table mapping, TCP_NODELAY, snapshot
+  shortcuts, graph sets, eviction).

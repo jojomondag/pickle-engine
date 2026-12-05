@@ -115,6 +115,9 @@ public:
     void restore_from(const void* host, int32_t position, const io::NgramHistory& history,
                       bool device_current = false);
 
+    // Diagnostics (PICKLE_VERIFY_STATE=1): whether the device state equals a snapshot's bytes.
+    [[nodiscard]] bool snapshot_equals(const void* host) const;
+
     // Changes whenever the sequence state on the device may have changed: reset, prefill, any
     // first-token/decode/verify pass, restore. A snapshot taken at version v equals the device
     // state for as long as state_version() == v.

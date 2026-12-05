@@ -395,6 +395,20 @@ void ModelRuntime::snapshot_to(void* host) const {
     CUDA_CHECK(cudaStreamSynchronize(stream_));
 }
 
+bool ModelRuntime::snapshot_equals(const void* host) const {
+    const auto* ref = static_cast<const unsigned char*>(host);
+    std::vector<unsigned char> now;
+    CUDA_CHECK(cudaStreamSynchronize(stream_));
+    bool equal = true;
+    for (const auto& r : state_->snapshot_regions()) {
+        now.resize(r.bytes);
+        CUDA_CHECK(cudaMemcpy(now.data(), r.data, r.bytes, cudaMemcpyDeviceToHost));
+        equal = equal && std::memcmp(now.data(), ref, r.bytes) == 0;
+        ref += (r.bytes + 255) / 256 * 256;
+    }
+    return equal;
+}
+
 void ModelRuntime::restore_from(const void* host, int32_t position,
                                 const io::NgramHistory& history, bool device_current) {
     if (position < 0 || position > options_.max_context) {

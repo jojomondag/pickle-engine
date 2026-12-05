@@ -114,3 +114,34 @@ tokens of context). aidator, same build, three settings:
 | gated 2048 | 1265 | 1037 | 988 | 474 | 424 | 20184 |
 | always (0) | 1140 | 990 | 989 | 462 | 431 | 20200 |
 Gated keeps short-prompt decode exact and gives +32% prefill and +9% decode after a long prompt. Merged to main.
+
+## Real-use speed: what the benchmark does not see (manual, 2026-12-05)
+The matrix numbers come from a fresh server, three identical runs per prompt (median) and repeated filler text.
+A real Fast Friend session differs, and that is where time was lost. Measured on the desktop:
+- **PLE table page faults.** Rows are read at random from a 19 GB file mapping, 16 per token. First touch of
+  400k rows (a 25k-token prompt): 1265 ms; the same rows again: 12 ms. The first prompt of a Fast Friend session
+  (25,318 tokens) took 2.83 s; a warm prompt of that size 1.4 s. New prose decoded 7-13% slower than the identical
+  request repeated (336 -> 379, 368 -> 392, 419 -> 466 tok/s). Fixed: a background thread maps the table at start
+  (19.07 GiB in 12 s on the desktop, the server serves meanwhile). `PICKLE_PLE_PREFAULT=0` turns it off.
+- **Nagle.** Time to first token over a kept-open connection 40-42 ms against 29 ms on a fresh one. Fixed: TCP_NODELAY.
+- **Snapshots on the response path.** A turn restored 75 MB the device already held, then copied 75 MB out before the
+  first token and again before the result was handed over. Fixed: `state_version` (skip the copy back when nothing
+  ran since the snapshot), prompt-end snapshot after the first token (not with MTP), generation-end snapshot after
+  the result. A 19-token follow-up turn: ttft 17 ms.
+- **Graphs dropped on a greedy/sampling change.** Fixed: one set per mode.
+- **Boundary snapshots pushed out by turn snapshots.** Eviction now spares the lowest boundary snapshots (half of
+  the slots), so a new or compacted conversation with the same system prompt resumes there.
+`PICKLE_VERIFY_STATE=1` checks every skipped copy against the device (`bench/state_check.py` drives the cases).
+
+Also measured, no change made:
+- PDL on/off (aidator, same build): off svg 1206 / codegen 990 / longcode 948 / chat 450 / prose 406, on
+  1281 / 1052 / 998 / 480 / 432. PDL stays on.
+- Draft acceptance, stock against OpenUncensored (accepted/drafted): svg 66% / 71%, codegen 57% / 57%, chat 20% / 17%,
+  prose 13% / 13%. The uncensored model does not accept less, so a drafter fine-tune for it has no case; prose is
+  hard for DFlash2 on either model.
+- Decode step (aidator, graph): T=1 3010 us, T=4 3577 us, T=8 4486 us. A step reads 2.3 GiB of dense weights plus
+  0.5 GiB of experts per token, about 1.8x above what the memory bus allows: no free kernel win left there.
+- Short prompts prefill slowly: 514 tokens 52 ms (9.9k tok/s), 1474 tokens 103 ms, 20-27 ms for 30 tokens, about
+  0.5 ms per layer of fixed cost. This is the next lever for time to first token (PLAN step 3).
+- A turn whose answer does not re-tokenize to the generated ids resumes from the prompt-end snapshot and prefills
+  the answer again (seen with plain OpenAI clients; pi's turns resumed at the generation end).

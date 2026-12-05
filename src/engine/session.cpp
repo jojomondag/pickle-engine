@@ -5,9 +5,18 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <exception>
 
 namespace qwengine::engine {
+
+bool verify_state() noexcept {
+    static const bool on = [] {
+        const char* e = std::getenv("PICKLE_VERIFY_STATE");
+        return e != nullptr && e[0] == '1';
+    }();
+    return on;
+}
 
 std::size_t common_prefix(std::span<const std::int32_t> a,
                           std::span<const std::int32_t> b) noexcept {
@@ -83,8 +92,18 @@ std::int32_t SessionStore::restore_best(model::ModelRuntime& rt, std::size_t lcp
     entry.last_use = ++clock_;
     // The usual case in a conversation: the prompt continues exactly where the last answer
     // ended, the device still holds that state, and the copy back from host is skipped.
-    const bool device_current =
+    bool device_current =
         entry.state_version == rt.state_version() && entry.position == rt.position();
+    if (device_current && verify_state()) {
+        if (rt.snapshot_equals(entry.buffer->data())) {
+            spdlog::info("state check: device equals the snapshot at {} (copy back skipped)",
+                         entry.position);
+        } else {
+            spdlog::error("state check FAILED: device differs from the snapshot at {}",
+                          entry.position);
+            device_current = false;
+        }
+    }
     rt.restore_from(entry.buffer->data(), entry.position, entry.history, device_current);
     entry.state_version = rt.state_version();
     return entry.position;
@@ -124,8 +143,20 @@ bool SessionStore::take(model::ModelRuntime& rt) {
     if (target != nullptr && target->state_version == rt.state_version()) {
         // Same position and nothing ran since: the buffer already holds this state (a
         // generation that ended on its first token).
-        target->last_use = ++clock_;
-        return true;
+        bool same = true;
+        if (verify_state()) {
+            same = rt.snapshot_equals(target->buffer->data());
+            if (same) {
+                spdlog::info("state check: snapshot at {} is already current (copy skipped)",
+                             position);
+            } else {
+                spdlog::error("state check FAILED: snapshot at {} is stale", position);
+            }
+        }
+        if (same) {
+            target->last_use = ++clock_;
+            return true;
+        }
     }
     if (target == nullptr) {
         if (entries_.size() < slots_) {
