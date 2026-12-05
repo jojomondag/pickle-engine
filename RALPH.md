@@ -6,7 +6,7 @@ while keeping quality (QA >= 19/20, code >= 4/5) and greedy output correctness. 
 
 Each iteration:
 1. Read docs/RESEARCH.md, PROGRESS.md and results/best.json. Pick ONE concrete hypothesis for the weakest metric
-   (prefill and prose first). Research it: read the relevant code in this repo and in the reference engines
+   (SVG and code gen are the remaining misses; chat, prose and prefill already meet target). Research it: read the relevant code in this repo and in the reference engines
    (Basalt ~/Work/basalt-test/src, Strata and llama.cpp checkouts in ~/Work/engine-refs), use FREE DeepSeek help
    first and generously: several deepseek_agent calls in parallel (they read files and run commands) and deepseek_swarm
    for many text tasks (accounts ["personal","teacher"]). Claude/Fable cost the user money: at most ONE claude_agent or
