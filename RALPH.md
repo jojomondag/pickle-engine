@@ -21,9 +21,10 @@ Each iteration:
    Also add durable findings to docs/RESEARCH.md.
 
 Hard rule: this computer's GPU runs YOUR OWN model server (port 8090). Never stop it, never run qwengine-serve,
-profilers or other GPU programs here. Every GPU experiment (profiling, test servers, nsys/ncu) runs on aidator:
-`ssh aidator1 '...'` (repo synced by bench/pickle-bench into ~/Work/pickle-engine there, checkpoints in
-~/Work/basalt-test/ckpt). Only bench/pickle-bench may touch the local GPU.
+profilers or other GPU programs here. EVERY GPU program runs on aidator, also tiny test kernels and
+layout dumps: `bench/on-aidator '<cmd>'` (syncs the repo there and runs it; `--file x.cu` copies a scratch file to
+~/scratch/ first), e.g. `bench/on-aidator --file /tmp/t.cu 'nvcc -arch=sm_120a ~/scratch/t.cu -o ~/scratch/t && ~/scratch/t'`.
+Builds for benchmarks: bench/pickle-bench (also on aidator). Never run nvcc output, servers or profilers locally.
 
 Context is limited: early in the iteration append '## Iteration N (in progress)' with your hypothesis to PROGRESS.md,
 and update it after each milestone (commit hashes, numbers), so nothing is lost if the session ends. Read big files in
