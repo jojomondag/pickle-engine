@@ -177,35 +177,39 @@ averages) is the next lever for the width choice.
 
 Desktop GPU state: during the same hour the desktop measured three levels for identical work (chat with always
 seven drafts: 477, 461, 392). In the slow state nvidia-smi shows P1, 14801 MHz memory and about 300 W under load
-instead of P0, 15001 MHz and 417 W, and quickshell holds 11-19% of the GPU. Not explained yet. Compare builds
+instead of P0, 15001 MHz and 417 W, and quickshell holds 11-39% of the GPU while the engine generates (0% when
+the fast numbers were measured, P1 or not: the power state is not the indicator, the other GPU user is). What
+makes quickshell draw then is not found yet. Compare builds
 back to back only (PICKLE_SPEC_K=7 reproduces the old width rule).
 
 ## Engine matrix (tok/s; the table the user follows)
 
 🟢 = 97% or more of the column's best · 🟡 = 90–97% · 🔴 = below 90%. Bold = column best. Last row measured
-2026-12-05 21:45–21:52 on 2a4c69c (four runs, mean).
+2026-12-05 22:10 on a4586c1 (three runs, within 0.2% of each other, nothing else on the GPU).
 
 | Engine | Model | SVG | Code gen | Chat | Prose | Prefill |
 |---|---|---|---|---|---|---|
 | llama.cpp (internet) | Q4 GGUF | 🔴 ~175–250 | 🔴 ~175–250 | 🔴 ~140–180 | 🔴 ~140–180 | 🔴 ~4–6.4k |
 | Strata (internet) | GGUF | 🔴 ~280–450 | 🔴 ~280–450 | 🔴 ~250–350 | 🔴 ~250–350 | 🔴 ~1.1–2.1k |
-| Basalt | Stock | 🔴 953 | 🔴 792 | 🔴 467 | 🔴 401 | 🟡 17,346 |
+| Basalt | Stock | 🔴 953 | 🔴 792 | 🔴 467 | 🔴 401 | 🔴 17,346 |
 | Basalt | Kitani | 🔴 958 | 🔴 790 | 🔴 436 | 🔴 402 | 🟡 17,447 |
-| Basalt | OpenUncensored | 🔴 896 | 🔴 738 | 🔴 431 | 🔴 396 | 🟡 16,992 |
+| Basalt | OpenUncensored | 🔴 896 | 🔴 738 | 🔴 431 | 🔴 396 | 🔴 16,992 |
 | qwengine | satellitedown | 🟡 1,176 | 🔴 947 | 🔴 478 | 🔴 413 | 🔴 13,083 |
 | qwengine | Stock | 🔴 1,123 | 🟡 992 | 🔴 501 | 🔴 305 | 🔴 12,687 |
 | qwengine | Kitani | 🟡 1,247 | 🟡 1,017 | 🔴 465 | 🔴 239 | 🔴 12,857 |
 | qwengine | OpenUncensored | 🟢 1,278 | 🟢 1,034 | 🔴 407 | 🔴 304 | 🔴 11,873 |
 | PickleEngine start | OpenUncensored | 🟢 **1,287** | 🟢 **1,054** | 🔴 460 | 🔴 406 | 🔴 14,889 |
-| **PickleEngine now (the desktop)** | OpenUncensored | 🟡 1,218 | 🟡 994 | 🟢 **574** | 🟢 **521** | 🟢 **18,751** |
+| **PickleEngine now (the desktop)** | OpenUncensored | 🟡 1,245 | 🟢 1,028 | 🟢 **590** | 🟢 **534** | 🟢 **19,323** |
 
 - The two "internet" rows are published numbers, not measured here.
 - Basalt and qwengine rows: the desktop, afternoon of 2026-12-05, same prompts and method as `bench/matrix_row.py`.
 - "PickleEngine start" was measured on aidator with `bench/bench.py`, so its SVG and code gen bests are not
   strictly comparable with the desktop rows.
-- The last row at 21:27, before the adaptive width: 1,269 / 1,038 / 477 / 429 / 19,539. The desktop measured
-  about 3% lower half an hour later for the old width rule too (control: 1,234 / 1,006 / 461 / 410 / 18,514),
-  which is why SVG, code gen and prefill read lower in this row.
+- The last row at 21:27, before the adaptive width: 1,269 / 1,038 / 477 / 429 / 19,539. SVG is at 96.7% of the
+  aidator-measured best, a hair under green.
+- Before measuring, look at `nvidia-smi pmon` during a generation: when quickshell (or Hyprland) holds 10-40% of
+  the GPU the row reads up to 15% low (chat 493 instead of 590 the same evening). Measure when only
+  qwengine-serve shows.
 - To refresh the last row: `bench/matrix_row.py '{"OpenUncensored":"Qwen4-35B-A3B-OpenUncensored-NVFP4-qe"}'`
   (stops Fast Friend's server; `basalt-serve start` afterwards), then recolour every column against its best.
   The other rows are not re-measured (the user's choice: those engines have not changed).
