@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 B = os.path.expanduser("~/Work/basalt-test")
 PORT = 8095
+CHUNK = os.environ.get("PICKLE_CHUNK", "4096")
 PACKS = {"pickle": "Qwen4-35B-A3B-OpenUncensored-NVFP4-qe"}
 SERVE = sys.argv[1]
 TAG = sys.argv[2] if len(sys.argv) > 2 else "run"
@@ -119,7 +120,7 @@ def wait_loaded(p):
 def bench(label, stem):
     env = dict(os.environ, PATH=f"{B}/venv/bin:/opt/cuda/bin:" + os.environ["PATH"])
     log = open(OUT + ".server.log", "w")
-    p = subprocess.Popen([SERVE, "--model-dir", f"{B}/ckpt/{stem}", "--dflash-dir", f"{B}/ckpt/Qwen4-35B-A3B-Dflash2", "--ctx", "32768", "--prefill-chunk", "4096", "--kv", "k8v8", "--spec", "auto", "--host", "127.0.0.1", "--port", str(PORT)],
+    p = subprocess.Popen([SERVE, "--model-dir", f"{B}/ckpt/{stem}", "--dflash-dir", f"{B}/ckpt/Qwen4-35B-A3B-Dflash2", "--ctx", "32768", "--prefill-chunk", CHUNK, "--kv", "k8v8", "--spec", "auto", "--host", "127.0.0.1", "--port", str(PORT)],
                          stdout=log, stderr=log, env=env, start_new_session=True)
     res = {"pack": stem}
     try:

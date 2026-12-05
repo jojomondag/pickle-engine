@@ -3,6 +3,7 @@
 #include "core/device.h"
 #include "core/model_dims.h"
 #include "core/safetensors.h"
+#include "model/prefill_prof.h"
 #include "qwengine/types.h"
 
 #include <spdlog/spdlog.h>
@@ -274,6 +275,7 @@ void ModelRuntime::prefill(std::span<const int32_t> tokens, const PrefillHooks* 
         prefill_chunk(tokens.data() + done, T, has_next, next, hooks);
         done += std::size_t(T);
     }
+    PrefillProfiler::get().report();
 }
 
 void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next, int32_t next,
@@ -283,6 +285,11 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
 
     auto* stage = static_cast<int32_t*>(input_staging_->data());
     CUDA_CHECK(cudaStreamSynchronize(stream_));
+    auto& prof = PrefillProfiler::get();
+    if (prof.on()) {
+        prof.mark(stream_, "chunk_total");
+        prof.mark(stream_, "h2d_ple");
+    }
     std::memcpy(stage, tokens, sizeof(int32_t) * std::size_t(T));
     stage[T]     = has_next ? next : 0;
     int32_t* pos = stage + T + 1;
@@ -293,7 +300,14 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
                                cudaMemcpyHostToDevice, stream_));
 
     // Gather FP8 PLE rows from host RAM/mmap into host-mapped pinned staging before layer 1.
+    const auto tg0 = std::chrono::steady_clock::now();
     ple_store_->gather_tokens(tokens, T, history_, ple_staging_host());
+    const auto tg1 = std::chrono::steady_clock::now();
+    if (prof.on()) {
+        prof.add_us("ple_gather_host", PrefillProfiler::us_between<std::chrono::steady_clock>(tg0, tg1));
+        prof.mark_end(stream_, "h2d_ple");
+        prof.mark(stream_, "embed");
+    }
 
     StepIo io;
     io.T             = T;
@@ -303,10 +317,12 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
     io.last_position = p0 + T - 1;
 
     forward_->embed(io, stream_);
+    if (prof.on()) prof.mark_end(stream_, "embed");
     if (hooks && hooks->after_layer) {
         CUDA_CHECK(cudaStreamSynchronize(stream_));
         hooks->after_layer(-1, p0, T);
     }
+    if (prof.on()) prof.mark(stream_, "layers");
     for (int32_t l = 0; l < dims::kLayers; ++l) {
         forward_->layer(l, io, stream_);
         if (hooks && hooks->after_layer) {
@@ -314,6 +330,7 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
             hooks->after_layer(l, p0, T);
         }
     }
+    if (prof.on()) prof.mark_end(stream_, "layers");
     if (hooks && hooks->on_logits) {
         forward_->final_mixer(weights_.mixer(), w.X, T, w.mix, stream_);
         for (int32_t r0 = 0; r0 < T; r0 += options_.logit_rows) {
@@ -323,6 +340,7 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
             hooks->on_logits(p0 + r0, rows, w.logits);
         }
     }
+    if (prof.on()) prof.mark(stream_, "mtp_dflash");
     if (options_.mtp) {
         const int32_t cols = has_next ? T : T - 1;
         if (cols > 0) {
@@ -336,14 +354,25 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
     if (dflash_weights_.loaded()) {
         forward_->dflash_context_materialize(T, nullptr, nullptr, p0, stream_);
     }
+    if (prof.on()) prof.mark_end(stream_, "mtp_dflash");
     CUDA_CHECK(cudaStreamSynchronize(stream_));
+    if (prof.on()) {
+        prof.mark_end(stream_, "chunk_total");
+        prof.flush();
+    }
 
     const int32_t eos =
         config_.eos_token_ids.empty() ? dims::kEosToken : config_.eos_token_ids.front();
     history_   = history_.advanced(tokens, T, eos);
     position_ += T;
     last_rows_ = T;
-    if (hooks && hooks->after_chunk) hooks->after_chunk(position_);
+    if (hooks && hooks->after_chunk) {
+        const auto th0 = std::chrono::steady_clock::now();
+        hooks->after_chunk(position_);
+        const auto th1 = std::chrono::steady_clock::now();
+        if (prof.on())
+            prof.add_us("snapshot_hook", PrefillProfiler::us_between<std::chrono::steady_clock>(th0, th1));
+    }
 }
 
 std::size_t ModelRuntime::snapshot_bytes() const {

@@ -9,6 +9,7 @@
 #include "kernels/mtp/mtp.h"
 #include "kernels/ple/ple.h"
 #include "kernels/qsa/qsa.h"
+#include "model/prefill_prof.h"
 #include "model/step_kernels.h"
 
 #include <algorithm>
@@ -164,19 +165,27 @@ void Forward::gdn(int32_t l, const StepIo& io, cudaStream_t s) {
     const GdnWeights& w = ctx_.weights->layer(l).gdn;
     const int32_t gi    = dims::gdn_index(l);
     const int32_t T     = io.T;
+    auto& prof        = PrefillProfiler::get();
+    const bool prof_on = prof.on() && io.pass == Pass::Prefill;
     const cudaStream_t aux = fork_aux(io, s);
     if (aux) {
         dense(ws.mix, T, w.ab, k::linear_store_f32(ws.ab), aux);
         k::gdn_gating(ws.ab, w.A_log.data, w.dt_bias.data, ws.g, ws.beta, T, aux);
     }
+    if (prof_on) prof.mark(s, "gdn_gemm_qkvz");
     dense(ws.mix, T, w.qkvz, k::linear_store_bf16(ws.qkvz), s);
+    if (prof_on) prof.mark_end(s, "gdn_gemm_qkvz");
     if (!aux) dense(ws.mix, T, w.ab, k::linear_store_f32(ws.ab), s);
     switch (io.pass) {
     case Pass::Prefill:
+        if (prof_on) prof.mark(s, "gdn_conv");
         k::gdn_conv_prefill(ws.qkvz, w.conv.data, st.gdn_conv(gi), st.gdn_conv(gi), ws.conv_out, T, s);
+        if (prof_on) prof.mark_end(s, "gdn_conv");
         k::gdn_gating(ws.ab, w.A_log.data, w.dt_bias.data, ws.g, ws.beta, T, s);
+        if (prof_on) prof.mark(s, "gdn_recur");
         k::gdn_prefill(ws.conv_out, ws.g, ws.beta, st.gdn_recurrent(gi), st.gdn_recurrent(gi),
                        ws.core, T, ws.gdn_ws, ws.gdn_ws_bytes, s);
+        if (prof_on) prof.mark_end(s, "gdn_recur");
         break;
     case Pass::Decode:
         k::gdn_conv_decode(ws.qkvz, w.conv.data, st.gdn_pool(), gi, st.gdn_control(), ws.conv_out, s);
@@ -194,6 +203,7 @@ void Forward::gdn(int32_t l, const StepIo& io, cudaStream_t s) {
                                 st.gdn_records(), T, ws.core, s);
         break;
     }
+    if (prof_on) prof.mark(s, "gdn_out");
     k::gdn_out_norm(ws.core, ws.qkvz + dims::kGdnConvChannels, dims::kGdnQkvzRows, w.norm.data,
                     ws.normed, T, s);
     const bool ablate_attn = ctx_.ablation && ctx_.ablation->dir_attn && ctx_.ablation->w_attn &&
@@ -211,6 +221,7 @@ void Forward::gdn(int32_t l, const StepIo& io, cudaStream_t s) {
     } else {
         dense(ws.normed, T, w.out, k::linear_gr_write(ws.X, ws.inj), s);
     }
+    if (prof_on) prof.mark_end(s, "gdn_out");
 }
 
 void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* X, const StepIo& io,
@@ -221,28 +232,38 @@ void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* 
     const int32_t max_blocks = io.pass == Pass::Prefill
                                    ? std::max<int32_t>(1, (io.last_position + 1) / 4)
                                    : ctx_.state->max_blocks();
+    auto& prof        = PrefillProfiler::get();
+    const bool prof_on = prof.on() && io.pass == Pass::Prefill;
     const cudaStream_t aux = fork_aux(io, s);
     if (aux) {
         dense(ws.mix, T, w.idx_qk, k::linear_store_bf16(ws.idx), aux);
+        if (prof_on) prof.mark(aux, "qsa_indexer");
         k::indexer_prepare(ws.idx, io.positions, T, w.idx_q_norm.data, w.idx_k_norm.data, st.ring,
                            st.block_keys, ws.q_idx, aux);
         k::indexer_score_topk(ws.q_idx, st.block_keys, io.positions, T, max_blocks, ws.score_ws,
                               ws.score_ws_bytes, ws.selected, ws.counts, aux);
+        if (prof_on) prof.mark_end(aux, "qsa_indexer");
     }
+    if (prof_on) prof.mark(s, "qsa_gemm_qkv");
     dense(ws.mix, T, w.qkv, k::linear_store_bf16(ws.qkv), s);
+    if (prof_on) prof.mark_end(s, "qsa_gemm_qkv");
     if (!aux) dense(ws.mix, T, w.idx_qk, k::linear_store_bf16(ws.idx), s);
     k::qsa_qk_norm_rope_kv_append(st.kv, ws.qkv, w.q_norm.data, w.k_norm.data, io.positions, T, ws.q,
                                   ws.k, s);
     if (aux) {
         join_aux(s);
     } else {
+        if (prof_on) prof.mark(s, "qsa_indexer");
         k::indexer_prepare(ws.idx, io.positions, T, w.idx_q_norm.data, w.idx_k_norm.data, st.ring,
                            st.block_keys, ws.q_idx, s);
         k::indexer_score_topk(ws.q_idx, st.block_keys, io.positions, T, max_blocks, ws.score_ws,
                               ws.score_ws_bytes, ws.selected, ws.counts, s);
+        if (prof_on) prof.mark_end(s, "qsa_indexer");
     }
+    if (prof_on) prof.mark(s, "qsa_attn");
     k::qsa_attention(st.kv, ws.q, ws.qkv, io.positions, ws.selected, ws.counts, T, ws.attn_ws,
                      ws.attn_ws_bytes, ws.attn, s);
+    if (prof_on) prof.mark_end(s, "qsa_attn");
     const bool ablate_attn = layer_idx >= 0 && ctx_.ablation && ctx_.ablation->dir_attn &&
                              ctx_.ablation->w_attn &&
                              (io.pass != Pass::Prefill || ((ctx_.ablation->attn_mask >> layer_idx) & 1ull));
@@ -257,7 +278,9 @@ void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* 
             ctx_.ablation->dir2_attn ? ctx_.ablation->dir2_attn + std::size_t(layer_idx) * dims::kHidden : nullptr,
             ctx_.ablation->w2_attn ? ctx_.ablation->w2_attn + layer_idx : nullptr);
     } else {
+        if (prof_on) prof.mark(s, "qsa_gemm_o");
         dense(ws.attn, T, w.o, k::linear_gr_write(X, ws.inj), s);
+        if (prof_on) prof.mark_end(s, "qsa_gemm_o");
     }
 }
 
@@ -276,13 +299,22 @@ void Forward::moe(const MoeWeights& w, int32_t l, float* X, const StepIo& io, cu
               "moe ablate zero");
         target_X = ws.X_mtp;
     }
+    auto& prof = PrefillProfiler::get();
+    const bool prof_moe = prof.on() && io.pass == Pass::Prefill;
+    if (prof_moe) prof.mark(s, "moe");
+    if (prof_moe) prof.mark(s, "moe_router");
     dense(ws.mix, T, w.router, k::linear_store_f32(ws.router), s);
+    if (prof_moe) prof.mark_end(s, "moe_router");
     if (io.pass == Pass::Prefill) {
+        if (prof_moe) prof.mark(s, "moe_shared");
         dense(ws.mix, T, w.shared_gate_up, k::linear_swiglu(ws.shared_h), s);
         dense(ws.shared_h, T, w.shared_down,
               k::linear_shared_scale(ws.y_shared, ws.router + dims::kExperts, dims::kRouterRows), s);
+        if (prof_moe) prof.mark_end(s, "moe_shared");
+        if (prof_moe) prof.mark(s, "moe_experts");
         k::moe_prefill(ws.mix, ws.router, dims::kRouterRows, T, exp, ws.y_shared, ws.inj, target_X,
                        ws.moe_prefill, s);
+        if (prof_moe) prof.mark_end(s, "moe_experts");
     } else {
         const cudaStream_t aux    = fork_aux(io, s);
         const cudaStream_t shared = aux ? aux : s;
@@ -297,6 +329,7 @@ void Forward::moe(const MoeWeights& w, int32_t l, float* X, const StepIo& io, cu
         k::moe_down_combine_decode(ws.moe_decode.act, T, ws.moe_decode.idx, ws.moe_decode.wts, exp,
                                    ws.y_shared, ws.inj, target_X, /*pdl=*/!ablate_mlp, s);
     }
+    if (prof_moe) prof.mark_end(s, "moe");
     if (ablate_mlp) {
         step_ablate_delta_add(
             X, ws.X_mtp, ctx_.ablation->dir_mlp + std::size_t(l) * dims::kHidden,
@@ -309,25 +342,35 @@ void Forward::moe(const MoeWeights& w, int32_t l, float* X, const StepIo& io, cu
 void Forward::layer(int32_t l, const StepIo& io, cudaStream_t s) {
     Workspace& ws       = *ctx_.ws;
     const LayerWeights& L = ctx_.weights->layer(l);
+    auto& prof        = PrefillProfiler::get();
+    const bool prof_on = prof.on() && io.pass == Pass::Prefill;
     if (l == dims::kPleLayer) ple(io, s);
+    if (prof_on) prof.mark(s, "gr_read");
     gr_read(L.attn_gr, ws.X, io.T, s);
+    if (prof_on) prof.mark_end(s, "gr_read");
     if (ctx_.dflash && ctx_.dflash->loaded()) {
         const int32_t tap_slot = ctx_.dflash->tap_slot_for_layer(l);
         if (tap_slot >= 0) {
             const int32_t row_off = std::max<int32_t>(0, io.T - ws.dflash_max_ctx_rows);
+            if (prof_on) prof.mark(s, "dflash_tap");
             k::dflash_capture_tap(ws.mix, io.T, row_off, tap_slot, ws.dflash_feat, s);
+            if (prof_on) prof.mark_end(s, "dflash_tap");
         }
     }
     if (gr_read_hook_ && io.pass == Pass::Prefill) {
         check(cudaStreamSynchronize(s), "gr_read_hook attn");
         gr_read_hook_(l, 0, io.T);
     }
+    if (prof_on) prof.mark(s, L.qsa ? "attn_qsa" : "attn_gdn");
     if (L.qsa) {
         qsa(L.attn, dims::qsa_index(l), l, ws.X, io, s);
     } else {
         gdn(l, io, s);
     }
+    if (prof_on) prof.mark_end(s, L.qsa ? "attn_qsa" : "attn_gdn");
+    if (prof_on) prof.mark(s, "gr_read");
     gr_read(L.mlp_gr, ws.X, io.T, s);
+    if (prof_on) prof.mark_end(s, "gr_read");
     if (gr_read_hook_ && io.pass == Pass::Prefill) {
         check(cudaStreamSynchronize(s), "gr_read_hook mlp");
         gr_read_hook_(l, 1, io.T);

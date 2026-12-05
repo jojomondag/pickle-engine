@@ -4,6 +4,7 @@
 # Prints the result next to the best so far (results/best.json) and the reference engines (docs/RESEARCH.md).
 # Machine 2: PICKLE_HOST=<tailscale name> runs the build and benchmark there over ssh instead (no GPU borrowing).
 set -u
+export PICKLE_BENCH=1   # allowed to borrow the GPU from the loop's server (and give it back)
 cd "$(dirname "$0")/.."
 tag=${1:-$(git rev-parse --short HEAD 2>/dev/null || date +%s)}
 # default: benchmark on aidator (the second RTX 5090) so Fast Friend keeps this GPU; PICKLE_HOST= runs it here

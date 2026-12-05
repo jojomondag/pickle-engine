@@ -18,4 +18,9 @@ Each iteration:
 5. Append to PROGRESS.md: hypothesis, change, numbers before/after, kept or dropped, and the next idea.
    Also add durable findings to docs/RESEARCH.md.
 
+Hard rule: this computer's GPU runs YOUR OWN model server (port 8090). Never stop it, never run qwengine-serve,
+profilers or other GPU programs here. Every GPU experiment (profiling, test servers, nsys/ncu) runs on aidator:
+`ssh aidator1 '...'` (repo synced by bench/pickle-bench into ~/Work/pickle-engine there, checkpoints in
+~/Work/basalt-test/ckpt). Only bench/pickle-bench may touch the local GPU.
+
 Never write RALPH: DONE. The user stops the loop with `touch .ralph/stop`.
