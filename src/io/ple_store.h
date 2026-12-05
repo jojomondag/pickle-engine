@@ -18,8 +18,10 @@
 #include "core/model_dims.h"
 #include "core/safetensors.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <thread>
 #include <vector>
 
 namespace qwengine::io {
@@ -73,14 +75,24 @@ public:
 
 private:
     struct MappedFile {
-        void* addr         = nullptr;
-        std::size_t length = 0;
+        void* addr             = nullptr;
+        std::size_t length     = 0;
+        std::size_t rows_begin = 0;  // byte range of the mapping that holds PLE rows
+        std::size_t rows_end   = 0;
     };
+
+    // Background thread: maps every page that holds PLE rows. Rows are read at random, 16 per
+    // token, so without this the first read of each row is a page fault (about 3 us from the
+    // page cache, tens of us from disk): about 50 us per new token, in prefill and in decode.
+    // PICKLE_PLE_PREFAULT=0 turns it off.
+    void prefault() noexcept;
 
     PleParams params_{};
     std::vector<MappedFile> mappings_;
     std::vector<const std::uint8_t*> shard_base_;  // [128] pointers into mmap'd files
     std::uint64_t lookups_ = 0;
+    std::thread prefault_thread_;
+    std::atomic<bool> prefault_stop_{false};
 };
 
 }  // namespace qwengine::io
