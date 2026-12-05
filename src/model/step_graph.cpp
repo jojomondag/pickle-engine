@@ -82,10 +82,7 @@ void StepRunner::set_sampling(const k::SamplingConfig& config) {
     const bool next_raw_greedy =
         !(config.temperature > 0.0f) && config.presence_penalty == 0.0f &&
         config.frequency_penalty == 0.0f;
-    if (next_raw_greedy != raw_greedy_) {
-        raw_greedy_ = next_raw_greedy;
-        reset_graphs();
-    }
+    raw_greedy_         = next_raw_greedy;
     k::SamplingConfig c = config;
     c.token_counts      = token_counts_;
     cudaStream_t s      = rt_.stream();
@@ -96,7 +93,9 @@ void StepRunner::set_sampling(const k::SamplingConfig& config) {
 }
 
 void StepRunner::reset_graphs() {
-    for (auto& g : graphs_) g.reset();
+    for (auto& set : graphs_) {
+        for (auto& g : set) g.reset();
+    }
 }
 
 void StepRunner::enqueue_mtp(int32_t T, const float* x_src, cudaStream_t s, bool transition_done) {
@@ -333,8 +332,9 @@ StepResult StepRunner::step(int32_t anchor, std::span<const int32_t> drafts, boo
     in_host_->draft_kind = mtp_drafts && k > 0 && k <= last_mtp_count_ &&
                            std::equal(drafts.begin(), drafts.end(), last_mtp_.begin());
 
-    if (graph && !graphs_[std::size_t(T)]) {
-        auto& g = graphs_[std::size_t(T)];
+    GraphSet& graphs = graphs_[raw_greedy_ ? 1 : 0];
+    if (graph && !graphs[std::size_t(T)]) {
+        auto& g = graphs[std::size_t(T)];
         DecodeGraphDefinition def;
         def.capture(s, [&] { enqueue_step(T, s, draft); });
         g = std::make_unique<DecodeGraphExecutable>();
@@ -350,7 +350,7 @@ StepResult StepRunner::step(int32_t anchor, std::span<const int32_t> drafts, boo
         rt_.sync_dflash_supplement(s);
     }
     if (graph) {
-        graphs_[std::size_t(T)]->launch(s);
+        graphs[std::size_t(T)]->launch(s);
     } else {
         enqueue_step(T, s, draft);
     }

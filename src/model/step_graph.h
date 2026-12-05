@@ -88,7 +88,10 @@ class StepRunner {
   StepOutDev* out_mapped_ = nullptr;
   std::array<int32_t, kStepMaxTokens> last_mtp_{};  // drafts of the previous result (dists_->next)
   int32_t last_mtp_count_ = 0;
-  std::array<std::unique_ptr<DecodeGraphExecutable>, kStepMaxTokens + 1> graphs_{};
+  // Captured graphs per width, one set for raw greedy and one for sampling (the two capture
+  // different kernels); requests that alternate between the modes keep both.
+  using GraphSet = std::array<std::unique_ptr<DecodeGraphExecutable>, kStepMaxTokens + 1>;
+  std::array<GraphSet, 2> graphs_{};
 };
 
 }  // namespace qwengine::model
