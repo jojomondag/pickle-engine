@@ -48,6 +48,22 @@
 //    PromptLookup windows), starting at 0.8. A round's per-token probability is PromptLookup's
 //    own estimate (exp(log_probability())) when the caller passes one in (0, 1]; otherwise the
 //    EMA of the proposal's window, or the lowest window EMA when the window is unknown.
+//
+// Block drafts (DFlash2: seven drafts from one pass, already paid for in every step). The width
+// is chosen like any other, among 1..7 drafts, with a model of its own:
+//  - Latency: L(T) = D8 * shape[T], where shape is the measured step time of each width relative
+//    to the full width (kBlockStepShape; not linear: the fifth token costs twice as much as the
+//    fourth) and D8 follows the measured steps (EMA α = 0.2 of seconds / shape[T]). The shape is
+//    fixed, so a noisy step cannot make one width look cheaper than it is.
+//  - Acceptance: per-position conditional averages as for MTP (weights from 10 to 24). A position
+//    the round did not observe moves 10% of the way to the pooled per-token acceptance (EMA
+//    α = 0.05 over every observed draft), so the positions a narrow round leaves out follow the
+//    text and the width opens again when the first drafts start being accepted.
+//  - At least one draft is always verified: it keeps the estimates observed and costs under 7%
+//    of a step.
+//  Measured on RTX 5090 (2026-12-05, tok/s, always 7 drafts → this rule): chat 470 → ~590,
+//  prose 423 → ~530, SVG and code unchanged (they keep the full width). Re-measure the shape
+//  with PICKLE_SPEC_K=<drafts> (fixed width) and PICKLE_SPEC_STATS=1 (per-width step times).
 
 #include <array>
 #include <cstdint>
@@ -98,6 +114,14 @@ class SpeculationController {
       0.7, 0.65, 0.65, 0.60, 0.55, 0.50, 0.45};
   static constexpr std::array<double, kMaxModelDrafts> kDflashAcceptance{
       0.85, 0.80, 0.78, 0.75, 0.72, 0.70, 0.68};
+  // Step time of width T = 1..8 relative to T = 8 with DFlash2 drafting (RTX 5090, 2026-12-05).
+  static constexpr std::array<double, kMaxWidth> kBlockStepShape{
+      0.625, 0.666, 0.716, 0.763, 0.865, 0.911, 0.950, 1.0};
+  static constexpr double kBlockStepSeconds = 0.0047;  // D8 before any measurement
+  static constexpr double kBlockMaxWeight = 24.0;
+  static constexpr double kPooledAlpha = 0.05;         // pooled per-token acceptance
+  static constexpr double kPooledStart = 0.8;
+  static constexpr double kUnobservedDrift = 0.10;     // per round, toward the pooled acceptance
   static constexpr double kStartWeight = 10.0;   // observations a starting value counts as
   static constexpr double kMaxWeight = 50.0, kMinWeight = 5.0;
   static constexpr double kWeightDecay = 0.99;   // per round that does not offer the position
@@ -138,7 +162,9 @@ class SpeculationController {
 
   // Model state.
   double step_latency(int T) const;  // L(T) as used by decide()
-  double base_seconds() const { return base_; }             // D
+  double base_seconds() const { return base_; }             // D (block drafts: D8)
+  double pooled_acceptance() const { return pooled_; }
+  bool block_drafts() const { return block_drafts_; }
   double token_share() const { return token_share_; }       // γ
   double cpu_delay() const { return cpu_delay_; }           // c
   double cpu_token_seconds() const { return cpu_token_; }   // κ
@@ -164,6 +190,8 @@ class SpeculationController {
   SpeculationMode mode_;
   int max_mtp_;
   int max_lookup_;
+  bool block_drafts_ = false;  // the model source drafts a whole block (DFlash2)
+  double pooled_ = kPooledStart;
   double base_ = kBaseSeconds;
   double token_share_ = kTokenShare;
   double cpu_delay_ = kCpuDelay;
@@ -178,6 +206,7 @@ class SpeculationController {
                                                   kStartWeight};
   std::array<double, kLookupWindows.size()> lookup_accept_{0.8, 0.8, 0.8};
   std::array<SpecSourceStats, 3> stats_{};
+  int forced_k_ = -1;  // PICKLE_SPEC_K: always offer this many model drafts (measurements only)
   int since_probe_ = 0;
   bool probe_wider_ = false;  // the direction the next probe tries first
   uint64_t probes_ = 0;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 #include "text/prompt_lookup.h"
 
@@ -49,6 +50,13 @@ SpeculationController::SpeculationController(SpeculationMode mode, int max_mtp, 
   if (mode_ == SpeculationMode::DFlash || max_mtp_ > kMaxMtpDrafts) {
     mtp_accept_ = kDflashAcceptance;
   }
+  if (max_mtp_ > kMaxMtpDrafts) {
+    block_drafts_ = true;
+    base_ = kBlockStepSeconds;
+  }
+  if (const char* forced = std::getenv("PICKLE_SPEC_K"); forced && *forced) {
+    forced_k_ = std::clamp(std::atoi(forced), 0, kMaxModelDrafts);
+  }
 }
 
 int SpeculationController::window_index(int window) {
@@ -68,6 +76,7 @@ double SpeculationController::lookup_prob(float token_prob, int window) const {
 }
 
 double SpeculationController::step_latency(int T) const {
+  if (block_drafts_) return base_ * kBlockStepShape[size_t(std::clamp(T, 1, kMaxWidth) - 1)];
   const double t = double(std::clamp(T, 1, kMaxWidth));
   return base_ * (1.0 + token_share_ * t) + cpu_delay_ * cpu_token_ * t;
 }
@@ -101,7 +110,14 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
     return expected_tokens(source, k, p) / step_latency(1 + k);
   };
 
-  if (mode_ == SpeculationMode::DFlash) {
+  if (forced_k_ >= 0) {
+    const int k = std::min(forced_k_, kmtp);
+    SpecDecision d{k > 0 ? SpecSource::Mtp : SpecSource::None, k,
+                   k > 0 ? value(SpecSource::Mtp, k) : 1.0 / step_latency(1)};
+    ++stats_[size_t(d.source)].decisions;
+    return d;
+  }
+  if (mode_ == SpeculationMode::DFlash && !block_drafts_) {
     SpecDecision d{kmtp > 0 ? SpecSource::Mtp : SpecSource::None, kmtp,
                    kmtp > 0 ? value(SpecSource::Mtp, kmtp) : 1.0 / step_latency(1)};
     ++stats_[size_t(d.source)].decisions;
@@ -109,15 +125,13 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
   }
 
   SpecDecision best{SpecSource::None, 0, 1.0 / step_latency(1)};
-  const bool dflash_mode = max_mtp_ > kMaxMtpDrafts;
+  const bool dflash_mode = block_drafts_;
   // Walk widths in increasing order; a candidate must beat the best by a relative margin, so
-  // ties keep the smaller T (and MTP over lookup at equal T).
-  // For DFlash2 (block=7), all 7 drafts are generated in one fixed-cost parallel forward pass
-  // and T=8 costs only ~20% more than T=4, so avoid shrinking DFlash2 into intermediate widths
-  // (k=1..6) where LMS latency noise traps it below optimal throughput; compare full-block DFlash2
-  // directly against Prompt Lookup (1..klook) and plain decode.
+  // ties keep the smaller T (and MTP over lookup at equal T). Block drafts compete at every
+  // width too (see the header): verifying all seven costs 30% more than verifying three, which
+  // only pays when most of them are accepted.
   for (int k = 1; k <= std::max(kmtp, klook); ++k) {
-    if (k <= kmtp && (!dflash_mode || k == kmtp)) {
+    if (k <= kmtp) {
       const double v = value(SpecSource::Mtp, k);
       if (v > best.value * (1.0 + 1e-9)) best = {SpecSource::Mtp, k, v};
     }
@@ -125,6 +139,11 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
       const double v = value(SpecSource::Lookup, k);
       if (v > best.value * (1.0 + 1e-9)) best = {SpecSource::Lookup, k, v};
     }
+  }
+  // Block drafts are already computed: always verify at least one, which keeps the acceptance
+  // estimates observed.
+  if (dflash_mode && best.source == SpecSource::None && kmtp > 0) {
+    best = {SpecSource::Mtp, 1, value(SpecSource::Mtp, 1)};
   }
   // Probe: one draft more or fewer than the best choice, from its source (from plain decode: the
   // first draft of a source that has one), so that γ keeps being observed. The rounds between
@@ -162,6 +181,13 @@ void SpeculationController::record_step(int T, double seconds, double cpu_second
   if (T < 1 || T > kMaxWidth || !(seconds > 0.0) || !std::isfinite(seconds)) return;
   if (!(cpu_seconds >= 0.0) || !std::isfinite(cpu_seconds)) cpu_seconds = 0.0;
   ++measured_[size_t(T - 1)];
+  if (block_drafts_) {
+    // One level for all widths; the fixed shape carries the differences between them.
+    const double level = seconds / kBlockStepShape[size_t(T - 1)];
+    base_ = measured_any_ ? std::max(1e-6, base_ + kBaseAlpha * (level - base_)) : level;
+    measured_any_ = true;
+    return;
+  }
   const double t = double(T);
   if (!measured_any_) {
     // The first step sets the level and the CPU work per token.
@@ -202,11 +228,18 @@ void SpeculationController::record_mtp_outcome(int offered, int accepted) {
   accepted = std::clamp(accepted, 0, offered);
   const int observed = std::min({offered, accepted + 1, max_mtp_});
   for (int i = 0; i < observed; ++i) {
+    const double outcome = i < accepted ? 1.0 : 0.0;
     double& w = mtp_weight_[size_t(i)];
-    w = std::min(kMaxWeight, w + 1.0);
-    mtp_accept_[size_t(i)] += ((i < accepted ? 1.0 : 0.0) - mtp_accept_[size_t(i)]) / w;
+    w = std::min(block_drafts_ ? kBlockMaxWeight : kMaxWeight, w + 1.0);
+    mtp_accept_[size_t(i)] += (outcome - mtp_accept_[size_t(i)]) / w;
+    pooled_ += kPooledAlpha * (outcome - pooled_);
   }
-  age_mtp(offered);
+  if (block_drafts_) {
+    for (int i = observed; i < max_mtp_; ++i)
+      mtp_accept_[size_t(i)] += kUnobservedDrift * (pooled_ - mtp_accept_[size_t(i)]);
+  } else {
+    age_mtp(offered);
+  }
   auto& s = stats_[size_t(SpecSource::Mtp)];
   ++s.rounds;
   s.drafts_offered += uint64_t(offered);
@@ -228,7 +261,7 @@ void SpeculationController::record_lookup_outcome(int window, int offered, int a
 }
 
 void SpeculationController::record_plain_round() {
-  age_mtp(0);
+  if (!block_drafts_) age_mtp(0);
   ++stats_[size_t(SpecSource::None)].rounds;
 }
 

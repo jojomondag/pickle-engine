@@ -6,6 +6,8 @@
 #include "text/frontend.h"
 #include "text/output_session.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -54,6 +56,28 @@ void test_speculation_controller() {
     auto d = ctrl.decide(3, 7, 0.2f);
     require(d.width() >= 1 && d.width() <= 8, "speculation width within 1..8");
     require(d.source == engine::SpecSource::Mtp, "expected MTP when lookup prob is low");
+
+    // Block drafts (DFlash2): the width follows the acceptance.
+    engine::SpeculationController block(engine::SpeculationMode::Auto, 7, 7);
+    require(block.block_drafts(), "seven model drafts select the block-draft model");
+    require(block.decide(7, 0, 0.0f).k >= 3, "block drafts start with several drafts");
+    for (int i = 0; i < 120; ++i) {  // chat-like text: about half of the first drafts accepted
+        const auto c = block.decide(7, 0, 0.0f);
+        require(c.source == engine::SpecSource::Mtp && c.k >= 1, "a block draft is always verified");
+        block.record_step(c.width(), 0.0047 * engine::SpeculationController::kBlockStepShape
+                                                  [static_cast<std::size_t>(c.width() - 1)], 0.0);
+        block.record_mtp_outcome(c.k, std::min(c.k, i % 4 == 0 ? 2 : i % 2));
+    }
+    const int narrow = block.decide(7, 0, 0.0f).k;
+    require(narrow >= 1 && narrow <= 4, "low acceptance narrows the verify width");
+    int rounds_to_full = 0;
+    for (; rounds_to_full < 200; ++rounds_to_full) {  // code-like text: every draft accepted
+        const auto c = block.decide(7, 0, 0.0f);
+        if (c.k == 7) break;
+        block.record_mtp_outcome(c.k, c.k);
+    }
+    require(rounds_to_full <= 40, "high acceptance opens the full width again");
+    require(block.decide(3, 0, 0.0f).k <= 3, "never more drafts than available");
     std::cout << "  speculation_controller ok\n";
 }
 

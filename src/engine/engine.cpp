@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <exception>
 #include <filesystem>
@@ -36,6 +37,7 @@
 #include <optional>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -670,6 +672,19 @@ void Engine::Impl::process(RequestState& rq) {
             return count;
         };
         result.speculative.accepted_per_position.assign(kMaxPositionStats, 0);
+        // PICKLE_SPEC_STATS=1: per request, the rounds and mean step time of every width and how
+        // many drafts each round accepted (measurements for the speculation controller).
+        static const int spec_stats = [] {
+            const char* v = std::getenv("PICKLE_SPEC_STATS");
+            return v != nullptr ? std::atoi(v) : 0;
+        }();
+        std::string spec_trace;  // PICKLE_SPEC_STATS=2: "<drafts><accepted>" per round
+        struct WidthStats {
+            std::uint64_t rounds = 0;
+            double seconds       = 0.0;
+            std::array<std::uint64_t, model::kStepMaxTokens + 1> accepted{};
+        };
+        std::array<WidthStats, model::kStepMaxTokens + 1> width_stats{};
         const auto t_decode = Clock::now();
         struct {
             int width      = 0;
@@ -746,6 +761,17 @@ void Engine::Impl::process(RequestState& rq) {
             ++local_.decode_steps;
             local_.committed_decode_tokens += static_cast<std::uint64_t>(r.count);
             timed = {width, r.seconds};
+            if (spec_stats && width <= model::kStepMaxTokens) {
+                WidthStats& ws = width_stats[std::size_t(width)];
+                ++ws.rounds;
+                ws.seconds += r.seconds;
+                ++ws.accepted[std::size_t(std::clamp(r.accepted, 0, model::kStepMaxTokens))];
+                if (spec_stats >= 2) {
+                    spec_trace += static_cast<char>('0' + choice.k);
+                    spec_trace += static_cast<char>('0' + r.accepted);
+                    spec_trace += choice.source == engine::SpecSource::Lookup ? 'L' : ' ';
+                }
+            }
             if (look_n > 0) lookup_.observe(r.tokens());
             ++result.speculative.rounds;
             switch (choice.source) {
@@ -787,6 +813,19 @@ void Engine::Impl::process(RequestState& rq) {
             if (local_.decode_steps % 32 == 0) publish_stats();
         }
         record_timed();
+        if (spec_stats) {
+            std::string line;
+            for (int w = 1; w <= model::kStepMaxTokens; ++w) {
+                const WidthStats& ws = width_stats[std::size_t(w)];
+                if (ws.rounds == 0) continue;
+                line += " | T=" + std::to_string(w) + " n=" + std::to_string(ws.rounds) + " " +
+                        std::to_string(static_cast<int>(ws.seconds / double(ws.rounds) * 1e6)) +
+                        "us acc";
+                for (int a = 0; a < w; ++a) line += " " + std::to_string(ws.accepted[std::size_t(a)]);
+            }
+            spdlog::info("spec stats{}", line);
+            if (spec_stats >= 2) spdlog::info("spec trace {}", spec_trace);
+        }
         const auto t_end                       = Clock::now();
         result.timings.decode_seconds          = seconds_between(t_decode, t_end);
         result.timings.generation_wall_seconds = seconds_between(t_first, t_end);
