@@ -258,3 +258,11 @@ Verdict: kept (merged to main) as a real, clean T=5..7 decode improvement; best-
 Next: SVG is at its ceiling (1273 vs 1278). Remaining levers: a T=8 decode-width kernel win (biggest stages
 moe_up 663, gdn_qkvz 604, moe_down 479, gr_down 333x2, moe_shared 362, gdn_conv_rec_norm 338, lm_head 303 us)
 or raising SVG acceptance (~71%; 113/251 rounds accept all 7 drafts).
+
+## Competitor-engine speed wins (deepseek agents, 2026-12-05)
+Six read-only surveys (Basalt, Strata, llama.cpp, upstream qwengine + PickleEngine's own T=8 stages) mapped
+onto the two remaining levers: a faster T=8 decode step, and higher SVG/codegen acceptance. Full reports:
+docs/COMPETITOR-WINS.md. Top picks by us: moe_down 45%->full bus (-120..150), gr_down FuseRows 8->4
+(-250), fuse/screened lm_head (+4.5%), per-draft confidence for width choice, suffix-lookup splice
+(lookup is off in DFlash mode). Upstream qwengine is a strict superset — nothing dropped; re-measure
+kBlockStepShape on the desktop GPU (2-4% chat/prose).
