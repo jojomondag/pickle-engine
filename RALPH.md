@@ -68,6 +68,11 @@ The server on :8090 is the brain of Fast Friend and the user's local agents by D
 costs a model load and blocks the next test). Stop it with `PICKLE_BENCH=1 basalt-serve stop`, but only when its log
 (~/.cache/basalt-serve.log) shows no request in the last 2 minutes. From 07:30 it must be up on the released build
 (`basalt-serve start`), and stay up.
+MEASURED COST OF RESTARTS (2026-12-07, 6,139 recorded turns): 81 of the 116 real cache misses were a freshly
+started server, about 18 % of ALL the time the user waited on Fast Friend; each one re-prefills ~140K tokens. So by
+DAY (07:30-23:00, or whenever a request reached the server in the last 10 minutes) never stop or restart :8090 for a
+bench: bench on aidator. Desktop GPU tests are night work. A release restart (`tools/pickle-release`) is the one
+allowed daytime restart; batch releases instead of doing one per lever.
 `bench/desktop-night.sh` (the old Track B) is stopped; the orchestrator schedules the desktop itself. The engine is
 ALWAYS EVOLVING against the user's metrics (SVG ≥ 1278, codegen ≥ 1034, chat ≥ 501, prose ≥ 413, prefill ≥ 17447;
 QA ≥ 19/20, code ≥ 4/5; primary = real-settings decode) — find a win, confirm it on real hardware, merge, serve,

@@ -33,6 +33,9 @@ FACTS = [  # (label, sentence planted near the start, question, needles the answ
     ("fact 5", "Fact 5: the supply ship's radio callsign is Kestrel-November-49.",
      "What was fact 5 in the log above? Answer with just the callsign.", ["kestrel", "november"]),
 ]
+MID_FACT = "Fact M: the spare lens crate is stored in cellar bay 5562."
+MID_Q = "What was fact M in the middle of the log above? Answer with just the cellar bay number."
+MID_NEEDLE = ["5562"]
 TAIL_FACT = "Fact T: the final log entry number is 90210."
 TAIL_Q = "What is the log entry number on the last line of the log above? Answer with just the number."
 TAIL_NEEDLE = ["90210"]
@@ -90,8 +93,13 @@ def filler_for(chars):
 
 
 def build_prompt(filler_chars):
+    """Facts 1-5 at the top, fact M at ~50% depth (between paragraphs), fact T on the last line."""
     facts = "\n".join(f[1] for f in FACTS)
-    return HEADER + facts + "\n\n" + filler_for(filler_chars) + "\n\n" + TAIL_FACT + FOOTER
+    filler = filler_for(filler_chars)
+    cut = filler.find("\n\n", len(filler) // 2)
+    cut = cut if cut > 0 else len(filler) // 2
+    filler = filler[:cut] + "\n\n" + MID_FACT + filler[cut:]
+    return HEADER + facts + "\n\n" + filler + "\n\n" + TAIL_FACT + FOOTER
 
 
 # ---------------------------------------------------------------- http
@@ -252,7 +260,7 @@ def run_tier(a, tier_on, ctx, prompt, target):
             print(f"  probes {probes} -> {ratio:.4f} tok/char; prompt {len(prompt)} chars "
                   f"(~{int(len(prompt) * ratio)} tokens), 5 facts in the first ~200 tokens, "
                   f"control fact on the last line", flush=True)
-        rows = FACTS + [("tail", TAIL_FACT, TAIL_Q, TAIL_NEEDLE)]
+        rows = FACTS + [("mid", MID_FACT, MID_Q, MID_NEEDLE), ("tail", TAIL_FACT, TAIL_Q, TAIL_NEEDLE)]
         for label, _sentence, question, needles in rows:
             q = prompt + "\n\n" + question
             try:
@@ -268,7 +276,8 @@ def run_tier(a, tier_on, ctx, prompt, target):
                                  "completion_tokens": r["completion_tokens"]})
         got = [f for f in rec["facts"] if f["hit"] is not None]
         rec["prompt_tokens"] = max([f["prompt_tokens"] for f in rec["facts"] if f.get("prompt_tokens")] or [0])
-        rec["early_hits"] = sum(1 for f in got if f["hit"] and f["label"] != "tail")
+        rec["early_hits"] = sum(1 for f in got if f["hit"] and f["label"].startswith("fact"))
+        rec["mid_hit"] = next((f["hit"] for f in got if f["label"] == "mid"), None)
         rec["tail_hit"] = next((f["hit"] for f in got if f["label"] == "tail"), None)
         ttfts = [f["ttft"] for f in got if f.get("ttft") is not None]
         tps = [f["decode_tps"] for f in got if f.get("decode_tps")]
@@ -276,6 +285,16 @@ def run_tier(a, tier_on, ctx, prompt, target):
         rec["ttft_warm"] = (sum(ttfts[1:]) / len(ttfts[1:])) if len(ttfts) > 1 else None
         rec["decode_tps"] = (sum(tps) / len(tps)) if tps else None
         rec["log_path"] = log_path
+        # cold prefill rate of the first fact request, from the server's own "request N done" line
+        try:
+            pat = re.compile(r"done prompt=(\d+) reused=(\d+) .* prefill=([0-9.]+)s")
+            rows_ = [m.groups() for m in map(pat.search, open(log_path, errors="replace")) if m]
+            big = [r_ for r_ in rows_ if int(r_[0]) >= rec["prompt_tokens"] - 64 and int(r_[1]) == 0]
+            if big:
+                rec["prefill_tps"] = int(big[0][0]) / max(1e-9, float(big[0][2]))
+                rec["prefill_s"] = float(big[0][2])
+        except OSError:
+            pass
         return rec, prompt
     finally:
         stop_server(proc, log)
@@ -316,6 +335,7 @@ def main():
     ap.add_argument("--max-tokens", type=int, default=32)
     ap.add_argument("--request-timeout", type=int, default=900)
     ap.add_argument("--startup-timeout", type=int, default=1200)
+    ap.add_argument("--tiers", default="on,off", help="which runs, in order: on,off | on | off")
     ap.add_argument("--skip-probe", action="store_true", help="assume both tiers start at --ctx")
     a = ap.parse_args()
     os.makedirs(OUTDIR, exist_ok=True)
@@ -345,7 +365,7 @@ def main():
 
     results = []
     prompt = None
-    for tier_on in (True, False):
+    for tier_on in [t.strip() == "on" for t in a.tiers.split(",") if t.strip()]:
         print(f"\n=== tier {'ON ' if tier_on else 'OFF'} (PICKLE_RAM_KV={1 if tier_on else 0}) ctx {ctx} ===",
               flush=True)
         r, prompt = run_tier(a, tier_on, ctx, prompt, target)
@@ -358,14 +378,15 @@ def main():
         for f in r["facts"]:
             mark = "HIT " if f["hit"] else ("miss" if f["hit"] is not None else "fail")
             print(f"  {f['label']:7s} {mark}  {f['answer']!r}", flush=True)
-        print(f"  prompt_n {r['prompt_tokens']}  early {r['early_hits']}/5  tail {r['tail_hit']}  "
+        print(f"  prompt_n {r['prompt_tokens']}  early {r['early_hits']}/5  mid {r['mid_hit']}  tail {r['tail_hit']}  "
+              f"prefill {(r.get('prefill_tps') or 0):.0f} tok/s  "
               f"ttft {(r['ttft'] or 0):.2f}s (warm {(r['ttft_warm'] or 0):.2f}s)  "
               f"decode {(r['decode_tps'] or 0):.1f} tok/s",
               flush=True)
 
     # ------------------------------------------------------------ table + json
-    print("\n| tier | ctx | prompt_tok | fact 1 | fact 2 | fact 3 | fact 4 | fact 5 | tail | early | ttft s | warm ttft s | decode tok/s |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    print("\n| tier | ctx | prompt_tok | fact 1 | fact 2 | fact 3 | fact 4 | fact 5 | mid | tail | early | prefill tok/s | ttft s | warm ttft s | decode tok/s |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for r in results:
         if r.get("error"):
             print(f"| {r['tier']} | {r['ctx']} | - | OOM/FAILED: {r['error']} | | | | | | | | | |")
@@ -376,11 +397,13 @@ def main():
             f = by.get(label, {})
             cells.append("hit" if f.get("hit") else ("miss" if f.get("hit") is not None else "fail"))
         tail_cell = "hit" if r["tail_hit"] else ("miss" if r["tail_hit"] is not None else "fail")
+        mid_cell = "hit" if r.get("mid_hit") else ("miss" if r.get("mid_hit") is not None else "fail")
+        pre = f"{r['prefill_tps']:.0f}" if r.get("prefill_tps") else "-"
         ttft = f"{r['ttft']:.2f}" if r.get("ttft") else "-"
         warm = f"{r['ttft_warm']:.2f}" if r.get("ttft_warm") else "-"
         dec = f"{r['decode_tps']:.1f}" if r.get("decode_tps") else "-"
         print(f"| {r['tier']} | {r['ctx']} | {r['prompt_tokens']} | " + " | ".join(cells)
-              + f" | {tail_cell} | {r['early_hits']}/5 | {ttft} | {warm} | {dec} |")
+              + f" | {mid_cell} | {tail_cell} | {r['early_hits']}/5 | {pre} | {ttft} | {warm} | {dec} |")
 
     tag = time.strftime("%Y%m%d-%H%M%S")
     out = os.path.join(OUTDIR, f"longqa-{tag}.json")
