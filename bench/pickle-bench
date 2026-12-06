@@ -37,7 +37,7 @@ import json, os, sys
 tag = sys.argv[1]; f = f"results/bench-{tag}.json"; best_file = sys.argv[2]
 if not os.path.exists(f): print("no result file"); sys.exit(1)
 r = json.load(open(f)).get("pickle", {})
-keys = ["qa", "code", "svg", "codegen", "chat", "prose", "prefill"]
+keys = ["qa", "code", "svg", "codegen", "chat", "prose", "prefill", "real", "real_chat", "real_code", "real_mixed"]
 best = json.load(open(best_file)) if os.path.exists(best_file) else {}
 print(f"machine best: {best_file}")
 print("metric   this    best   target(best engine)")

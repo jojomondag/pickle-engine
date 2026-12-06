@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare Basalt packs on answer quality (exact-answer questions + executed code tasks) and speed
 (decode per workload, prefill). usage: bench_all.py '{"label": "pack-stem", ...}'"""
-import shutil, json, os, re, signal, statistics, subprocess, sys, tempfile, time, urllib.request
+import shutil, json, os, re, signal, statistics, subprocess, sys, tempfile, time, urllib.request, math
 from concurrent.futures import ThreadPoolExecutor
 
 B = os.path.expanduser("~/Work/basalt-test")
@@ -59,6 +59,21 @@ FILLER = ("The history of the lighthouse goes back to ancient times, when fires 
 LONG_PREFIX = FILLER[: len(FILLER) // 4] + "\n\nThat was background reading only. Now a separate task: "
 SPEED["longcode"] = (LONG_PREFIX + SPEED["codegen"][0], 1200)
 
+# Real-settings decode: the way Fast Friend actually runs (sampling + thinking), NOT greedy. 4 seeds each,
+# median decode tok/s; `real` = geomean. This is the keep criterion for every lever after it.
+REAL_TEMP = float(os.environ.get("PICKLE_REAL_TEMP", "0.7"))
+REAL_TOP_P = float(os.environ.get("PICKLE_REAL_TOP_P", "0.95"))
+REAL_SEEDS = [1, 2, 3, 4]
+REAL = {
+    "real_chat": ("Explain, step by step and thinking it through carefully, why the sky is blue and why "
+                  "sunsets are red, then say what would change if there were no atmosphere at all.", 1500),
+    "real_code": ("Write a complete Python command-line todo app with add, list, done and delete commands, "
+                  "stored in a JSON file. Think about the design first, then write the code.", 1500),
+    "real_mixed": ("A bat and a ball cost $1.10 in total. The bat costs $1.00 more than the ball. Work it "
+                   "out carefully, then write a short Python function that generalises the same puzzle for "
+                   "any total and any difference.", 1500),
+}
+
 
 def post(body, stream=False, timeout=600):
     r = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions", json.dumps(body).encode(),
@@ -106,6 +121,32 @@ def stream_speed(prompt, mt):
             "prompt_tokens": usage.get("prompt_tokens", 0), "tokens": ct}
 
 
+def real_stream_speed(prompt, mt, seed):
+    # Sampling + thinking: the first token may be a reasoning_content delta, so count the first delta of
+    # EITHER channel as the start; completion_tokens already includes the reasoning tokens.
+    body = {"model": "qwen4-35b-a3b", "messages": [{"role": "user", "content": prompt}], "max_tokens": mt,
+            "temperature": REAL_TEMP, "top_p": REAL_TOP_P, "seed": seed,
+            "stream": True, "stream_options": {"include_usage": True}, "enable_thinking": True}
+    t0 = time.time(); first = None; usage = {}
+    for line in post(body):
+        line = line.decode().strip()
+        if not line.startswith("data:") or line.endswith("[DONE]"):
+            continue
+        d = json.loads(line[5:])
+        if d.get("usage"):
+            usage = d["usage"]
+        ch = d.get("choices") or []
+        if ch:
+            delta = ch[0].get("delta") or {}
+            if (delta.get("content") or delta.get("reasoning_content")) and first is None:
+                first = time.time()
+    t1 = time.time()
+    ct = usage.get("completion_tokens", 0)
+    rt = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens", 0)
+    return {"decode": (ct - 1) / (t1 - first) if first and ct > 1 else 0, "ttft": (first or t1) - t0,
+            "tokens": ct, "reasoning": rt}
+
+
 def wait_loaded(p):
     for _ in range(200):
         if p.poll() is not None:
@@ -141,6 +182,15 @@ def bench(label, stem):
         for k, (prompt, mt) in SPEED.items():
             runs = [stream_speed(prompt, mt) for _ in range(3)]
             res[k] = round(statistics.median(r["decode"] for r in runs))
+        # Real-settings decode (sampling + thinking): the keep criterion. 4 seeds, median per workload.
+        real_vals = {}
+        for k, (prompt, mt) in REAL.items():
+            runs = [real_stream_speed(prompt, mt, seed) for seed in REAL_SEEDS]
+            real_vals[k] = statistics.median(r["decode"] for r in runs)
+            res[k] = round(real_vals[k], 1)
+            res[k + "_reasoning"] = sum(r["reasoning"] for r in runs) // len(runs)
+        pos = [real_vals[k] for k in REAL if real_vals[k] > 0]
+        res["real"] = round(math.exp(sum(math.log(v) for v in pos) / len(pos)), 1) if pos else 0
         res["mem_clock"] = subprocess.run(["nvidia-smi", "--query-gpu=clocks.mem", "--format=csv,noheader"],
                                           capture_output=True, text=True).stdout.strip()
         res["profile_after"] = (subprocess.run(["lact", "cli", "profile", "get"], capture_output=True, text=True).stdout.strip()
@@ -164,5 +214,7 @@ for label, stem in PACKS.items():
         print(f"{label:16s} ERROR {r['error']}", flush=True)
     else:
         print(f"{label:16s} QA {r['qa']}/{len(QA)}  code {r['code']}/{len(CODE)}  svg {r['svg']}  code-gen {r["codegen"]}"
-              f"  longcode {r.get("longcode")}  chat {r["chat"]}  prose {r['prose']}  prefill {r['prefill']} tok/s  mem {r['mem_clock']} profile {r['profile_after']}", flush=True)
+              f"  longcode {r.get("longcode")}  chat {r["chat"]}  prose {r['prose']}  prefill {r['prefill']} tok/s"
+              f"  | REAL chat {r.get('real_chat')} code {r.get('real_code')} mixed {r.get('real_mixed')}"
+              f"  real {r.get('real')} tok/s  mem {r['mem_clock']} profile {r['profile_after']}", flush=True)
 print("BENCH_DONE", flush=True)

@@ -235,3 +235,27 @@ How to re-measure: `git apply tools/ramkv/sel_dump.patch`, build, `python3 tools
 `qwengine --no-cuda-graph` with `QW_SEL_DUMP=out.bin` (see `tools/ramkv/run_all.sh`), then
 `uv run --with numpy python tools/ramkv/analyze_selections.py out.bin`. Step cost by depth:
 `qwengine-profile --ctx 524288 --kv4 --pos 500000 --iters 3` (flags added 2026-12-06). All on aidator.
+
+## Screened NVFP4 proxy lm_head: a greedy-bench mirage (2026-12-06, iteration 12)
+
+The screened lm_head (iter11-lm-screen: 287 MB NVFP4 proxy GEMM + candidate window + exact FP8 rescore,
+replacing the 485 MiB FP8 head at decode widths) looked like a big win on the greedy bench — svg 1206 -> ~1800,
+codegen/chat/prose all up — and broke quality (code 5/5 -> 0/5, QA 20 -> 12-19). The real-settings bench built
+this iteration (sampling + thinking, the way Fast Friend runs) resolved it:
+
+- **The greedy tok/s inflation is a shared-bias artifact.** Drafter AND verifier both read the screened head, so
+  both land on the same perturbed argmax; spec acceptance inflates 71% -> ~98% and more tokens clear per step.
+  Under sampling+thinking that agreement disappears: acceptance falls to ~23-35% (vs ~40-47% screen-off) and
+  decode falls to 390-534 tok/s (vs 617-893). Real geomean 764.7 -> 422.0 (-45%).
+- **The screen is fundamentally approximate.** Its rescore is scalar E4M3-decode + FP32 FMA (~1e-3 off the
+  production tensor-core FP8 GEMM), so near-ties flip the argmax — the same failure mode as the FP4 MoE prefill
+  (iter6) and the tensor-core GDN scan (iter8). A parity test on a synthetic head passes (argmax 100%, top-20
+  98.3%) because the synthetic head is well-separated; the real 248k head is peaked and near-tie rich.
+- **Lesson: judge decode levers on the real-settings bench, not greedy.** The greedy bench is temp-0 and
+  hypersensitive to argmax flips; Fast Friend samples. A lever that wins greedy and loses real is a drop.
+- **A retry would need exactness, not a wider window.** The candidate window + clamp (nextafterf separation) do
+  not recover the argmax; only making the rescore match the production tensor-core arithmetic (or gathering the
+  candidate rows and running them through the FP8 GEMM) could. The branch stays for that.
+
+Real-settings baseline now in results/best-aidator.json: real 764.7 (chat 647 / code 781 / mixed 884), tag
+iter12-realbench. This is the keep criterion for every lever after it.

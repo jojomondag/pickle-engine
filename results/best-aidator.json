@@ -1,11 +1,15 @@
 {
  "qa": 20,
  "code": 5,
- "svg": 1206,
- "codegen": 1022,
- "longcode": 1056,
- "chat": 655,
- "prose": 592,
- "prefill": 20085,
- "tag": "upstream-sync"
+ "svg": 1211,
+ "codegen": 1025,
+ "longcode": 1058,
+ "chat": 646,
+ "prose": 582,
+ "prefill": 20153,
+ "real": 764.7,
+ "real_chat": 647.4,
+ "real_code": 780.9,
+ "real_mixed": 884.4,
+ "tag": "iter12-realbench"
 }

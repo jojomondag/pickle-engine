@@ -356,3 +356,70 @@ Branch: iter11-lm-screen.
   never benched). Now skips only while the local model served a request within 120 s (server-log mtime = a
   real mid-turn), force-benches after 12 skips, and runs under a crash watchdog (desktop-night-watch.sh,
   tmux desktop-night). Test on BOTH machines: aidator = the loop's A/B lab, desktop = this real-use track.
+
+## Iteration 12 (in progress)
+Hypothesis (council 3/4 = B): the keep rule needs REAL-SETTINGS decode (sampling + thinking, the way Fast
+Friend runs) but bench.py is still greedy-only (temperature 0, enable_thinking False). Add real_chat/
+real_code/real_mixed workloads (temperature 0.7, top_p 0.95, enable_thinking true, 4 seeds, streaming,
+max_tokens 1500) + report `real` = geomean, as the keep criterion for everything after. Then judge the
+screened lm_head (iter11) ON vs OFF under it.
+
+Iteration 11 finding (the screened NVFP4 proxy lm_head, branch iter11-lm-screen, commit 0164a34 + uncommitted
+histogram-topk + clamp): on the GREEDY bench it raised svg/codegen/chat/prose (svg 1206 -> ~1830) but code
+quality collapsed 5/5 -> 0/5 and QA 20 -> 12-19. Two deepseek investigations + council established:
+- The rescore is scalar E4M3-decode + FP32 FMA, ~1e-3 off the production tensor-core FP8 GEMM, so near-ties
+  flip the argmax. The screen is fundamentally approximate (this is the iter6/8 failure mode again).
+- Drafter AND verifier both use the screened head -> both land on the same degenerate argmax -> spec
+  acceptance inflates 71% -> 98% and the tok/s inflation is largely a shared-bias artifact, not real speed.
+  (Fast Friend's real spec acceptance is ~40-44%, decode ~540-710 tok/s — nowhere near the bench's 98%.)
+- The new clamp kernel's `min - 1e-6` separation vanishes above |32| (float ulp) -> ties to the lowest id.
+The greedy bench is temp-0 and hypersensitive to the argmax flips; Fast Friend uses SAMPLING, which forgives
+near-ties — so the real-settings bench may give the screen a fairer verdict. That is why B wins: measure under
+the criterion that actually matters before keep/drop. Time-box: if the screen still shows code=0 under real
+settings, drop it.
+
+Plan: (1) save this; (2) fix the clamp separation (nextafterf) so the screen is a fair candidate; (3) add the
+real workloads to bench.py; (4) build + parity test on aidator; (5) bench PICKLE_LM_SCREEN=0 vs =1 with the
+real bench; (6) keep/drop, commit, update PROGRESS + RESEARCH.
+
+### Iteration 12 result: real-settings bench built; the screened lm_head is a DROP
+
+Implemented:
+- bench.py: real_chat/real_code/real_mixed workloads (temperature 0.7, top_p 0.95, enable_thinking true,
+  seeds 1-4, streaming, max_tokens 1500); `real` = geomean; per-workload median. pickle-bench prints/compares
+  real + real_chat/real_code/real_mixed. This is lever #1, the keep criterion, now in place.
+- screen.cu clamp: `w - 1e-6` -> `nextafterf(w, -inf)` so the separation survives above |32| (fair candidate).
+- Parity test on aidator PASSES with the fix: argmax 100%, winner-in-cand 100%, top-20 overlap 98.33%,
+  rescore diff 2.1e-5. The screen is correct on the synthetic head.
+
+A/B on aidator (same build, PICKLE_LM_SCREEN 0 vs 1), results/bench-iter12-off.json / -on.json:
+| metric | screen OFF | screen ON | keep rule |
+| QA | 20/20 | 12/20 | needs >=19 -> ON fails |
+| code | 5/5 | 0/5 | needs >=4 -> ON fails |
+| svg | 1211 | 1718 | greedy up (artifact) |
+| codegen | 1025 | 1731 | greedy up (artifact) |
+| chat | 646 | 1608 | greedy up (artifact) |
+| prose | 582 | 1688 | greedy up (artifact) |
+| prefill | 20153 | 20096 | flat |
+| **real** | **764.7** | **422.0** | primary -> ON is -45% |
+| real_chat | 647.4 | 428.6 | down |
+| real_code | 780.9 | 410.8 | down |
+| real_mixed | 884.4 | 426.6 | down |
+
+Server logs confirm the mechanism: under sampling+thinking the screen LOWERS spec acceptance (off ~40-47%,
+on ~23-35%) and decode (off 617-893, on 390-534 tok/s). Under greedy the shared degenerate argmax between
+drafter and verifier inflated acceptance to ~98% and the tok/s; under sampling that agreement disappears and
+the screen's extra launches + proxy read are pure cost. reasoning=1500 on the real workloads (thinking eats
+the whole 1500 budget), so the real decode is reasoning-phase decode — still the same decode path/rate.
+
+VERDICT: DROP the screened lm_head (branch iter11-lm-screen kept for a possible retry, main untouched). The
+real-settings bench — built this iteration — delivers the verdict the greedy bench could not: the screen does
+not help Fast Friend's real decode, it hurts it (-45%) and breaks quality. best-aidator.json now carries the
+real baseline (real 764.7, tag iter12-realbench; greedy re-confirms upstream-sync within noise).
+Kept to main: bench.py + pickle-bench real workloads (the new criterion).
+
+Next (iteration 13): the real-settings bench is the keep criterion for everything after. Roadmap order:
+(a) lever #3 gr_down FuseRows retest under real settings (likely neutral -> drop), (b) lever #4 per-round
+draft confidence -> verify width (the real SVG/codegen lever), (c) lever #5 exact faster block scorer at
+depth (second track, bit-exact). Also: the screen's exactness gap (scalar rescore vs tensor-core FP8) is the
+reason it lost; a retry would need the rescore to match production arithmetic, not just a wider window.
