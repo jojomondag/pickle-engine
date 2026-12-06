@@ -489,6 +489,7 @@ int main(int argc, char** argv) {
         int iters = 10;
         int dump_tokens = 0;
         bool draft_graph = false;
+        bool rounds_only = false;
         for (int i = 1; i < argc; ++i) {
             std::string_view a = argv[i];
             if (a == "--model-dir" && i + 1 < argc) opt.model_dir = argv[++i];
@@ -503,6 +504,7 @@ int main(int argc, char** argv) {
             else if (a == "--tokens" && i + 1 < argc) dump_tokens = std::stoi(argv[++i]);
             else if (a == "--no-mtp") opt.mtp = false;
             else if (a == "--draft-graph") draft_graph = true;
+            else if (a == "--rounds-only") rounds_only = true;
             else if (a == "--widths" && i + 1 < argc) ++i;  // width list; parsed by the breakdown loop below
             else throw std::invalid_argument("unknown arg: " + std::string(a));
         }
@@ -576,13 +578,14 @@ int main(int argc, char** argv) {
                     anchor = r.licensed[r.count - 1];
                 }
                 double sum = 0.0;
-                for (int i = 0; i < 40; ++i) {
+                const int n = rounds_only ? 400 : 40;
+                for (int i = 0; i < n; ++i) {
                     auto r = runner.step(anchor, d, false);
                     sum += r.seconds;
                     anchor = r.licensed[r.count - 1];
                 }
                 std::cout << "CUDA-graph T=" << (drafts + 1) << " verify+" << tag << ": "
-                          << (sum / 40.0 * 1e6) << " us/step (" << (40.0 / sum) << " steps/s)\n";
+                          << (sum / n * 1e6) << " us/step (" << (n / sum) << " steps/s)\n";
             };
             measure_width(1);
             measure_width(2);
@@ -594,6 +597,7 @@ int main(int argc, char** argv) {
                 measure_width(7);
             }
         }
+        if (rounds_only) return 0;
 
         // 2. Stage-by-stage breakdown. Default: the cliff widths (4, 5) plus the full width, so a
         //    per-stage T=4 vs T=5 diff localizes any kernel that switches code paths at T=5.
