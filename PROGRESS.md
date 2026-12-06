@@ -418,6 +418,10 @@ not help Fast Friend's real decode, it hurts it (-45%) and breaks quality. best-
 real baseline (real 764.7, tag iter12-realbench; greedy re-confirms upstream-sync within noise).
 Kept to main: bench.py + pickle-bench real workloads (the new criterion).
 
+Noise floor (roadmap lever #1 wants real-base twice): a second screen-off run, results/bench-iter12-off2.json,
+gave real 763.3 vs 764.7 (-0.2%) and every greedy metric within 0.2%. The real-settings metric is stable to
+<1%, so the screen's -45% is far beyond noise, and a future lever must beat `real` by more than ~2% to count.
+
 Next (iteration 13): the real-settings bench is the keep criterion for everything after. Roadmap order:
 (a) lever #3 gr_down FuseRows retest under real settings (likely neutral -> drop), (b) lever #4 per-round
 draft confidence -> verify width (the real SVG/codegen lever), (c) lever #5 exact faster block scorer at
