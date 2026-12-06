@@ -883,6 +883,23 @@ void Engine::Impl::process(RequestState& rq) {
             spdlog::info("spec stats{}", line);
             if (spec_stats >= 2) spdlog::info("spec trace {}", spec_trace);
         }
+        if (const char* yd = std::getenv("PICKLE_YIELD_DUMP"); yd && *yd) {
+            std::string line;
+            for (int s = 0; s < 2; ++s) {
+                const auto src = s == 0 ? engine::SpecSource::Mtp : engine::SpecSource::Lookup;
+                for (int b = 0; b < engine::SpeculationController::kYieldBuckets; ++b) {
+                    for (int w = 1; w <= engine::SpeculationController::kMaxWidth; ++w) {
+                        const uint64_t n = controller_->yield_samples(src, b, w);
+                        if (n == 0) continue;
+                        line += " | " + std::string(src == engine::SpecSource::Mtp ? "mtp" : "lk") +
+                                " b" + std::to_string(b) + " w" + std::to_string(w) + " n=" +
+                                std::to_string(n) + " y=" +
+                                std::to_string(controller_->yield_tokens_per_ms(src, b, w) * 1000.0);
+                    }
+                }
+            }
+            spdlog::info("yield dump{}", line);
+        }
         const auto t_end                       = Clock::now();
         result.timings.decode_seconds          = seconds_between(t_decode, t_end);
         result.timings.generation_wall_seconds = seconds_between(t_first, t_end);
