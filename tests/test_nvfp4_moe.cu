@@ -3,6 +3,7 @@
 #include "core/arena.h"
 #include "core/device.h"
 #include "core/model_dims.h"
+#include "kernels/fast_prefill.h"
 #include "kernels/linear/linear.h"
 #include "kernels/moe/moe.h"
 
@@ -162,7 +163,7 @@ void test_nvfp4_moe_decode_and_prefill() {
     exp.w2_scale        = static_cast<const uint8_t*>(d_w2_s.p);
     exp.w2_factor       = static_cast<const float*>(d_dfac.p);
 
-    constexpr int kMaxT = 35;
+    constexpr int kMaxT = 2048;  // covers the fast-prefill gate boundary (PICKLE_FAST_PREFILL_MIN)
     DeviceBuffer d_x(kMaxT * kH * sizeof(__nv_bfloat16));
     DeviceBuffer d_router(kMaxT * kRld * sizeof(float));
     DeviceBuffer d_yshared(kMaxT * kH * sizeof(float));
@@ -175,6 +176,9 @@ void test_nvfp4_moe_decode_and_prefill() {
     MoePrefillWorkspace pre_ws = make_moe_prefill_workspace(d_pre_ws.p, kMaxT);
 
     auto run_case = [&](int T, bool check_decode) {
+        // What the kernel actually does for this chunk: FP4 needs an FP4 workspace AND
+        // T >= PICKLE_FAST_PREFILL_MIN (default 2048); shorter chunks keep the exact path.
+        const bool fp4_path = pre_ws.fp4 && fast_prefill(T);
         std::vector<__nv_bfloat16> h_x(std::size_t(T) * kH);
         std::vector<float> h_router(std::size_t(T) * kRld, -50.0f);
         std::vector<float> h_yshared(std::size_t(T) * kH);
@@ -382,7 +386,7 @@ void test_nvfp4_moe_decode_and_prefill() {
                     // FP4 prefill quantizes activations -> compare against the quantized
                     // reference; the BF16 path keeps exact activations -> compare against the
                     // exact reference.
-                    const double ref = double(h_X0[idx]) + inj_s * (pre_ws.fp4 ? y_acc[h] : y_exact[h]);
+                    const double ref = double(h_X0[idx]) + inj_s * (fp4_path ? y_acc[h] : y_exact[h]);
                     const double ref_ex = double(h_X0[idx]) + inj_s * y_exact[h];
                     const double vp  = double(h_X_pre[idx]);
                     err_pre_sq += (vp - ref) * (vp - ref);
@@ -401,7 +405,7 @@ void test_nvfp4_moe_decode_and_prefill() {
                 max_rel_diff = std::max(max_rel_diff, std::sqrt(diff_sq / ref_sq));
             }
         }
-        const char* path = pre_ws.fp4 ? "fp4" : "bf16";
+        const char* path = fp4_path ? "fp4" : "bf16";
         std::cout << "  MoE T=" << T << " [" << path << "] prefill_rel_rmse=" << max_rel_pre;
         if (check_decode) {
             std::cout << " decode_rel_rmse=" << max_rel_dec << " dec_vs_pre=" << max_rel_diff;
@@ -411,12 +415,12 @@ void test_nvfp4_moe_decode_and_prefill() {
         // adds ~2-3% relative RMSE on top of the GEMM error (the oracle reproduces the
         // quantization, but not the hardware cvt.rn.satfinite.e2m1 tie-breaking exactly). The
         // BF16 path keeps exact activations and stays under the tight 1.5e-2.
-        require(max_rel_pre < (pre_ws.fp4 ? 6e-2 : 1.5e-2), "NVFP4 MoE prefill relative RMSE too large");
+        require(max_rel_pre < (fp4_path ? 6e-2 : 1.5e-2), "NVFP4 MoE prefill relative RMSE too large");
         if (check_decode) {
             require(max_rel_dec < 5e-3, "NVFP4 MoE decode relative RMSE too large");
             // Decode keeps exact activations, so dec_vs_pre is only comparable when prefill also
             // does (BF16 path); the FP4 path adds activation-quantization noise by design.
-            if (!pre_ws.fp4) require(max_rel_diff < 1.5e-2, "NVFP4 MoE decode vs prefill mismatch");
+            if (!fp4_path) require(max_rel_diff < 1.5e-2, "NVFP4 MoE decode vs prefill mismatch");
         }
     };
 
@@ -424,6 +428,7 @@ void test_nvfp4_moe_decode_and_prefill() {
     run_case(4, true);
     run_case(8, true);
     run_case(35, false);
+    run_case(2048, false);  // production chunk size: exercises the fast-prefill gate + the TM=128 tile path
 }
 
 void test_quantizers() {
