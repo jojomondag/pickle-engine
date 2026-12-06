@@ -188,6 +188,11 @@ class SpeculationController {
   // predicted, cheap step), which pulls the width narrower again, until it collapses to the
   // cheapest narrow width (iter24: real_code acceptance 0.372 -> 0.328).
   static constexpr double kYieldMarginDefault = 0.05;
+  // The margin of the observed-acceptance bucket above the predicted one that overrides a width
+  // (PICKLE_BUCKET_MARGIN, default 0.10 = 10%). The bucket is computed from the model's own
+  // estimates, so a width measured at a HIGHER acceptance than the model predicted gets scored in
+  // the wrong (lower) bucket; the override keeps the model instead of the wrong-bucket cell.
+  static constexpr double kBucketMarginDefault = 0.10;
   static constexpr std::size_t kNoCell = std::size_t(-1);  // not a cell the table keeps
 
   explicit SpeculationController(SpeculationMode mode, int max_mtp = kMaxMtpDrafts,
@@ -234,6 +239,7 @@ class SpeculationController {
   int confidence_bucket() const { return bucket_; }
   bool yield_sampled() const { return yield_sampled_; }
   double yield_margin() const { return yield_margin_; }
+  double bucket_margin() const { return bucket_margin_; }
   bool yield_enabled() const { return yield_enabled_; }
 
   SpeculationMode mode() const { return mode_; }
@@ -292,7 +298,10 @@ class SpeculationController {
   bool yield_enabled_ = true;
   bool yield_sampled_ = true;  // PICKLE_YIELD_SAMPLED=0: the yield table steers greedy rounds only
   double yield_margin_ = kYieldMarginDefault;  // PICKLE_YIELD_MARGIN: measured-over-model margin
+  double bucket_margin_ = kBucketMarginDefault;  // PICKLE_BUCKET_MARGIN: observed-over-predicted
   int bucket_ = kYieldBuckets - 1;
+  int last_accept_ = 0;   // the last recorded round's accepted drafts (bucket-margin check)
+  int last_offered_ = 0;  // the last recorded round's offered drafts
   SpecSource pending_source_ = SpecSource::None;
   int pending_width_ = 0;
   int pending_bucket_ = 0;

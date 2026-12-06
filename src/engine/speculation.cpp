@@ -81,6 +81,10 @@ SpeculationController::SpeculationController(SpeculationMode mode, int max_mtp, 
   if (const char* ym = std::getenv("PICKLE_YIELD_MARGIN"); ym && *ym) {
     yield_margin_ = std::clamp(std::atof(ym), 0.0, 1.0);
   }
+  // The observed-over-predicted bucket margin that overrides a width (default 10%).
+  if (const char* bm = std::getenv("PICKLE_BUCKET_MARGIN"); bm && *bm) {
+    bucket_margin_ = std::clamp(std::atof(bm), 0.0, 1.0);
+  }
   // Wezgine's calibrated confidence scaling (PICKLE_CONF_GAMMA, default 1.25 = wezgine 2333144;
   // 0 = off = the linear iter13 behaviour). Aidator A/B (iter22): gamma 1.25 real 859.2 vs 837.9
   // linear, real_mixed 1028.7 vs 986.2, acceptance chat 0.444 -> 0.457. Desktop confirms (790.1 vs
@@ -241,6 +245,15 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
     if (n <= 0.0) return model;
     const double measured = yield_[cell] * 1000.0;  // tokens per second
     if (measured < model * (1.0 + yield_margin_)) return model;
+    // The bucket is computed from the model's own estimates: a width measured at a HIGHER
+    // acceptance than the model predicted gets scored in the wrong (lower) bucket, whose cell
+    // describes a cheaper, narrower regime. Keep the model there. `last_accept_`/`last_offered_`
+    // are the last recorded round's observed acceptance (record_mtp_outcome / record_lookup_outcome).
+    const double a_pred = expected_tokens(source, k, p,
+                                          (source == SpecSource::Mtp && use_round_conf)
+                                              ? round_a : nullptr);
+    if (last_offered_ > 0 && a_pred > 0.0 &&
+        double(last_accept_) / double(last_offered_) > a_pred + bucket_margin_) return model;
     return (n * measured + kYieldPrior * model) / (n + kYieldPrior);
   };
   const auto yield_trusted = [&](SpecSource source, int k) {
@@ -400,6 +413,8 @@ void SpeculationController::record_mtp_outcome(int offered, int accepted) {
   ++s.rounds;
   s.drafts_offered += uint64_t(offered);
   s.drafts_accepted += uint64_t(accepted);
+  last_accept_ = accepted;
+  last_offered_ = offered;
   if (yield_enabled_) {
     pending_source_ = SpecSource::Mtp;
     pending_width_ = 1 + offered;
@@ -420,6 +435,8 @@ void SpeculationController::record_lookup_outcome(int window, int offered, int a
   ++s.rounds;
   s.drafts_offered += uint64_t(offered);
   s.drafts_accepted += uint64_t(accepted);
+  last_accept_ = accepted;
+  last_offered_ = offered;
   if (yield_enabled_) {
     pending_source_ = SpecSource::Lookup;
     pending_width_ = 1 + offered;

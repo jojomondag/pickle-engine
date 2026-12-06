@@ -191,6 +191,10 @@ void test_spec_yield() {
     engine::SpeculationController m1(engine::SpeculationMode::Auto, 7, 7);
     require(m1.yield_margin() == 1.0, "PICKLE_YIELD_MARGIN clamps to 1");
     unsetenv("PICKLE_YIELD_MARGIN");
+    setenv("PICKLE_BUCKET_MARGIN", "0.25", 1);
+    engine::SpeculationController bm0(engine::SpeculationMode::Auto, 7, 7);
+    require(bm0.bucket_margin() == 0.25, "PICKLE_BUCKET_MARGIN reads");
+    unsetenv("PICKLE_BUCKET_MARGIN");
 
     engine::SpeculationController ctrl(engine::SpeculationMode::Auto, 7, 7);
     const auto shape = [](int width) {
