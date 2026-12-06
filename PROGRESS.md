@@ -1026,3 +1026,11 @@ NOTE: the gather is still O(touched_words/kGatherGrid) per CTA; at 800K that is 
 4x-wrap repair, which is why 800K prefill is minutes (vs seconds at 250K). A fixed kGatherGrid=128 is
 fine at 256K but under-provisions at 1M; scaling the grid with cap_pages (not just tokens) is the next
 perf lever if the 1M track continues.
+
+## Iteration 22 (in progress)
+Plan: (1) re-baseline best-aidator.json on aidator with the CURRENT main (the wezgine-port commits 3005562..80e626f
+were only validated on the desktop; the per-metric-max file still carries wezgine-boost-noinline numbers that the
+desktop runs partly beat). (2) Then research-watch pending queue item #1: parallel 16-cand DFlash2 selector + splice
+thresholds (wezgine lever 4) STACKED on the iter13 conf controller — PICKLE_DFLASH_PARALLEL_SEL exists (default 0 =
+serial, the sampling win) but the splice thresholds were never retested on top of the conf controller. Keep rule:
+real up > noise floor, no greedy metric >3% below best, QA >= 19, code >= 4.
