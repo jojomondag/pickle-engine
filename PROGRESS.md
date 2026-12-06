@@ -907,3 +907,37 @@ Cause: 1602 cold pages vs a 256-page cache -> every prefill chunk thrashes; the 
 (32768 CTAs/layer-chunk, each re-deriving misses, O(nwork^2) array shift per pop, chains to the 4608
 cap) makes each CTA ~74 ms. Fix being implemented: bitmap-driven gather (the mark kernel's touched
 bitmap IS the needed set; fixed 128-CTA grid, O(1) ring worklist, cursor reset per launch).
+
+### Iteration 21 (cont.) bitmap-driven gather — implemented, verified, committed
+Rewrote the gather kernel (branch iter21-ram-gather, commit 38431f1). The mark kernel is unchanged
+(per-token, marks a touched bitmap). The gather kernel is now bitmap-driven: a fixed grid of
+kGatherGrid CTAs, CTA c owns a slice of the touched words, seeds a shared worklist with the touched
+cold pages that are misses, copies them mirror->LRU slot (int4 plane copies). Two passes: pass 1
+re-derives slots stolen during pass 0 (bounded — NO unbounded ring chain; the first ring version
+chained forever when cache < working set, >29 min prefill). Findings that fixed correctness:
+- The cursor must PERSIST across steps (the old kernel's LRU behaviour). Resetting it per launch made
+  every step re-gather into slots 0..N and steal the previous step's resident pages -> 290 "slot
+  stolen" at 250K and broken bit-exactness. The old launcher never zeroed the cursor; mine did.
+- Pass-1 residency reads need __ldcg (L2, past stale L1) + __threadfence() after each pass (cross-CTA
+  visibility of pass-0 table/owner writes). Without them pass 1 saw stale owner tags.
+- The gather grid scales with tokens (decode T=1 -> 8 CTAs, not 128): a fixed 128-CTA grid spent more
+  on launch/scan overhead than the copies at T=1 (+6%/step vs the old per-token kernel's +2.6%).
+
+aidator1 numbers (Qwen4-35B-A3B-OpenUncensored-NVFP4-qe + Dflash2, --ctx 262144 --prefill-chunk 4096):
+- 250K bit-exact (default cache, no eviction): tier OFF vs ON fingerprints AND 8-token trace
+  BIT-IDENTICAL (sum=-1.4528338228e+04 / -3.6713737827e+03, argmax 32868 both). TIER_RES: 0 stolen,
+  0 not-resident. T=1 decode 3068 us (OFF) vs 3136 us (ON) = +2.2%/step (old kernel +2.6%).
+- NaN repro (tier ON + CACHE_TOKENS=16384, pos 148000): finite fingerprint, whole run 17 s
+  (old kernel 29 s; first ring version >29 min).
+- Eviction pathology (tier ON + CACHE_TOKENS=16384, pos 250000): prefill+decode 26.7 s total,
+  3733 us/step (was >29 min prefill alone). ctest 5/5.
+- 1M smoke (--ctx 1048576): pos 250K/500K/750K finite (tier ON; tier OFF OOMs at 1M — the mirror is
+  the point). pos >= 800K: first_token finite but the 8-token dump NaNs (tokens 100 0 0 ...).
+  TIER_RES at 1M: 1733 stolen / 0 not-resident (working set ~8857 pages >> 2048 cache; pass 1's
+  single re-derive cannot repair a 4x-over-subscribed cache). Old kernel at pos 800K: >10 min into
+  prefill and still going (the pathology scales with context) — comparison still running.
+Keep rule (track b): eviction NaN gone ✓, bit-exact at 250K ✓, +2.2%/step (target <2%, old kernel
++2.6% — improved but still over; the tier is default-OFF so the greedy bench is untouched).
+Next: (1) settle the 800K dump NaN (old-kernel comparison; likely a long-context edge, not the
+eviction path — first_token is finite everywhere). (2) track (c): real-text quality check past 256K.
+(3) main track: SVG is the weakest greedy metric (1269/1278).
