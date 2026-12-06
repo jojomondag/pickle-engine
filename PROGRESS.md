@@ -1143,3 +1143,17 @@ best.json/best-aidator.json to the per-metric max instead of full replacement.
 Hypothesis: sampled yield = flat-or-better real (the table only overrides widths where measured
 tokens/ms beats the model), svg keeps 1290. Keep rule: real >= ~857 (noise), no greedy metric >3%
 below per-metric best, QA >= 19, code >= 4.
+
+### Iteration 24 result so far (aidator, results/bench-iter24-ys-on.json / -ys-off.json)
+- ys-on (full bench): QA 20/20, code 5/5, svg 1290 (reproduces, best-aidator now carries it),
+  codegen 1067, longcode 1067, chat 638, prose 611, prefill 26074, real 742.4,
+  real_chat 659.8 (acc .333) / real_code 698.9 (.328) / real_mixed 887.4 (.444).
+- ys-off (REAL_ONLY): real 750.4, real_chat 669.2 (.338) / real_code 734.5 (.372) / real_mixed 859.7 (.433).
+- So sampled-yield is -1.1% real vs model-only (within the same-build noise floor 742-859 measured
+  across builds; NOT a clear win). Acceptance: real_code 0.328 (on) vs 0.372 (off) — the yield table
+  narrows real_code width. The keep rule (real >= ~857) is NOT met by either build in this window.
+- ctest runs inside pickle-bench now (iter18's lesson); bench.py PICKLE_REAL_ONLY fast A/B;
+  pickle-bench merges best files per-metric (quality-gated); PICKLE_YIELD_DUMP added (engine.cpp).
+- best-aidator.json: svg 1290 kept, real stays 859.2 (the model-only baseline, tag noted).
+- NEXT: diagnose WHY sampled yield narrows (yield dump + spec trace on aidator), then decide
+  keep (sampled on) vs drop (default off = greedy-only). Then the desktop confirmation.
