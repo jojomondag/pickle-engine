@@ -62,11 +62,23 @@ void moe_route_decode(const float* router_logits, std::int32_t router_ld, std::i
 void moe_up_decode(const __nv_bfloat16* x, std::int32_t M, const std::int32_t* idx,
                    const Nvfp4Experts& experts, __nv_bfloat16* act, bool pdl, cudaStream_t stream);
 
+// Shared-expert down projection inputs for PICKLE_MOE_SHARED_FUSE (null codes = off): the FP8
+// [2048,512] row-scaled SharedScale GEMV is folded into moe_down_combine_decode, each tile's CTA
+// computing the 16 channels its epilogue needs, so the shared expert costs no extra launch, no
+// aux-stream fork/join and no y_shared round trip through DRAM.
+struct MoeSharedDown {
+    const std::uint8_t* codes   = nullptr;  // E4M3 [kHidden][kSharedInter] (shared_expert.down_proj)
+    const __nv_bfloat16* scales = nullptr;  // BF16 [kHidden] row multipliers
+    const __nv_bfloat16* h      = nullptr;  // BF16 [M][kSharedInter] = silu(gate)*up of the shared expert
+    const float* gate_logit     = nullptr;  // router column kExperts, scaled per token
+    std::int32_t gate_stride    = 0;        // = kRouterRows
+};
+
 // Routed expert down + weighted sum + y_shared + 4-stream GR write into X FP32 [M][4][2048].
 void moe_down_combine_decode(const __nv_bfloat16* act, std::int32_t M, const std::int32_t* idx,
                              const float* wts, const Nvfp4Experts& experts, const float* y_shared,
                              const float* inj, float* X, float* ypart, std::int32_t* done,
-                             bool pdl, cudaStream_t stream);
+                             bool pdl, cudaStream_t stream, MoeSharedDown shared_down = {});
 
 // Same math, forced onto the 2-CTA-per-tile split path (bit-identical; used by PICKLE_DOWN_SPLIT
 // and by the unit test's parity check).

@@ -565,19 +565,37 @@ void Forward::moe(const MoeWeights& w, int32_t l, float* X, const StepIo& io, cu
                        ws.moe_prefill, s);
         if (prof_moe) prof.mark_end(s, "moe_experts");
     } else {
-        const cudaStream_t aux    = fork_aux(io, s);
+        // PICKLE_MOE_SHARED_FUSE (default 1): the shared expert loses its own aux-stream launch.
+        // Its gate|up SwiGLU runs on the main stream (PDL-chained, so no fork/join events) and its
+        // [2048,512] down projection rides inside moe_down_combine_decode: each tile's CTA computes
+        // the 16 channels its epilogue needs and keeps them in shared memory, so y_shared never
+        // goes through DRAM on the decode path. Gate off = the old aux-stream GEMV + join.
+        static const bool fuse_shared = [] {
+            const char* e = std::getenv("PICKLE_MOE_SHARED_FUSE");
+            return !e || std::atoi(e) != 0;
+        }();
+        const bool fuse_sh = fuse_shared && !ctx_.dense_bf16 && w.shared_down.codes &&
+                             w.shared_down.scales;
+        const cudaStream_t aux    = fuse_sh ? nullptr : fork_aux(io, s);
         const cudaStream_t shared = aux ? aux : s;
         dense(ws.mix, T, w.shared_gate_up, k::linear_swiglu(ws.shared_h), shared);
-        dense(ws.shared_h, T, w.shared_down,
-              k::linear_shared_scale(ws.y_shared, ws.router + dims::kExperts, dims::kRouterRows),
-              shared);
+        k::MoeSharedDown shd{};
+        if (fuse_sh) {
+            shd = {w.shared_down.codes, w.shared_down.scales, ws.shared_h,
+                   ws.router + dims::kExperts, dims::kRouterRows};
+        } else {
+            dense(ws.shared_h, T, w.shared_down,
+                  k::linear_shared_scale(ws.y_shared, ws.router + dims::kExperts, dims::kRouterRows),
+                  shared);
+        }
         k::moe_route_decode(ws.router, dims::kRouterRows, T, ws.moe_decode.idx, ws.moe_decode.wts,
                             s);
         k::moe_up_decode(ws.mix, T, ws.moe_decode.idx, exp, ws.moe_decode.act, /*pdl=*/true, s);
         if (aux) join_aux(s);
         k::moe_down_combine_decode(ws.moe_decode.act, T, ws.moe_decode.idx, ws.moe_decode.wts, exp,
-                                   ws.y_shared, ws.inj, target_X, ws.moe_decode.ypart,
-                                   ws.moe_decode.done, /*pdl=*/!ablate_mlp, s);
+                                   fuse_sh ? nullptr : ws.y_shared, ws.inj, target_X,
+                                   ws.moe_decode.ypart, ws.moe_decode.done, /*pdl=*/!ablate_mlp, s,
+                                   shd);
     }
     if (prof_moe) prof.mark_end(s, "moe");
     if (ablate_mlp) {
