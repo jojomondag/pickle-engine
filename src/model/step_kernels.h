@@ -15,6 +15,8 @@ namespace qwengine::model {
 
 inline constexpr int32_t kStepMaxTokens = dims::kMaxStepTokens;
 inline constexpr int32_t kMtpDrafts = 3;
+inline constexpr int32_t kScreenCtas = 170;
+inline constexpr int32_t kScreenCands = kScreenCtas * 2;
 
 // Device-resident step inputs, refreshed from device-mapped host memory at the start of every graph.
 struct alignas(16) StepInDev {
@@ -50,6 +52,9 @@ struct alignas(16) StepScratch {
   int32_t accept_done;                    // fused greedy verify column barrier (reset to 0)
   int32_t argmax_done[kStepMaxTokens];    // fused greedy argmax CTA barrier (reset to 0)
   unsigned long long argmax_key[kStepMaxTokens];  // fused greedy argmax winning key (reset to 0)
+  int32_t screen_ids[kStepMaxTokens][kScreenCands];
+  float screen_scores[kStepMaxTokens][kScreenCands];
+  int32_t screen_top_ids[kStepMaxTokens][64];
 };
 
 // Device-resident distributions the MTP drafts were drawn from. next[i] belongs to
@@ -133,5 +138,28 @@ void step_log_softmax_topk(const float* logits, int32_t rows, int32_t vocab, int
 void step_log_softmax_gather(const float* logits, int32_t rows, int32_t vocab,
                              const int32_t* ref_ids, int32_t K, float* out_logprobs,
                              int32_t* out_argmax, cudaStream_t s);
+
+
+// Build group-64 2-bit packed proxy of FP8 lm_head at load time (~143 MiB).
+void build_lm_head_q2_proxy(const std::uint8_t* lm_codes, const __nv_bfloat16* lm_scales,
+                            std::int32_t rows, std::int32_t k, std::uint8_t* q2_codes,
+                            std::uint16_t* q2_scales, cudaStream_t s);
+
+void step_screened_lm_head_greedy_decode_1(const __nv_bfloat16* mix,
+                                           const std::uint8_t* q2_codes,
+                                           const std::uint16_t* q2_scales,
+                                           const std::uint8_t* lm_codes,
+                                           const __nv_bfloat16* lm_scales, std::int32_t vocab,
+                                           const StepInDev* in, StepOutDev* out,
+                                           StepScratch* scratch,
+                                           const kernels::SamplingConfig* config,
+                                           bool do_mtp_transition, cudaStream_t s);
+
+void step_screened_lm_head_greedy_verify_accept(
+    const __nv_bfloat16* mix, std::int32_t T, const std::uint8_t* q2_codes,
+    const std::uint16_t* q2_scales, const std::uint8_t* lm_codes, const __nv_bfloat16* lm_scales,
+    std::int32_t vocab, const StepInDev* in, StepOutDev* out, StepScratch* scratch,
+    kernels::GdnStepControl* gdn_control, const kernels::SamplingConfig* config,
+    bool do_mtp_transition, cudaStream_t s);
 
 }  // namespace qwengine::model

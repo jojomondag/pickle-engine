@@ -8,6 +8,7 @@ set(QWENGINE_MODEL_SOURCES
   state.cpp
   step_graph.cpp
   step_kernels.cu
+  screened_lm_head.cu
   weights.cpp
   workspace.cpp
 )

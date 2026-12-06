@@ -668,6 +668,16 @@ ModelWeights ModelWeights::load(const SafetensorsModel& model, cudaStream_t stre
         w.mtp_.experts = bind_experts(d_mtp);
     }
 
+    if (w.lm_head_.codes != nullptr && w.lm_head_.scales != nullptr) {
+        const std::uint64_t q2_cb = align_up_u64(std::uint64_t(kVocab) * std::uint64_t(kHidden / 4));
+        const std::uint64_t q2_sb = align_up_u64(std::uint64_t(kVocab) * std::uint64_t(kHidden / 64) * sizeof(std::uint16_t));
+        w.lm_head_q2_buf_ = DeviceBuffer(q2_cb + q2_sb);
+        auto* q2_base   = static_cast<std::uint8_t*>(w.lm_head_q2_buf_.p);
+        auto* q2_scales = reinterpret_cast<std::uint16_t*>(q2_base + q2_cb);
+        build_lm_head_q2_proxy(w.lm_head_.codes, w.lm_head_.scales, kVocab, kHidden, q2_base, q2_scales, stream);
+        w.lm_head_q2_ = {q2_base, q2_scales, kVocab, kHidden};
+    }
+
     CUDA_CHECK(cudaStreamSynchronize(stream));
     w.stats_.load_seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();

@@ -24,6 +24,12 @@
 
 namespace qwengine::model {
 
+struct Q2ProxyWeight {
+    const std::uint8_t* codes   = nullptr;
+    const std::uint16_t* scales = nullptr;
+    std::int32_t n = 0, k = 0;
+};
+
 struct Fp8Weight {
     const std::uint8_t* codes   = nullptr;
     const __nv_bfloat16* scales = nullptr;
@@ -144,6 +150,8 @@ public:
 
     [[nodiscard]] const LayerWeights& layer(int i) const { return layers_.at(std::size_t(i)); }
     [[nodiscard]] const Fp8Weight& lm_head() const noexcept { return lm_head_; }
+    [[nodiscard]] const Q2ProxyWeight& lm_head_q2() const noexcept { return lm_head_q2_; }
+    [[nodiscard]] bool has_lm_head_q2() const noexcept { return lm_head_q2_.codes != nullptr; }
     [[nodiscard]] const MixerWeights& mixer() const noexcept { return mixer_; }
     [[nodiscard]] const PleWeights& ple() const noexcept { return ple_; }
     [[nodiscard]] const MtpWeights& mtp() const noexcept { return mtp_; }
@@ -173,6 +181,8 @@ private:
     HostRegion embed_;
     std::array<LayerWeights, dims::kLayers> layers_{};
     Fp8Weight lm_head_;
+    DeviceBuffer lm_head_q2_buf_;
+    Q2ProxyWeight lm_head_q2_;
     MixerWeights mixer_;
     PleWeights ple_;
     MtpWeights mtp_;

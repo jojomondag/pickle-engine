@@ -1,0 +1,529 @@
+// Screened 2-bit proxy lm_head for Qwen4-35B-A3B decode/verify (T <= 8, greedy).
+// Uses Blackwell SM120 INT8 Tensor Cores (mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32)
+// so Stage 1 runs at pure HBM bandwidth (~90 us) for ALL T = 1..8!
+//
+// Layout (tile-16, group-64):
+//   tiles = ceil(vocab / 16) = 15,520 tiles of 16 rows.
+//   For each tile ti and group g in 0..31 (64 dims):
+//     q2_codes:  uint2[tiles][32][32]  (lane = groupID*4 + t -> {w_lo (row gID), w_hi (row gID+8)})
+//                = 15520 * 32 * 32 * 8 = 127.14 MiB, 100% coalesced 256-byte warp loads!
+//     q2_scales: uint32_t[tiles][32][8] (groupID -> packed half2 {scale(row gID), scale(row gID+8)})
+//                = 15520 * 32 * 8 * 4  = 15.89 MiB.
+//   Total proxy VRAM = 143.03 MiB (3.56x smaller than 509.1 MiB FP8 lm_head).
+
+#include "model/step_kernels.h"
+
+#include "core/device.h"
+#include "core/model_dims.h"
+#include "kernels/common/pdl.cuh"
+#include "kernels/common/score_id_order.cuh"
+
+#include <cuda_bf16.h>
+#include <cuda_fp16.h>
+#include <cuda_fp8.h>
+
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+
+namespace qwengine::model {
+namespace {
+
+constexpr int kHidden    = dims::kHidden;  // 2048
+constexpr int kGroups    = kHidden / 64;   // 32
+constexpr int kStage2Cta = (kScreenCands + kStepMaxTokens + 7) / 8;
+
+__device__ __forceinline__ float fp8_e4m3_to_f32(std::uint8_t b) {
+  return __half2float(__half(__nv_cvt_fp8_to_halfraw(b, __NV_E4M3)));
+}
+
+__device__ __forceinline__ std::uint32_t quant2_sym(float v) {
+  if (v < -2.0f) return 0u;
+  if (v < 0.0f) return 1u;
+  if (v < 2.0f) return 2u;
+  return 3u;
+}
+
+__device__ __forceinline__ int32_t pack_s8x4(int v0, int v1, int v2, int v3) {
+  return (v0 & 0xff) | ((v1 & 0xff) << 8) | ((v2 & 0xff) << 16) | ((v3 & 0xff) << 24);
+}
+
+__device__ __forceinline__ void mma_s8_m16n8k32(int (&d)[4], std::uint32_t a0, std::uint32_t a1,
+                                                std::uint32_t a2, std::uint32_t a3,
+                                                std::uint32_t b0, std::uint32_t b1) {
+  asm volatile(
+      "mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 "
+      "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+      : "+r"(d[0]), "+r"(d[1]), "+r"(d[2]), "+r"(d[3])
+      : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+}
+
+// Helper: quantize one row's 64-dim group g into 4 uint32 words (one per t=0..3) + half scale.
+__device__ __forceinline__ void quant_row_group64(const std::uint8_t* lm_codes,
+                                                  const __nv_bfloat16* lm_scales, int row, int rows,
+                                                  int g, std::uint32_t (&packed)[4],
+                                                  __half& out_scale) {
+  if (row >= rows) {
+    packed[0] = packed[1] = packed[2] = packed[3] = 0u;
+    out_scale = __float2half_rn(0.0f);
+    return;
+  }
+  const std::uint8_t* wrow = lm_codes + std::int64_t(row) * kHidden + g * 64;
+  const float row_scale    = __bfloat162float(lm_scales[row]);
+
+  float vals[64];
+  float amax = 0.0f;
+#pragma unroll
+  for (int i = 0; i < 4; ++i) {
+    const uint4 q = *reinterpret_cast<const uint4*>(wrow + i * 16);
+    const std::uint32_t words[4] = {q.x, q.y, q.z, q.w};
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+      const std::uint32_t w = words[j];
+      const float f0 = fp8_e4m3_to_f32(static_cast<std::uint8_t>(w & 0xffu));
+      const float f1 = fp8_e4m3_to_f32(static_cast<std::uint8_t>((w >> 8) & 0xffu));
+      const float f2 = fp8_e4m3_to_f32(static_cast<std::uint8_t>((w >> 16) & 0xffu));
+      const float f3 = fp8_e4m3_to_f32(static_cast<std::uint8_t>((w >> 24) & 0xffu));
+      const int idx = i * 16 + j * 4;
+      vals[idx + 0] = f0;
+      vals[idx + 1] = f1;
+      vals[idx + 2] = f2;
+      vals[idx + 3] = f3;
+      amax = fmaxf(amax, fmaxf(fmaxf(fabsf(f0), fabsf(f1)), fmaxf(fabsf(f2), fabsf(f3))));
+    }
+  }
+
+  const float s_raw = amax * (1.0f / 3.0f);
+  const float inv_s = s_raw > 1.0e-12f ? (1.0f / s_raw) : 0.0f;
+  out_scale = __float2half_rn(s_raw * row_scale);
+
+  // Pack for m16n8k32: word t (t=0..3) has byte b (b=0..3) holding:
+  //   bits 0..1: q[0  + 4*t + b]  (MMA 0, a0/a1)
+  //   bits 2..3: q[16 + 4*t + b]  (MMA 0, a2/a3)
+  //   bits 4..5: q[32 + 4*t + b]  (MMA 1, a0/a1)
+  //   bits 6..7: q[48 + 4*t + b]  (MMA 1, a2/a3)
+#pragma unroll
+  for (int t = 0; t < 4; ++t) {
+    std::uint32_t word = 0u;
+#pragma unroll
+    for (int b = 0; b < 4; ++b) {
+      const std::uint32_t c0 = quant2_sym(vals[0 + 4 * t + b] * inv_s);
+      const std::uint32_t c1 = quant2_sym(vals[16 + 4 * t + b] * inv_s);
+      const std::uint32_t c2 = quant2_sym(vals[32 + 4 * t + b] * inv_s);
+      const std::uint32_t c3 = quant2_sym(vals[48 + 4 * t + b] * inv_s);
+      const std::uint32_t bv = c0 | (c1 << 2) | (c2 << 4) | (c3 << 6);
+      word |= (bv << (8 * b));
+    }
+    packed[t] = word;
+  }
+}
+
+// 1 CTA = 1 tile of 16 rows. 256 threads = 8 groupIDs x 32 groups!
+__launch_bounds__(256) __global__
+    void build_lm_head_q2_proxy_kernel(const std::uint8_t* __restrict__ lm_codes,
+                                       const __nv_bfloat16* __restrict__ lm_scales,
+                                       std::int32_t rows,
+                                       uint2* __restrict__ q2_codes,
+                                       std::uint32_t* __restrict__ q2_scales) {
+  const int ti  = int(blockIdx.x);
+  const int tid = int(threadIdx.x);
+  const int g   = tid & 31;  // group 0..31
+  const int gID = tid >> 5;  // 0..7
+  const int r0  = ti * 16 + gID;
+  const int r1  = ti * 16 + gID + 8;
+
+  std::uint32_t p0[4], p1[4];
+  __half s0, s1;
+  quant_row_group64(lm_codes, lm_scales, r0, rows, g, p0, s0);
+  quant_row_group64(lm_codes, lm_scales, r1, rows, g, p1, s1);
+
+  const std::int64_t c_base = (std::int64_t(ti) * kGroups + g) * 32 + gID * 4;
+#pragma unroll
+  for (int t = 0; t < 4; ++t) {
+    q2_codes[c_base + t] = make_uint2(p0[t], p1[t]);
+  }
+  const __half2 hs = __halves2half2(s0, s1);
+  q2_scales[(std::int64_t(ti) * kGroups + g) * 8 + gID] = *reinterpret_cast<const std::uint32_t*>(&hs);
+}
+
+template <int T>
+__launch_bounds__(256, 4) __global__
+    void screen_q2_stage1_mma_kernel(const __nv_bfloat16* __restrict__ mix,
+                                     const uint2* __restrict__ q2_codes,
+                                     const std::uint32_t* __restrict__ q2_scales,
+                                     std::int32_t vocab,
+                                     StepScratch* __restrict__ scratch) {
+  // xq[g][n][word]: n in 0..7 (token), word in 0..15 (4-byte int8x4 chunks of 64 dims)
+  // Layout [32][16][8] -> bank-conflict-free access by (gID=0..7, t=0..3)
+  __shared__ std::uint32_t xq[kGroups][16][8];
+  __shared__ float xs[kGroups][8];
+  __shared__ float sum_x3[kGroups][8];
+  // Per-CTA warp reduction buffer: 8 warps x 8 groupIDs = 64 entries per token (for top-2).
+  __shared__ float red_s1[T][64];
+  __shared__ std::int32_t red_id1[T][64];
+  __shared__ float red_s2[T][64];
+  __shared__ std::int32_t red_id2[T][64];
+
+  kernels::pdl_wait();
+  kernels::pdl_trigger();
+  mix = kernels::pdl_coherent(mix);
+
+  const int tid = int(threadIdx.x);
+  // Zero-init padding tokens (t >= T) and quantize active tokens (t < T) in parallel (256 threads = 8*32).
+  {
+    const int t = tid >> 5;
+    const int g = tid & 31;
+    if (t < T) {
+      const __nv_bfloat16* xp = mix + std::int64_t(t) * kHidden + g * 64;
+      float fv[64];
+      float amax = 0.0f;
+#pragma unroll
+      for (int i = 0; i < 8; ++i) {
+        const uint4 v = *reinterpret_cast<const uint4*>(xp + i * 8);
+        const auto* b = reinterpret_cast<const __nv_bfloat16*>(&v);
+#pragma unroll
+        for (int j = 0; j < 8; ++j) {
+          const float f = __bfloat162float(b[j]);
+          fv[i * 8 + j] = f;
+          amax = fmaxf(amax, fabsf(f));
+        }
+      }
+      const float sc  = amax * (1.0f / 127.0f);
+      const float inv = sc > 1.0e-12f ? (1.0f / sc) : 0.0f;
+      int sum_q = 0;
+#pragma unroll
+      for (int j = 0; j < 16; ++j) {
+        const int q0 = __float2int_rn(fv[j * 4 + 0] * inv);
+        const int q1 = __float2int_rn(fv[j * 4 + 1] * inv);
+        const int q2 = __float2int_rn(fv[j * 4 + 2] * inv);
+        const int q3 = __float2int_rn(fv[j * 4 + 3] * inv);
+        sum_q += q0 + q1 + q2 + q3;
+        xq[g][j][t] = static_cast<std::uint32_t>(pack_s8x4(q0, q1, q2, q3));
+      }
+      xs[g][t]     = sc;
+      sum_x3[g][t] = 3.0f * float(sum_q);
+    } else {
+#pragma unroll
+      for (int j = 0; j < 16; ++j) xq[g][j][t] = 0u;
+      xs[g][t]     = 0.0f;
+      sum_x3[g][t] = 0.0f;
+    }
+  }
+  __syncthreads();
+
+  const int warp = tid >> 5;
+  const int lane = tid & 31;
+  const int gID  = lane >> 2;  // 0..7 (row offset within tile16)
+  const int t    = lane & 3;   // 0..3 (owns tokens 2*t and 2*t+1)
+  const int tok0 = 2 * t;
+  const int tok1 = 2 * t + 1;
+
+  const int total_tiles = (vocab + 15) / 16;
+  const int tile_start  = static_cast<int>((std::int64_t(blockIdx.x) * total_tiles) / kScreenCtas);
+  const int tile_end    = static_cast<int>((std::int64_t(blockIdx.x + 1) * total_tiles) / kScreenCtas);
+
+  // Each lane only tracks top-2 for its 2 owned tokens (tok0, tok1) -> 8 regs total even at T=8!
+  float b1_s0 = -INFINITY, b2_s0 = -INFINITY;
+  float b1_s1 = -INFINITY, b2_s1 = -INFINITY;
+  std::int32_t b1_id0 = tile_start * 16, b2_id0 = tile_start * 16;
+  std::int32_t b1_id1 = tile_start * 16, b2_id1 = tile_start * 16;
+
+  for (int ti = tile_start + warp; ti < tile_end; ti += 8) {
+    float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;
+    const std::int64_t tile_c_base = std::int64_t(ti) * kGroups * 32 + lane;
+    const std::int64_t tile_s_base = std::int64_t(ti) * kGroups * 8 + gID;
+
+    for (int g = 0; g < kGroups; ++g) {
+      const uint2 wp = __ldg(&q2_codes[tile_c_base + g * 32]);
+      const std::uint32_t s_raw = __ldg(&q2_scales[tile_s_base + g * 8]);
+      const float2 ws2 = __half22float2(*reinterpret_cast<const __half2*>(&s_raw));
+
+      // MMA 0: K = 0..31 (bits 0..1 and 2..3)
+      const std::uint32_t a0 = wp.x & 0x03030303u;
+      const std::uint32_t a1 = wp.y & 0x03030303u;
+      const std::uint32_t a2 = (wp.x >> 2) & 0x03030303u;
+      const std::uint32_t a3 = (wp.y >> 2) & 0x03030303u;
+      const std::uint32_t b0 = xq[g][t][gID];
+      const std::uint32_t b1 = xq[g][t + 4][gID];
+
+      int d[4] = {0, 0, 0, 0};
+      mma_s8_m16n8k32(d, a0, a1, a2, a3, b0, b1);
+
+      // MMA 1: K = 32..63 (bits 4..5 and 6..7)
+      const std::uint32_t a0b = (wp.x >> 4) & 0x03030303u;
+      const std::uint32_t a1b = (wp.y >> 4) & 0x03030303u;
+      const std::uint32_t a2b = (wp.x >> 6) & 0x03030303u;
+      const std::uint32_t a3b = (wp.y >> 6) & 0x03030303u;
+      const std::uint32_t b0b = xq[g][t + 8][gID];
+      const std::uint32_t b1b = xq[g][t + 12][gID];
+      mma_s8_m16n8k32(d, a0b, a1b, a2b, a3b, b0b, b1b);
+
+      const float xs0 = xs[g][tok0];
+      const float s30 = sum_x3[g][tok0];
+      acc0 = fmaf((2.0f * float(d[0]) - s30), ws2.x * xs0, acc0);
+      acc2 = fmaf((2.0f * float(d[2]) - s30), ws2.y * xs0, acc2);
+      if (tok1 < T) {
+        const float xs1 = xs[g][tok1];
+        const float s31 = sum_x3[g][tok1];
+        acc1 = fmaf((2.0f * float(d[1]) - s31), ws2.x * xs1, acc1);
+        acc3 = fmaf((2.0f * float(d[3]) - s31), ws2.y * xs1, acc3);
+      }
+    }
+
+    const int row0 = ti * 16 + gID;
+    const int row1 = row0 + 8;
+    if (tok0 < T) {
+      if (row0 < vocab) {
+        if (acc0 > b1_s0) { b2_s0 = b1_s0; b2_id0 = b1_id0; b1_s0 = acc0; b1_id0 = row0; }
+        else if (acc0 > b2_s0) { b2_s0 = acc0; b2_id0 = row0; }
+      }
+      if (row1 < vocab) {
+        if (acc2 > b1_s0) { b2_s0 = b1_s0; b2_id0 = b1_id0; b1_s0 = acc2; b1_id0 = row1; }
+        else if (acc2 > b2_s0) { b2_s0 = acc2; b2_id0 = row1; }
+      }
+    }
+    if (tok1 < T) {
+      if (row0 < vocab) {
+        if (acc1 > b1_s1) { b2_s1 = b1_s1; b2_id1 = b1_id1; b1_s1 = acc1; b1_id1 = row0; }
+        else if (acc1 > b2_s1) { b2_s1 = acc1; b2_id1 = row0; }
+      }
+      if (row1 < vocab) {
+        if (acc3 > b1_s1) { b2_s1 = b1_s1; b2_id1 = b1_id1; b1_s1 = acc3; b1_id1 = row1; }
+        else if (acc3 > b2_s1) { b2_s1 = acc3; b2_id1 = row1; }
+      }
+    }
+  }
+
+  const int slot = warp * 8 + gID;
+  if (tok0 < T) {
+    red_s1[tok0][slot]  = b1_s0;
+    red_id1[tok0][slot] = b1_id0;
+    red_s2[tok0][slot]  = b2_s0;
+    red_id2[tok0][slot] = b2_id0;
+  }
+  if (tok1 < T) {
+    red_s1[tok1][slot]  = b1_s1;
+    red_id1[tok1][slot] = b1_id1;
+    red_s2[tok1][slot]  = b2_s1;
+    red_id2[tok1][slot] = b2_id1;
+  }
+  __syncthreads();
+
+  if (tid < T) {
+    const int tc = tid;
+    float c1_s = -INFINITY, c2_s = -INFINITY;
+    std::int32_t c1_id = tile_start * 16, c2_id = tile_start * 16;
+    for (int i = 0; i < 64; ++i) {
+      const float s1 = red_s1[tc][i];
+      const std::int32_t i1 = red_id1[tc][i];
+      if (s1 > c1_s) { c2_s = c1_s; c2_id = c1_id; c1_s = s1; c1_id = i1; }
+      else if (s1 > c2_s) { c2_s = s1; c2_id = i1; }
+      const float s2 = red_s2[tc][i];
+      const std::int32_t i2 = red_id2[tc][i];
+      if (s2 > c1_s) { c2_s = c1_s; c2_id = c1_id; c1_s = s2; c1_id = i2; }
+      else if (s2 > c2_s) { c2_s = s2; c2_id = i2; }
+    }
+    scratch->screen_ids[tc][int(blockIdx.x) * 2 + 0] = c1_id;
+    scratch->screen_ids[tc][int(blockIdx.x) * 2 + 1] = c2_id;
+  }
+}
+
+__device__ __forceinline__ float warp_sum_32(float v) {
+#pragma unroll
+  for (int o = 16; o > 0; o >>= 1) v += __shfl_down_sync(0xffffffffu, v, o);
+  return v;
+}
+
+template <int T>
+__launch_bounds__(256) __global__
+    void screen_fp8_stage2_greedy_kernel(const __nv_bfloat16* __restrict__ mix,
+                                         const std::uint8_t* __restrict__ lm_codes,
+                                         const __nv_bfloat16* __restrict__ lm_scales,
+                                         const StepInDev* __restrict__ in,
+                                         StepOutDev* __restrict__ out,
+                                         StepScratch* __restrict__ scratch,
+                                         kernels::GdnStepControl* __restrict__ gdn_control,
+                                         const kernels::SamplingConfig* __restrict__ config,
+                                         std::int32_t do_mtp_transition) {
+  __shared__ unsigned long long warp_keys[8];
+  kernels::pdl_wait();
+  kernels::pdl_trigger();
+  mix = kernels::pdl_coherent(mix);
+  in  = kernels::pdl_coherent(in);
+
+  const int col  = int(blockIdx.y);
+  const int warp = int(threadIdx.x) >> 5;
+  const int lane = int(threadIdx.x) & 31;
+  const int r    = int(blockIdx.x) * 8 + warp;
+
+  std::int32_t tok = -1;
+  if (r < kScreenCands) {
+    tok = scratch->screen_ids[col][r];
+  } else if constexpr (T > 1) {
+    const int d = r - kScreenCands;
+    if (d < T - 1) tok = in->drafts[d];
+  }
+
+  unsigned long long my_key = 0ull;
+  if (tok >= 0) {
+    const std::uint8_t* wrow = lm_codes + std::int64_t(tok) * kHidden;
+    const __nv_bfloat16* xrow = mix + std::int64_t(col) * kHidden;
+    const float scale = __bfloat162float(lm_scales[tok]);
+    float acc = 0.0f;
+#pragma unroll
+    for (int c = 0; c < 4; ++c) {
+      const int offset = (c * 32 + lane) * 16;
+      const uint4 wq   = __ldg(reinterpret_cast<const uint4*>(wrow + offset));
+      const uint4 xv0  = *reinterpret_cast<const uint4*>(xrow + offset);
+      const uint4 xv1  = *reinterpret_cast<const uint4*>(xrow + offset + 8);
+      const auto* xb0  = reinterpret_cast<const __nv_bfloat16*>(&xv0);
+      const auto* xb1  = reinterpret_cast<const __nv_bfloat16*>(&xv1);
+      const std::uint32_t words[4] = {wq.x, wq.y, wq.z, wq.w};
+#pragma unroll
+      for (int i = 0; i < 4; ++i) {
+        __nv_fp8x2_e4m3 lo, hi;
+        lo.__x = static_cast<__nv_fp8x2_storage_t>(words[i] & 0xffffu);
+        hi.__x = static_cast<__nv_fp8x2_storage_t>(words[i] >> 16);
+        const float2 a = static_cast<float2>(lo);
+        const float2 b = static_cast<float2>(hi);
+        const __nv_bfloat16* xb = (i < 2) ? (xb0 + i * 4) : (xb1 + (i - 2) * 4);
+        acc = fmaf(a.x, __bfloat162float(xb[0]), acc);
+        acc = fmaf(a.y, __bfloat162float(xb[1]), acc);
+        acc = fmaf(b.x, __bfloat162float(xb[2]), acc);
+        acc = fmaf(b.y, __bfloat162float(xb[3]), acc);
+      }
+    }
+    const float logit = warp_sum_32(acc) * scale;
+    if (lane == 0) my_key = kernels::score_id_order_key(logit, tok);
+  }
+
+  if (lane == 0) warp_keys[warp] = my_key;
+  __syncthreads();
+
+  if (threadIdx.x != 0) return;
+  unsigned long long best = warp_keys[0];
+#pragma unroll
+  for (int w = 1; w < 8; ++w) {
+    if (warp_keys[w] > best) best = warp_keys[w];
+  }
+
+  atomicMax(&scratch->argmax_key[col], best);
+  __threadfence();
+  if (atomicAdd(&scratch->argmax_done[col], 1) + 1 == int32_t(gridDim.x)) {
+    const unsigned long long win = atomicExch(&scratch->argmax_key[col], 0ull);
+    scratch->argmax_done[col] = 0;
+    const int32_t picked = kernels::id_from_order_key(win);
+    if constexpr (T == 1) {
+      out->licensed[0]    = picked;
+      out->licensed_count = 1;
+      out->accepted       = 0;
+      out->anchor         = picked;
+      out->length         = in->length + 1;
+      if (config->token_counts != nullptr) atomicAdd(&config->token_counts[picked], 1);
+      if (do_mtp_transition) {
+        const int32_t p0 = in->positions[0];
+        scratch->alignment_ids[0] = picked;
+        scratch->bridge_pos = p0;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) scratch->ar_positions[j] = p0 + 1 + j;
+      }
+    } else {
+      out->target[col] = picked;
+      __threadfence();
+      if (atomicAdd(&scratch->accept_done, 1) + 1 == T) {
+        __threadfence();
+        scratch->accept_done = 0;
+        const int32_t k = T - 1;
+        int32_t extent = in->k;
+        if (extent < 0) extent = 0;
+        if (extent > k) extent = k;
+        int32_t a = 0;
+        while (a < extent && __ldcg(&out->target[a]) == in->drafts[a]) ++a;
+        const int32_t terminal = __ldcg(&out->target[a]);
+        for (int32_t i = 0; i <= k; ++i) out->licensed[i] = 0;
+        for (int32_t i = 0; i < a; ++i) out->licensed[i] = in->drafts[i];
+        out->licensed[a] = terminal;
+        const int32_t produced = a + 1;
+        out->licensed_count = produced;
+        out->accepted       = a;
+        out->anchor         = terminal;
+        out->length         = in->length + produced;
+        if (config->token_counts != nullptr) {
+          for (int32_t i = 0; i < produced; ++i) atomicAdd(&config->token_counts[out->licensed[i]], 1);
+        }
+        gdn_control->commit = produced;
+        if (do_mtp_transition) {
+          const int32_t p0 = in->positions[0];
+          for (int32_t j = 0; j < T; ++j) {
+            scratch->alignment_ids[j] = j < a ? in->tokens[j + 1] : terminal;
+          }
+          scratch->bridge_pos = p0 + a;
+#pragma unroll
+          for (int j = 0; j < 4; ++j) scratch->ar_positions[j] = p0 + a + 1 + j;
+        }
+      }
+    }
+  }
+}
+
+template <int T>
+void launch_screened(const __nv_bfloat16* mix, const std::uint8_t* q2_codes,
+                     const std::uint16_t* q2_scales, const std::uint8_t* lm_codes,
+                     const __nv_bfloat16* lm_scales, std::int32_t vocab, const StepInDev* in,
+                     StepOutDev* out, StepScratch* scratch, kernels::GdnStepControl* gdn_control,
+                     const kernels::SamplingConfig* config, bool do_mtp_transition,
+                     cudaStream_t s) {
+  CUDA_CHECK(kernels::pdl_launch(
+      screen_q2_stage1_mma_kernel<T>, dim3(kScreenCtas), dim3(256), 0, s, mix,
+      reinterpret_cast<const uint2*>(q2_codes),
+      reinterpret_cast<const std::uint32_t*>(q2_scales), vocab, scratch));
+  CUDA_CHECK(kernels::pdl_launch(screen_fp8_stage2_greedy_kernel<T>, dim3(kStage2Cta, T), dim3(256),
+                                 0, s, mix, lm_codes, lm_scales, in, out, scratch, gdn_control,
+                                 config, do_mtp_transition ? 1 : 0));
+}
+
+}  // namespace
+
+void build_lm_head_q2_proxy(const std::uint8_t* lm_codes, const __nv_bfloat16* lm_scales,
+                            std::int32_t rows, std::int32_t k, std::uint8_t* q2_codes,
+                            std::uint16_t* q2_scales, cudaStream_t s) {
+  if (k != kHidden) throw std::invalid_argument("build_lm_head_q2_proxy: unexpected hidden dim");
+  const unsigned tiles = static_cast<unsigned>((rows + 15) / 16);
+  build_lm_head_q2_proxy_kernel<<<tiles, 256, 0, s>>>(
+      lm_codes, lm_scales, rows, reinterpret_cast<uint2*>(q2_codes),
+      reinterpret_cast<std::uint32_t*>(q2_scales));
+  CUDA_CHECK(cudaGetLastError());
+}
+
+void step_screened_lm_head_greedy_decode_1(const __nv_bfloat16* mix,
+                                           const std::uint8_t* q2_codes,
+                                           const std::uint16_t* q2_scales,
+                                           const std::uint8_t* lm_codes,
+                                           const __nv_bfloat16* lm_scales, std::int32_t vocab,
+                                           const StepInDev* in, StepOutDev* out,
+                                           StepScratch* scratch,
+                                           const kernels::SamplingConfig* config,
+                                           bool do_mtp_transition, cudaStream_t s) {
+  launch_screened<1>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, out, scratch,
+                     nullptr, config, do_mtp_transition, s);
+}
+
+void step_screened_lm_head_greedy_verify_accept(
+    const __nv_bfloat16* mix, std::int32_t T, const std::uint8_t* q2_codes,
+    const std::uint16_t* q2_scales, const std::uint8_t* lm_codes, const __nv_bfloat16* lm_scales,
+    std::int32_t vocab, const StepInDev* in, StepOutDev* out, StepScratch* scratch,
+    kernels::GdnStepControl* gdn_control, const kernels::SamplingConfig* config,
+    bool do_mtp_transition, cudaStream_t s) {
+  switch (T) {
+    case 2: launch_screened<2>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, out, scratch, gdn_control, config, do_mtp_transition, s); break;
+    case 3: launch_screened<3>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, out, scratch, gdn_control, config, do_mtp_transition, s); break;
+    case 4: launch_screened<4>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, out, scratch, gdn_control, config, do_mtp_transition, s); break;
+    case 5: launch_screened<5>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, out, scratch, gdn_control, config, do_mtp_transition, s); break;
+    case 6: launch_screened<6>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, out, scratch, gdn_control, config, do_mtp_transition, s); break;
+    case 7: launch_screened<7>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, out, scratch, gdn_control, config, do_mtp_transition, s); break;
+    case 8: launch_screened<8>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, out, scratch, gdn_control, config, do_mtp_transition, s); break;
+    default: throw std::invalid_argument("step_screened_lm_head_greedy_verify_accept: invalid T");
+  }
+}
+
+}  // namespace qwengine::model

@@ -222,11 +222,27 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
     fwd.embed(io, s);
     for (int32_t l = 0; l < dims::kLayers; ++l) fwd.layer(l, io, s);
     fwd.final_mixer(rt_.weights().mixer(), ws.X, T, ws.mix, s);
-    fwd.lm_head(ws.mix, T, ws.logits, s);
-    if (logit_diagnostics_) step_logit_gaps(ws.logits, T, out_dev_, s);
+    static const bool kScreenLmHead = []() {
+        const char* env = std::getenv("WEZGINE_SCREEN_LM_HEAD");
+        return env == nullptr || env[0] != '0';
+    }();
+    const bool use_screened = kScreenLmHead && raw_greedy_ && !logit_diagnostics_ &&
+                              T <= dims::kMaxStepTokens && rt_.weights().has_lm_head_q2() &&
+                              rt_.weights().lm_head().codes != nullptr;
+    if (!use_screened) {
+        fwd.lm_head(ws.mix, T, ws.logits, s);
+        if (logit_diagnostics_) step_logit_gaps(ws.logits, T, out_dev_, s);
+    }
     bool transition_done = false;
     if (T == 1) {
-        if (raw_greedy_) {
+        if (use_screened) {
+            const auto& q2 = rt_.weights().lm_head_q2();
+            const auto& lm = rt_.weights().lm_head();
+            step_screened_lm_head_greedy_decode_1(ws.mix, q2.codes, q2.scales, lm.codes, lm.scales,
+                                                  dims::kVocab, in_dev_, out_dev_, scratch_,
+                                                  config_dev_, draft && mtp_, s);
+            transition_done = draft && mtp_;
+        } else if (raw_greedy_) {
             step_greedy_decode_1(ws.logits, dims::kVocab, in_dev_, out_dev_, scratch_, config_dev_,
                                  draft && mtp_, s);
             transition_done = draft && mtp_;
@@ -237,7 +253,15 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
             step_finish_single(in_dev_, out_dev_, s);
         }
     } else {
-        if (raw_greedy_) {
+        if (use_screened) {
+            const auto& q2 = rt_.weights().lm_head_q2();
+            const auto& lm = rt_.weights().lm_head();
+            step_screened_lm_head_greedy_verify_accept(ws.mix, T, q2.codes, q2.scales, lm.codes,
+                                                       lm.scales, dims::kVocab, in_dev_, out_dev_,
+                                                       scratch_, st.gdn_control(), config_dev_,
+                                                       draft && mtp_, s);
+            transition_done = draft && mtp_;
+        } else if (raw_greedy_) {
             step_greedy_verify_accept(ws.logits, T, dims::kVocab, in_dev_, out_dev_, scratch_,
                                       st.gdn_control(), config_dev_, draft && mtp_, s);
             transition_done = draft && mtp_;
