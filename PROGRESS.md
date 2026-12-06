@@ -2008,3 +2008,30 @@ Stopped before any GPU run, so NOTHING HERE IS MEASURED. What can help W1 is cod
   - Chunks under 2048 tokens leave the fast paths (`fast_prefill`, PICKLE_FAST_PREFILL_MIN): MoE takes the exact wgemm path and dense GEMMs the exact FP8 path, on purpose for drafter acceptance.
   - At T=150 almost all 256 experts get tokens. The weight-read floor is then roughly 10 ms. That is an estimate, not a measurement.
   - The MoE grid is (N/TN) x (256 + 8T/32) tiles, and `prefill_route_kernel` runs as a single block.
+
+### Supervisor worker: draft-forward handover to W2 (iter29-draft-fwd)
+
+Stopped on request. Nothing ran on a GPU. Branch sup-draft-forward @ 1c5cfc4 (pushed, do not merge as is) has two things W2 can cherry-pick:
+- `qwengine-profile --draft-graph`: captures each draft stage group into its own CUDA graph and times it in-graph (the round-budget numbers were serialized/non-graph). Groups: full draft block, ctx materialize, layers, swa x5, gate_up+down x5, qkv+o x5, conv kproj x10, small kernels.
+- `PICKLE_DFLASH_ATTN2=1`: a two-phase dflash_swa_split kernel. It stages the split's ~65 keys in smem once, all 16 (query, head) rows take whole-row dot products (no per-key warp shuffles or serial online softmax), the row softmax is per chunk, and P@V stays in registers. Same grid, partition and merge as before. Compiled, NOT tested: test_dflash2 now also checks F=37 and F=0, so run it with and without the switch.
+Analysis (ESTIMATED from code plus the round-budget table, not measured):
+- Draft weights are FP8, about 49 MB per layer (gate_up 25, down 12.6, qkv 5.2, o 4.2, 2 x kproj 1) = 246 MB per round, which is 137 us at the 5090 peak.
+- The MLP's 163 us is about 65 % of peak and qkv/o about 30 %. The 10 tiny kproj GEMVs take 64 us serialized, so they are latency-bound.
+- The swa kernel (22 us/layer) is latency-bound by 2 shuffle reductions plus 4 expf per key per warp, not by bandwidth: K/V are only 2 MB per layer.
+- The sliding window is 2048, so the draft cost is flat in context depth past 2K. The draft does not grow at 144K; verify does.
+Ranking by ceiling/risk:
+- (1) faster swa: about 80 us, about 2 %, exact.
+- (2) GEMV efficiency on the draft shapes plus kproj/conv fusion: about 40-60 us.
+- (3) NVFP4 draft weights: about 100 us, but an acceptance risk and a conversion job.
+- Dead: overlapping the draft with verify (the anchor and ctx taps come from this verify; it would need full-acceptance speculation), fewer draft layers (the drafter was trained with 5), p_min early stop (DFlash drafts the block in parallel).
+
+## Iteration 30 (in progress, started 00:52)
+Iteration 29 died 11 minutes in: its five workers ran in the BACKGROUND, the orchestrator's turn ended, and the
+harness killed all of them 10 minutes later. RULE FOR EVERY LATER ITERATION: start workers with
+`run_in_background: false` (several in one message still run in parallel) and never end the turn while one runs.
+Their worktrees survived (pickle-engine-i29-w1..w5), so this iteration RESUMES the same five levers there:
+W1 delta-prefill (uncommitted engine.cpp + bench/delta_prefill.py), W2 draft-fwd (5 commits, unmeasured),
+W3 coupled sampling (uncommitted step_graph + sim tools), W4 tier-hot (1 commit + WIP), W5 research scan done
+(merged) -> W5 now takes queue item 7 (forced-token tool-call drafts, offline oracle first) and finishes the
+desktop A/A. Supervisor workers sup2..sup5 still hold aidator's queue; desktop server is down for the night.
+Merged now (tooling/docs only): sup-noise-floor follow-up, sup-real-agent-bench, iter29-research.
