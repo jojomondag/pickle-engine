@@ -574,8 +574,9 @@ std::size_t kv_prefix_rows(int32_t tokens) {
 std::size_t ModelRuntime::kv_prefix_bytes(int32_t tokens) const {
     const std::size_t rows = kv_prefix_rows(tokens);
     std::size_t total      = 0;
+    // RAM tier: a KV plane's cold rows come from the mirror but pack into the same per-plane run,
+    // so the device planes alone size the parked copy.
     for (const auto& p : state_->position_planes()) total += rows * p.bytes_per_token;
-    for (const auto& p : state_->mirror_planes()) total += rows * p.bytes_per_token;
     return total;
 }
 
@@ -592,18 +593,21 @@ void ModelRuntime::kv_prefix_copy(int32_t tokens, int32_t stored_tokens,
     const std::size_t stored = kv_prefix_rows(stored_tokens);
     // RAM tier: the hot prefix copies by DMA with the device planes; the cold rows live in the
     // pinned host mirror and copy by host memcpy (both sides are host memory there).
-    const std::size_t hot_rows =
+    // Only KV planes (p.mirror >= 0) are tiered; block keys stay whole in VRAM.
+    const std::size_t tier_hot_rows =
         state_->ram_mirror_device() == nullptr
             ? rows
             : std::min(rows, std::size_t(state_->ram_hot_pages()) *
                                   std::size_t(kernels::kQsaKvPageTokens));
-    const std::size_t cold_rows = rows - hot_rows;
     const auto devs    = state_->position_planes();
     const auto mirrors = state_->mirror_planes();
     std::size_t base         = 0;  // packed offset of the current plane in the host chunks
     CUDA_CHECK(cudaStreamSynchronize(stream_));
     for (std::size_t pi = 0; pi < devs.size(); ++pi) {
         const auto& p = devs[pi];
+        const bool tiered          = p.mirror >= 0 && std::size_t(p.mirror) < mirrors.size();
+        const std::size_t hot_rows  = tiered ? tier_hot_rows : rows;
+        const std::size_t cold_rows = rows - hot_rows;
         std::size_t left   = hot_rows * p.bytes_per_token;
         std::size_t at     = base;
         unsigned char* dev = p.data;
@@ -620,8 +624,8 @@ void ModelRuntime::kv_prefix_copy(int32_t tokens, int32_t stored_tokens,
             left -= n;
             at += n;
         }
-        if (cold_rows > 0 && pi < mirrors.size()) {
-            unsigned char* mem = static_cast<unsigned char*>(mirrors[pi].data);
+        if (cold_rows > 0) {
+            unsigned char* mem = static_cast<unsigned char*>(mirrors[std::size_t(p.mirror)].data);
             left = cold_rows * p.bytes_per_token;
             at   = base + hot_rows * p.bytes_per_token;
             while (left > 0) {

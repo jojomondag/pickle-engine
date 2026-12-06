@@ -1,0 +1,148 @@
+{
+ "ctx": 262144,
+ "target_tokens": 200000,
+ "chars": 917735,
+ "probe": {},
+ "results": [
+  {
+   "tier": "ON",
+   "ctx": 262144,
+   "facts": [
+    {
+     "label": "fact 1",
+     "hit": false,
+     "answer": "**!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+     "ttft": 10.55153489112854,
+     "decode_tps": 1009.1980199787148,
+     "prompt_tokens": 200056,
+     "cache_n": 0,
+     "completion_tokens": 32
+    },
+    {
+     "label": "fact 2",
+     "hit": false,
+     "answer": "",
+     "ttft": 10.45500111579895,
+     "decode_tps": 0.0,
+     "prompt_tokens": 0,
+     "cache_n": 0,
+     "completion_tokens": 0
+    },
+    {
+     "label": "fact 3",
+     "hit": null,
+     "answer": "REQUEST FAILED: <urlopen error [Errno 104] Connection reset by peer>"
+    },
+    {
+     "label": "fact 4",
+     "hit": null,
+     "answer": "REQUEST FAILED: <urlopen error [Errno 111] Connection refused>"
+    },
+    {
+     "label": "fact 5",
+     "hit": null,
+     "answer": "REQUEST FAILED: <urlopen error [Errno 111] Connection refused>"
+    },
+    {
+     "label": "tail",
+     "hit": null,
+     "answer": "REQUEST FAILED: <urlopen error [Errno 111] Connection refused>"
+    }
+   ],
+   "error": null,
+   "ratio": 0.21781818181818183,
+   "probes": [
+    [
+     4405,
+     983
+    ],
+    [
+     48405,
+     10567
+    ]
+   ],
+   "chars": 917735,
+   "prompt_tokens": 200056,
+   "early_hits": 0,
+   "tail_hit": null,
+   "ttft": 10.55153489112854,
+   "ttft_warm": 10.45500111579895,
+   "decode_tps": 1009.1980199787148,
+   "log_path": "/home/jojomondag/Work/pickle-engine-w1/bench/../results/longqa-on-ctx262144.log"
+  },
+  {
+   "tier": "OFF",
+   "ctx": 262144,
+   "facts": [
+    {
+     "label": "fact 1",
+     "hit": true,
+     "answer": "Mimsy",
+     "ttft": 8.844273567199707,
+     "decode_tps": 317.8335701061,
+     "prompt_tokens": 200056,
+     "cache_n": 0,
+     "completion_tokens": 4
+    },
+    {
+     "label": "fact 2",
+     "hit": true,
+     "answer": "7381",
+     "ttft": 0.63958740234375,
+     "decode_tps": 192.1799591586838,
+     "prompt_tokens": 200055,
+     "cache_n": 196608,
+     "completion_tokens": 5
+    },
+    {
+     "label": "fact 3",
+     "hit": true,
+     "answer": "41",
+     "ttft": 0.6482470035552979,
+     "decode_tps": 121.1078852455959,
+     "prompt_tokens": 200054,
+     "cache_n": 196608,
+     "completion_tokens": 3
+    },
+    {
+     "label": "fact 4",
+     "hit": true,
+     "answer": "Vanora Trelawney",
+     "ttft": 0.7660000324249268,
+     "decode_tps": 172.28259947960316,
+     "prompt_tokens": 200054,
+     "cache_n": 196608,
+     "completion_tokens": 7
+    },
+    {
+     "label": "fact 5",
+     "hit": true,
+     "answer": "Kestrel-November-49",
+     "ttft": 0.7319564819335938,
+     "decode_tps": 276.64325865102666,
+     "prompt_tokens": 200055,
+     "cache_n": 196608,
+     "completion_tokens": 9
+    },
+    {
+     "label": "tail",
+     "hit": true,
+     "answer": "90210",
+     "ttft": 0.7130334377288818,
+     "decode_tps": 211.09080964794768,
+     "prompt_tokens": 200059,
+     "cache_n": 196608,
+     "completion_tokens": 6
+    }
+   ],
+   "error": null,
+   "prompt_tokens": 200059,
+   "early_hits": 5,
+   "tail_hit": true,
+   "ttft": 8.844273567199707,
+   "ttft_warm": 0.6997648715972901,
+   "decode_tps": 215.18968038149288,
+   "log_path": "/home/jojomondag/Work/pickle-engine-w1/bench/../results/longqa-off-ctx262144.log"
+  }
+ ]
+}

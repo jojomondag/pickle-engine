@@ -1,0 +1,107 @@
+{
+ "ctx": 524288,
+ "target_tokens": 400000,
+ "chars": 1835992,
+ "probe": {},
+ "results": [
+  {
+   "tier": "ON",
+   "ctx": 524288,
+   "facts": [
+    {
+     "label": "fact 1",
+     "hit": true,
+     "answer": "Mimsy",
+     "ttft": 35.06110668182373,
+     "decode_tps": 134.2976170835164,
+     "prompt_tokens": 400167,
+     "cache_n": 0,
+     "completion_tokens": 4
+    },
+    {
+     "label": "fact 2",
+     "hit": true,
+     "answer": "7381",
+     "ttft": 2.6144015789031982,
+     "decode_tps": 115.96294399486128,
+     "prompt_tokens": 400166,
+     "cache_n": 393216,
+     "completion_tokens": 5
+    },
+    {
+     "label": "fact 3",
+     "hit": true,
+     "answer": "41",
+     "ttft": 3.113161325454712,
+     "decode_tps": 78.73219333666353,
+     "prompt_tokens": 400165,
+     "cache_n": 393216,
+     "completion_tokens": 3
+    },
+    {
+     "label": "fact 4",
+     "hit": true,
+     "answer": "Vanora Trelawney",
+     "ttft": 3.011153221130371,
+     "decode_tps": 105.9094700374847,
+     "prompt_tokens": 400165,
+     "cache_n": 393216,
+     "completion_tokens": 7
+    },
+    {
+     "label": "fact 5",
+     "hit": true,
+     "answer": "Kestrel-November-49",
+     "ttft": 2.189082622528076,
+     "decode_tps": 212.40585169625191,
+     "prompt_tokens": 400166,
+     "cache_n": 393216,
+     "completion_tokens": 9
+    },
+    {
+     "label": "mid",
+     "hit": true,
+     "answer": "5562",
+     "ttft": 2.189880609512329,
+     "decode_tps": 125.35646364000672,
+     "prompt_tokens": 400169,
+     "cache_n": 393216,
+     "completion_tokens": 5
+    },
+    {
+     "label": "tail",
+     "hit": true,
+     "answer": "90210",
+     "ttft": 2.153852701187134,
+     "decode_tps": 233.72089191320262,
+     "prompt_tokens": 400170,
+     "cache_n": 393216,
+     "completion_tokens": 6
+    }
+   ],
+   "error": null,
+   "ratio": 0.21781818181818183,
+   "probes": [
+    [
+     4405,
+     983
+    ],
+    [
+     48405,
+     10567
+    ]
+   ],
+   "chars": 1835992,
+   "prompt_tokens": 400170,
+   "early_hits": 5,
+   "mid_hit": true,
+   "tail_hit": true,
+   "ttft": 35.06110668182373,
+   "ttft_warm": 2.5452553431193032,
+   "decode_tps": 143.76934738599817,
+   "log_path": "/home/jojomondag/Work/pickle-engine-w1/bench/../results/longqa-on-ctx524288.log",
+   "prefill_tps": 11442.496854626557,
+   "prefill_s": 34.972
+  }
+ ]
+}

@@ -236,6 +236,19 @@ std::vector<ModelState::Region> ModelState::snapshot_regions() const {
 std::vector<ModelState::PositionPlane> ModelState::position_planes() const {
   std::vector<PositionPlane> planes;
   for (const PositionRegion& r : position_regions(options_)) planes.push_back({base_ + r.offset, r.bytes_per_token});
+  if (ram_mirror_device_ != nullptr) {
+    // position_regions() lists, per layer, the KV planes then one block-key plane; mirror_planes()
+    // lists, per layer, the same KV planes only. Pair them by layer, not by flat index.
+    const Layout l = layout(options_);
+    std::size_t nkv = 0;
+    for (const auto& p : kernels::qsa_kv_planes(options_.kv_format, l.hot_pages * kernels::kQsaKvPageTokens))
+      if (p.bytes) ++nkv;
+    const std::size_t per_layer = nkv + 1;
+    for (std::size_t i = 0; i < planes.size(); ++i) {
+      const std::size_t layer = i / per_layer, j = i % per_layer;
+      if (j < nkv) planes[i].mirror = static_cast<int>(layer * nkv + j);
+    }
+  }
   return planes;
 }
 

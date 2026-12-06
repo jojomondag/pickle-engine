@@ -1,0 +1,22 @@
+engine /home/jojomondag/Work/pickle-engine-w1/build/apps/qwengine-serve
+ctx 262144  target 150000 tokens  kv k8v8
+
+building ~150000 tokens of prompt at ctx 262144 (sized in real tokens by the engine)
+
+=== tier ON  (PICKLE_RAM_KV=1) ctx 262144 ===
+  probes [(4405, 983), (48405, 10567)] -> 0.2178 tok/char; prompt 688246 chars (~149912 tokens), 5 facts in the first ~200 tokens, control fact on the last line
+  fact 1  HIT   'Mimsy'
+  fact 2  HIT   '7381'
+  fact 3  HIT   '41'
+  fact 4  HIT   'Vanora Trelawney'
+  fact 5  HIT   'Kestrel-November-49'
+  mid     HIT   '5562'
+  tail    HIT   '90210'
+  prompt_n 150058  early 5/5  mid True  tail True  prefill 22393 tok/s  ttft 6.76s (warm 0.58s)  decode 219.1 tok/s
+
+| tier | ctx | prompt_tok | fact 1 | fact 2 | fact 3 | fact 4 | fact 5 | mid | tail | early | prefill tok/s | ttft s | warm ttft s | decode tok/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ON | 262144 | 150058 | hit | hit | hit | hit | hit | hit | hit | 5/5 | 22393 | 6.76 | 0.58 | 219.1 |
+
+json: /home/jojomondag/Work/pickle-engine-w1/bench/../results/longqa-20261206-230742.json
+verdict: tier ON 5/5 early facts and tail True

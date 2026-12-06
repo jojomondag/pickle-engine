@@ -57,6 +57,22 @@ __device__ __forceinline__ std::int32_t paged_kv_resolve_page(const QsaKvTier& t
     return tier.table[q];
 }
 
+// Attention-side resolve that never reads a stolen slot: a cold page whose LRU slot is not (or no
+// longer) its own -- the chunk's touched set exceeded cache_pages, so the gather ring recycled the
+// slot before attention ran -- is read zero-copy from the pinned host mirror instead (page index
+// q - hot_pages there, `host` = true). Resident pages and the hot prefix resolve as before.
+__device__ __forceinline__ std::int32_t paged_kv_resolve_page_host(const QsaKvTier& tier,
+                                                                   std::int32_t position,
+                                                                   bool& host) {
+    const std::int32_t q = position >> kPagedKVPageShift;
+    host = false;
+    if (tier.table == nullptr || q < tier.hot_pages) return q;
+    const std::int32_t s = tier.table[q];
+    if (s >= tier.hot_pages && tier.owner[s - tier.hot_pages] == q) return s;
+    host = true;
+    return q - tier.hot_pages;
+}
+
 template <int LeadingExtent, int HeadExtent>
 __device__ __forceinline__ std::int64_t paged_kv_page_head_offset(std::int32_t physical_page,
                                                                   std::int32_t head) {

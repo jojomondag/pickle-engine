@@ -132,7 +132,11 @@ __global__ __launch_bounds__(kGatherThreads) void qsa_ram_gather_kernel(
     __shared__ int nseed_s, q_s, slot_s;
 
     const int w_all = (tier.cap_pages + 31) / 32;
-    const int wpc   = (w_all + kGatherGrid - 1) / kGatherGrid;
+    // Slice by the LAUNCHED grid: the launcher shrinks it for small steps (decode/verify), and a
+    // kGatherGrid-based slice then left every word past gridDim.x * wpc unscanned (no cold page
+    // past ~32 x 8 x wpc was ever gathered in decode -> attention read stale slots).
+    const int nct   = static_cast<int>(gridDim.x);
+    const int wpc   = (w_all + nct - 1) / nct;
     const int w0    = static_cast<int>(blockIdx.x) * wpc;
     const int w1    = std::min(w0 + wpc, w_all);
 
