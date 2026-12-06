@@ -98,15 +98,24 @@ def main():
         r1 = chat([u1], 1200)
         print(f"turn1 prompt {r1['prompt_tokens']:6d} cached {r1['cached']:6d} "
               f"answer {len(r1['text'])} chars, reasoning {len(r1['reasoning'])} chars", flush=True)
+        # Mode A: the client drops reasoning_content (the plain OpenAI client does). The new answer
+        # region equals the old answer text after the first </think>; the reasoning stays in the
+        # restored KV. lcp == the previous prompt length exactly here.
+        rA = chat([u1, {"role": "assistant", "content": r1["text"]},
+                   {"role": "user", "content": "And entry 00043?"}], 200)
+        print(f"turn2 (no reasoning) prompt {rA['prompt_tokens']:6d} cached {rA['cached']:6d} "
+              f"ttft {rA['ttft']:.3f}s answer {rA['text'][:60]!r}", flush=True)
+        # Modes B/C: the full echo (content + reasoning_content). The template trims, so the
+        # re-tokenisation can differ at the answer's end or mid-answer (a non-canonical BPE parse).
         echo = {"role": "assistant", "content": r1["text"]}
         if r1["reasoning"]:
             echo["reasoning_content"] = r1["reasoning"]
-        u2 = {"role": "user", "content": "And entry 00043?"}
+        u2 = {"role": "user", "content": "And entry 00044?"}
         r2 = chat([u1, echo, u2], 200)
         print(f"turn2 (echo)      prompt {r2['prompt_tokens']:6d} cached {r2['cached']:6d} "
               f"ttft {r2['ttft']:.3f}s answer {r2['text'][:60]!r}", flush=True)
         r2e = chat([u1, {"role": "assistant", "content": FIXED_REPLY},
-                    {"role": "user", "content": "And entry 00044?"}], 200)
+                    {"role": "user", "content": "And entry 00045?"}], 200)
         print(f"turn2 (edited)    prompt {r2e['prompt_tokens']:6d} cached {r2e['cached']:6d} "
               f"ttft {r2e['ttft']:.3f}s answer {r2e['text'][:60]!r}", flush=True)
         r2c = chat([u1, echo, u2], 200)
@@ -119,8 +128,7 @@ def main():
         time.sleep(3)
     server_log = open(log_path).read()
     spliced_run = os.environ.get("PICKLE_SPLICE_RESUME", "1") == "1"
-    mismatch = any("the answer text differs" in l or "spliced resume" in l
-                   for l in server_log.splitlines())
+    n_splices = sum("spliced resume" in l for l in server_log.splitlines())
     ok = True
     checks = []
 
@@ -131,28 +139,29 @@ def main():
         print(f"{'PASS' if cond else 'FAIL'} {name} {detail}", flush=True)
 
     if spliced_run:
-        if mismatch:
-            check("turn2 spliced (log)", "spliced resume" in server_log)
-            check("turn2 reuses the generation end",
-                  r2["cached"] > 0.7 * r2["prompt_tokens"],
-                  f"cached {r2['cached']} of {r2['prompt_tokens']}")
-            check("turn2 faster ttft than the edited turn", r2["ttft"] < r2e["ttft"],
-                  f"{r2e['ttft']:.3f}s -> {r2['ttft']:.3f}s")
-        else:
-            check("turn2 no mismatch (the answer re-tokenises exactly; the normal path resumes)",
-                  True, f"cached {r2['cached']} of {r2['prompt_tokens']}")
+        check("the dropped-reasoning turn splices", "the client dropped the reasoning" in server_log,
+              f"{n_splices} splices in the log")
+        check("the echo turn reuses the generation end",
+              r2["cached"] > 0.7 * r2["prompt_tokens"],
+              f"cached {r2['cached']} of {r2['prompt_tokens']}")
+        check("the no-reasoning turn reuses the generation end",
+              rA["cached"] > 0.7 * rA["prompt_tokens"],
+              f"cached {rA['cached']} of {rA['prompt_tokens']}")
+        check("spliced turns are faster ttft than the edited turn",
+              r2["ttft"] < r2e["ttft"] and rA["ttft"] < r2e["ttft"],
+              f"{r2e['ttft']:.3f}s -> echo {r2['ttft']:.3f}s, no-reasoning {rA['ttft']:.3f}s")
     else:
-        check("splice off: no spliced resume log", "spliced resume" not in server_log)
+        check("splice off: no spliced resume log", n_splices == 0)
     check("edited answer re-prefills (no splice for it)",
           r2e["cached"] < r2["cached"] or not spliced_run,
           f"edited cached {r2e['cached']} vs echo cached {r2['cached']}")
-    check("turn2 answer agrees with the cold reference", r2["text"] == r2c["text"],
+    check("the echo turn agrees with the cold reference", r2["text"] == r2c["text"],
           "" if r2["text"] == r2c["text"] else
           f"{r2['text'][:80]!r} != {r2c['text'][:80]!r}")
     check("no errors", "error" not in server_log.lower(),
           next((l for l in server_log.splitlines() if "error" in l.lower()), ""))
-    json.dump({"turn1": r1, "turn2_echo": r2, "turn2_edited": r2e, "turn2_cold": r2c,
-               "checks": checks, "pass": ok}, open(OUT, "w"), indent=1)
+    json.dump({"turn1": r1, "turn2_no_reasoning": rA, "turn2_echo": r2, "turn2_edited": r2e,
+               "turn2_cold": r2c, "checks": checks, "pass": ok}, open(OUT, "w"), indent=1)
     print("ALL PASS" if ok else "SOME CHECKS FAILED", flush=True)
     sys.exit(0 if ok else 1)
 

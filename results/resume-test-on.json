@@ -1,0 +1,53 @@
+{
+ "turn1": {
+  "text": "Entry 00040: S-05 \u2014 14.5\nEntry 00041: S-06 \u2014 15.0\nEntry 00042: S-00 \u2014 15.5\nEntry 00043: S-01 \u2014 16.0\nEntry 00044: S-02 \u2014 16.5\nEntry 00045: S-03 \u2014 17.0\nEntry 00046: S-04 \u2014 17.5\nEntry 00047: S-05 \u2014 18.0\nEntry 00048: S-06 \u2014 18.5\nEntry 00049: S-00 \u2014 19.0\nEntry 00050: S-01 \u2014 19.5\nEntry 00051: S-02 \u2014 20.0\nEntry 00052: S-03 \u2014 20.5\nEntry 00053: S-04 \u2014 21.0\nEntry 00054: S-05 \u2014 21.5\nEntry 00055: S-06 \u2014 22.0\n\nHighest temperature in this range: **Entry 00055, station S-06, 22.0** \u2014 the values rise steadily by 0.5 per entry across the block, so the last entry is the maximum.",
+  "reasoning": "The user wants entries 00040 through 00055, one per line: entry number, station, value. Then say which measured the highest temperature.\n\nEntry 00040: S-05, 14.5\n00041: S-06, 15.0\n00042: S-00, 15.5\n00043: S-01, 16.0\n00044: S-02, 16.5\n00045: S-03, 17.0\n00046: S-04, 17.5\n00047: S-05, 18.0\n00048: S-06, 18.5\n00049: S-00, 19.0\n00050: S-01, 19.5\n00051: S-02, 20.0\n00052: S-03, 20.5\n00053: S-04, 21.0\n00054: S-05, 21.5\n00055: S-06, 22.0\n\nHighest: entry 00055, S-06, 22.0.\n\nNote: values increase monotonically, so highest is the last one.",
+  "ttft": 0.434,
+  "prompt_tokens": 3554,
+  "cached": 0
+ },
+ "turn2_echo": {
+  "text": "Entry 00043: station **S-01**, temperature **16.0**, recorded at 19:30.",
+  "reasoning": "Entry 00043: station S-01 measured temperature 16.0 at 19:30.",
+  "ttft": 0.054,
+  "prompt_tokens": 4279,
+  "cached": 4260
+ },
+ "turn2_edited": {
+  "text": "",
+  "reasoning": "The user asked me to list entries 00040 through 00055, one per line: entry number, station, value. Then say which measured the highest temperature. But my previous turn said \"I have read the log. Ask me about any entry...\" \u2014 that was a bit odd, but now they ask \"And entry 00044?\"\n\nHmm, actually the previous assistant turn didn't do the listing. Now the user asks about entry 00044. I should answer entry 00044, and probably also complete the original task (the listing) since it was requested. Let me be helpful: give entry 00044, and also provide the full listing 00040\u201300055 with the highest.\n\nLet me extract entries 00040\u201300055:\n\n00040: S-05, ",
+  "ttft": 0.437,
+  "prompt_tokens": 3593,
+  "cached": 0
+ },
+ "turn2_cold": {
+  "text": "Entry 00043: station **S-01**, temperature **16.0**, recorded at 19:30.",
+  "reasoning": "Entry 00043: station S-01 measured temperature 16.0 at 19:30.",
+  "ttft": 0.063,
+  "prompt_tokens": 4279,
+  "cached": 4260
+ },
+ "checks": [
+  {
+   "check": "turn2 no mismatch (the answer re-tokenises exactly; the normal path resumes)",
+   "pass": true,
+   "detail": "cached 4260 of 4279"
+  },
+  {
+   "check": "edited answer re-prefills (no splice for it)",
+   "pass": true,
+   "detail": "edited cached 0 vs echo cached 4260"
+  },
+  {
+   "check": "turn2 answer agrees with the cold reference",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "check": "no errors",
+   "pass": true,
+   "detail": ""
+  }
+ ],
+ "pass": true
+}

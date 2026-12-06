@@ -555,9 +555,24 @@ void Engine::Impl::process(RequestState& rq) {
                         prompt.begin() + static_cast<std::ptrdiff_t>(boundary));
                     const std::string old_text = frontend.decode(old_answer, false);
                     const std::string new_text = frontend.decode(new_answer, false);
-                    const bool same_text = trim_copy(old_text) == trim_copy(new_text);
-                    const std::int32_t at = same_text ? sessions_->restore_at(*rt_, *newest)
-                                                      : 0;
+                    // Two relations count as "the same answer": the re-tokenisation matches
+                    // exactly (after trimming - the template trims the answer), or the client
+                    // dropped the reasoning (the new region equals the old answer text after the
+                    // first </think>, the reasoning simply staying in the restored KV).
+                    const auto trimmed = [](std::string s) { return trim_copy(std::move(s)); };
+                    const std::string old_trimmed = trimmed(old_text);
+                    const std::string new_trimmed = trimmed(new_text);
+                    bool same_text               = old_trimmed == new_trimmed;
+                    std::size_t reasoning_len    = 0;
+                    if (!same_text) {
+                        const std::size_t close = old_text.find("</think>");
+                        if (close != std::string::npos) {
+                            reasoning_len = close + 8;
+                            same_text     = trimmed(old_text.substr(reasoning_len)) == new_trimmed;
+                        }
+                    }
+                    const std::int32_t at =
+                        same_text ? sessions_->restore_at(*rt_, *newest) : 0;
                     if (at > 0) {
                         reused  = at;
                         splice_boundary = boundary;
@@ -567,9 +582,11 @@ void Engine::Impl::process(RequestState& rq) {
                                        prompt.begin() + static_cast<std::ptrdiff_t>(boundary),
                                        prompt.end());
                         spdlog::info("spliced resume: kept {} tokens of the conversation, "
-                                     "re-prefilling {} of {}",
+                                     "re-prefilling {} of {}{}",
                                      static_cast<long>(at), prompt.size() - boundary,
-                                     prompt.size());
+                                     prompt.size(),
+                                     reasoning_len > 0 ? " (the client dropped the reasoning)"
+                                                        : " (the answer re-tokenised differently)");
                     } else if (!same_text) {
                         spdlog::debug("splice resume skipped: the answer text differs\n  old: {:.80}\n "
                                       " new: {:.80}",
