@@ -56,6 +56,29 @@ target: **real-settings decode** under Fast Friend's real settings (sampling + t
 ~600–800 tok/s), not the greedy number. Keep a lever only if real-settings decode
 improves beyond noise AND no greedy metric is > 3 % below the best.
 
+## Rented capacity — the engine can grow its own body
+
+The two machines above are the engine's *fixed* body. It can also **rent** more RTX 5090s by the
+hour, so the branching topology is not capped at two tracks. The site: **Vast.ai** — a marketplace
+where independent hosts list their own 5090s and you rent them with credit you add ("sätter in
+pengar").
+
+| | Price | Notes |
+|---|---|---|
+| **Vast.ai** (the site) | 5090 from **$0.39/hr**, median **$0.67/hr** | ~419 on-demand offers / ~1 093 GPUs, high availability; per-second billing; storage + bandwidth extra; hosts vary in reliability (check host score, location, disk price) |
+| Lium | $0.40–0.53/hr | marketplace, ~88 GPUs |
+| RunPod Community | $0.69/hr | vetted third-party hosts |
+| Salad / Clore.ai | $0.25–0.26/hr | interruptible (cheapest, can be preempted) |
+
+Why a 5090 fits us: it is the **cheapest memory bandwidth per dollar** you can rent (1 792 GB/s),
+and our MoE decode is bandwidth-bound. A rented 5090 runs the same engine as aidator's.
+
+How the engine uses rented capacity: each rented 5090 is another **independent branch** — more
+parallel lever trials (the SEIS branching topology scales to N machines), bigger long-context tests,
+or a scratch box so the desktop/lab are never blocked. Rented hosts are warm-able but not trusted
+as promotion evidence on their own; a lever still has to pass the aidator cold-boot gate. Add a
+rented box to `docs/RESOURCES.md`'s table (with its `Phw` → its own identity) when one is hired.
+
 ## Always evolving
 
 Neither track ever writes `RALPH: DONE` on its own; the user stops them with
