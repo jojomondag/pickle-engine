@@ -1,5 +1,6 @@
 // Host unit tests for Qwen4 frontend (chat template, tokenizer, reasoning/tool-call output
 // session), speculation controller widths, and CLI option parsing.
+#include "engine/kv_persist.h"
 #include "engine/speculation.h"
 #include "qwengine/types.h"
 #include "serve/cli_common.h"
@@ -16,6 +17,8 @@
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <unistd.h>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -673,6 +676,50 @@ void test_history_thinking() {
     std::cout << "  history thinking ok\n";
 }
 
+void test_kv_persist_file() {
+    namespace fs = std::filesystem;
+    const fs::path path = fs::temp_directory_path() / ("kvp-test-" + std::to_string(::getpid()) + ".bin");
+    engine::PersistMeta m;
+    m.identity   = "layout1 kv1 model42";
+    m.seq        = {5, 6, 7, 8, 9, 10};
+    m.prompt_len = 4;
+    m.kv_tokens  = 5;
+    m.kv_bytes   = 10;  // two chunks of 6: 6 + 4 bytes
+    std::vector<unsigned char> c0{1, 2, 3, 4, 5, 6}, c1{7, 8, 9, 10, 0, 0}, s0{11, 12, 13};
+    m.entries.push_back({4, 0, 1, 2, 3});
+    const std::vector<const void*> kv{c0.data(), c1.data()};
+    const std::vector<const void*> sn{s0.data()};
+    std::string err;
+    require(engine::write_persist_file(path, m, kv, 6, sn, &err), "kvp: write");
+    require(!fs::exists(path.string() + ".tmp"), "kvp: tmp renamed");
+    std::string why;
+    auto h = engine::read_persist_header(path, m.identity, &why);
+    require(h && h->seq == m.seq && h->prompt_len == 4 && h->kv_tokens == 5 && h->kv_bytes == 10 &&
+                h->entries.size() == 1 && h->entries[0].position == 4 && h->entries[0].prev2 == 2,
+            "kvp: header round trip");
+    std::vector<unsigned char> r0(6), r1(6), rs(3);
+    const std::vector<void*> rkv{r0.data(), r1.data()};
+    const std::vector<void*> rsn{rs.data()};
+    require(engine::read_persist_payload(path, *h, rkv, 6, rsn, &why), "kvp: payload");
+    require(r0 == c0 && r1[0] == 7 && r1[3] == 10 && rs == s0, "kvp: payload bytes");
+    // Identity mismatch: rejected before the payload.
+    require(!engine::read_persist_header(path, "layout2 kv1 model42", &why) && why == "identity differs",
+            "kvp: identity rejection");
+    // Corruption: flip one payload byte -> checksum differs; truncation -> size differs.
+    {
+        std::fstream f(path, std::ios::in | std::ios::out | std::ios::binary);
+        f.seekp(static_cast<std::streamoff>(h->payload_offset + 2));
+        f.put(char(99));
+    }
+    require(!engine::read_persist_payload(path, *h, rkv, 6, rsn, &why) && why == "checksum differs",
+            "kvp: checksum");
+    fs::resize_file(path, fs::file_size(path) - 1);
+    require(!engine::read_persist_header(path, m.identity, &why), "kvp: truncated");
+    fs::remove(path);
+    require(!engine::read_persist_header(path, m.identity, &why) && why == "no file", "kvp: missing");
+    std::cout << "  kv persist file OK\n";
+}
+
 int main() {
     std::cout << "[test_text_and_spec]\n";
     test_history_thinking();
@@ -682,6 +729,7 @@ int main() {
     test_conf_gamma();
     test_spec_yield();
     test_loop_guard_rules();
+    test_kv_persist_file();
     test_loop_guard_session_if_present();
     test_qwen4_frontend_if_present();
     std::cout << "PASS\n";

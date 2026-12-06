@@ -31,6 +31,8 @@
 #include <deque>
 #include <exception>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <future>
 #include <limits>
 #include <mutex>
@@ -211,6 +213,7 @@ private:
     void start_runtime();
     void process(RequestState& request);
     void publish_stats();
+    [[nodiscard]] std::string kv_identity() const;
 
     std::thread worker_;
 
@@ -256,6 +259,56 @@ Engine::Impl::Impl(EngineOptions engine_options)
         throw;
     }
 }
+
+namespace {
+
+// ---- KV persistence across restarts (engine/kv_persist.h); PICKLE_KV_PERSIST=1 turns it on.
+// Bump when the KV planes or the session snapshot change meaning without changing size.
+constexpr int kKvLayoutVersion = 1;
+
+std::uint64_t fnv1a(std::string_view s, std::uint64_t h = 0xcbf29ce484222325ull) {
+    for (const unsigned char c : s) h = (h ^ c) * 0x100000001b3ull;
+    return h;
+}
+
+std::uint64_t file_hash(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    if (!in) return 0;
+    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return fnv1a(data);
+}
+
+// Weights manifest (names + sizes), config and tokenizer files of a checkpoint directory.
+std::string dir_identity(const std::filesystem::path& dir) {
+    if (dir.empty()) return "none";
+    std::vector<std::string> parts;
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+        const std::string name = e.path().filename().string();
+        if (name.ends_with(".safetensors")) {
+            parts.push_back(name + ":" + std::to_string(e.file_size(ec)));
+        } else if (name == "config.json" || name.starts_with("tokenizer") || name == "tiktoken.model" ||
+                   name == "chat_template.jinja") {
+            parts.push_back(name + "#" + std::to_string(file_hash(e.path())));
+        }
+    }
+    std::sort(parts.begin(), parts.end());
+    std::string all;
+    for (const auto& x : parts) all += x + ";";
+    return std::to_string(fnv1a(all));
+}
+
+const char* kv_persist_env() {
+    const char* v = std::getenv("PICKLE_KV_PERSIST");
+    return v != nullptr && v[0] != '\0' && v[0] != '0' ? v : nullptr;
+}
+
+std::filesystem::path kv_persist_path() {
+    if (const char* p = std::getenv("PICKLE_KV_PERSIST_PATH"); p && *p) return p;
+    const char* home = std::getenv("HOME");
+    return std::filesystem::path(home ? home : "/tmp") / ".cache" / "pickle-engine" / "kv-persist.bin";
+}
+} // namespace
 
 Engine::Impl::~Impl() {
     {
@@ -346,6 +399,13 @@ void Engine::Impl::start_runtime() {
         conversations_ = std::make_unique<engine::ConversationCache>(
             static_cast<std::size_t>(options.conversation_cache_gib * double(1ull << 30)));
     }
+    if (kv_persist_env() != nullptr && conversations_) {
+        try {
+            conversations_->load_file(kv_persist_path(), kv_identity(), *rt_);
+        } catch (const std::exception& error) {
+            spdlog::warn("kv persist: load failed: {}", error.what());
+        }
+    }
 
     const auto& ws = rt_->weights().stats();
     std::lock_guard lock(mu);
@@ -426,8 +486,33 @@ void Engine::Impl::run(std::promise<void>* ready) {
         request->fail(std::make_exception_ptr(
             RequestError(RequestErrorKind::Unavailable, "engine is shutting down")));
     }
+    if (kv_persist_env() != nullptr && conversations_ && rt_) {
+        try {
+            conversations_->save_file(kv_persist_path(), kv_identity(), *rt_, *sessions_, seq_,
+                                      last_prompt_len_);
+        } catch (const std::exception& error) {
+            spdlog::warn("kv persist: save failed: {}", error.what());
+        }
+    }
     runner_.reset();
     rt_.reset();
+}
+
+std::string Engine::Impl::kv_identity() const {
+    const auto& ro = rt_->options();
+    std::string id = "layout" + std::to_string(kKvLayoutVersion) + " kv" +
+                     std::to_string(static_cast<int>(ro.kv)) + " dense" + (ro.dense_bf16 ? "bf16" : "fp8") +
+                     " mtp" + (ro.mtp ? "1" : "0") + " snap" + std::to_string(rt_->snapshot_bytes()) +
+                     " kvb" + std::to_string(rt_->kv_prefix_bytes(64)) + "/" +
+                     std::to_string(rt_->kv_prefix_bytes(65536)) + " model" + dir_identity(ro.model_dir) +
+                     " dflash" + dir_identity(ro.dflash_dir);
+    if (const char* strict = std::getenv("PICKLE_KV_PERSIST_STRICT"); strict && strict[0] == '1') {
+        std::error_code ec;
+        const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+        id += " exe" + std::to_string(std::filesystem::file_size(exe, ec)) + "@" +
+              std::to_string(std::filesystem::last_write_time(exe, ec).time_since_epoch().count());
+    }
+    return id;
 }
 
 void Engine::Impl::publish_stats() {

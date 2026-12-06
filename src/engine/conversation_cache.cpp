@@ -1,5 +1,6 @@
 #include "engine/conversation_cache.h"
 
+#include "engine/kv_persist.h"
 #include "model/runtime.h"
 
 #include <spdlog/spdlog.h>
@@ -264,6 +265,117 @@ std::optional<std::int32_t> ConversationCache::prepare(model::ModelRuntime& rt,
     spdlog::info("conversation cache: restored {} tokens of a parked conversation in {:.1f} ms",
                  position, ms_since(t0));
     return position;
+}
+
+bool ConversationCache::save_file(const std::filesystem::path& path, const std::string& identity,
+                                  model::ModelRuntime& rt, SessionStore& store,
+                                  std::vector<std::int32_t>& seq, std::size_t last_prompt_len) {
+    const auto t0 = Clock::now();
+    if (!seq.empty() && store.newest_position().value_or(0) > 0) {
+        park(rt, store, seq, last_prompt_len, 0);
+    }
+    Parked* c = nullptr;
+    for (Parked& p : parked_) {
+        if (c == nullptr || p.last_use > c->last_use) c = &p;
+    }
+    if (c == nullptr || c->entries.empty()) {
+        spdlog::info("kv persist: nothing to save");
+        return false;
+    }
+    const std::size_t snap = rt.snapshot_bytes();
+    PersistMeta meta;
+    meta.identity   = identity;
+    meta.seq        = c->seq;
+    meta.prompt_len = c->prompt_len;
+    meta.kv_tokens  = c->kv_tokens;
+    meta.kv_bytes   = rt.kv_prefix_bytes(c->kv_tokens);
+    std::vector<const void*> kv, data;
+    for (const auto& b : c->chunks) kv.push_back(b->data());
+    for (const auto& e : c->entries) {
+        if (e.buffer->size() < snap) continue;
+        meta.entries.push_back({e.position, e.rope_delta, e.history.prev1, e.history.prev2, snap});
+        data.push_back(e.buffer->data());
+    }
+    std::string error;
+    if (!write_persist_file(path, meta, kv, kChunkBytes, data, &error)) {
+        spdlog::warn("kv persist: save to {} failed: {}", path.string(), error);
+        return false;
+    }
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    spdlog::info("kv persist: saved a conversation of {} tokens ({} snapshots, {:.2f} GiB) to {} in {:.0f} ms",
+                 meta.seq.size(), meta.entries.size(), double(size) / kGiB, path.string(), ms_since(t0));
+    return true;
+}
+
+bool ConversationCache::load_file(const std::filesystem::path& path, const std::string& identity,
+                                  model::ModelRuntime& rt) {
+    const auto t0 = Clock::now();
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return false;
+    std::string why;
+    auto meta = read_persist_header(path, identity, &why);
+    const std::size_t snap = rt.snapshot_bytes();
+    if (meta) {
+        bool sizes_ok = meta->kv_bytes == rt.kv_prefix_bytes(meta->kv_tokens) &&
+                        meta->kv_tokens <= rt.options().max_context &&
+                        meta->seq.size() <= std::size_t(rt.options().max_context);
+        for (const auto& e : meta->entries) {
+            sizes_ok = sizes_ok && e.bytes == snap && e.position > 0 &&
+                       std::size_t(e.position) <= meta->seq.size();
+        }
+        if (!sizes_ok) {
+            why  = "KV or snapshot layout differs";
+            meta.reset();
+        }
+    }
+    const std::size_t nchunks = meta ? (meta->kv_bytes + kChunkBytes - 1) / kChunkBytes : 0;
+    if (meta && nchunks * kChunkBytes + meta->entries.size() * snap + used_bytes() > budget_) {
+        why = "exceeds the conversation cache budget";
+        meta.reset();
+    }
+    if (!meta) {
+        spdlog::info("kv persist: ignoring {} ({}); removed", path.string(), why);
+        std::filesystem::remove(path, ec);
+        return false;
+    }
+    Parked c;
+    try {
+        for (std::size_t i = 0; i < nchunks; ++i) {
+            c.chunks.push_back(std::make_unique<PinnedHostBuffer>(kChunkBytes));
+        }
+        for (const auto& e : meta->entries) {
+            SessionStore::Entry entry;
+            entry.position      = e.position;
+            entry.rope_delta    = e.rope_delta;
+            entry.history.prev1 = e.prev1;
+            entry.history.prev2 = e.prev2;
+            entry.buffer        = std::make_unique<PinnedHostBuffer>(snap);
+            c.entries.push_back(std::move(entry));
+        }
+    } catch (const std::exception& error) {
+        spdlog::warn("kv persist: pinned allocation failed: {}", error.what());
+        return false;
+    }
+    std::vector<void*> kv, data;
+    for (const auto& b : c.chunks) kv.push_back(b->data());
+    for (const auto& e : c.entries) data.push_back(e.buffer->data());
+    if (!read_persist_payload(path, *meta, kv, kChunkBytes, data, &why)) {
+        spdlog::warn("kv persist: ignoring {} ({}); removed", path.string(), why);
+        std::filesystem::remove(path, ec);
+        return false;
+    }
+    c.id         = next_id_++;
+    c.seq        = std::move(meta->seq);
+    c.prompt_len = meta->prompt_len;
+    c.kv_tokens  = meta->kv_tokens;
+    c.last_use   = ++clock_;
+    chunk_bytes_allocated_ += nchunks * kChunkBytes;
+    const std::size_t tokens = c.seq.size();
+    parked_.push_back(std::move(c));
+    spdlog::info("kv persist: loaded a conversation of {} tokens from {} in {:.0f} ms", tokens,
+                 path.string(), ms_since(t0));
+    return true;
 }
 
 } // namespace qwengine::engine

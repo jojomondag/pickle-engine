@@ -23,7 +23,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
+#include <string>
 #include <memory>
 #include <optional>
 #include <span>
@@ -65,6 +67,16 @@ public:
     // a later request.
     void reserve(const model::ModelRuntime& rt, const SessionStore& store,
                  const std::function<bool()>& waiting = {});
+
+    // Restart persistence (engine/kv_persist.h). save_file (shutdown): parks the current sequence
+    // and writes the most recently used parked conversation to `path`. load_file (startup): reads
+    // a file whose identity and sizes match into a parked conversation, so the first prompt that
+    // continues it resumes like a warm turn; an unusable file is removed. Both log their timing.
+    bool save_file(const std::filesystem::path& path, const std::string& identity,
+                   model::ModelRuntime& rt, SessionStore& store, std::vector<std::int32_t>& seq,
+                   std::size_t last_prompt_len);
+    bool load_file(const std::filesystem::path& path, const std::string& identity,
+                   model::ModelRuntime& rt);
 
     [[nodiscard]] std::size_t budget_bytes() const noexcept { return budget_; }
     // Pinned bytes held: KV chunks and snapshot buffers, parked and pooled (<= budget).
