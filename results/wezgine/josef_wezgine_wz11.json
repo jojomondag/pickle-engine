@@ -1,0 +1,49 @@
+{
+  "tag": "wezgine-wz11-snap16k",
+  "model": "qwen4-35b-a3b",
+  "runs": 3,
+  "presence_penalty": 0.0,
+  "qa": 20,
+  "qa_total": 20,
+  "code": 5,
+  "code_total": 5,
+  "svg": 1248.3,
+  "svg_tokens": 1500,
+  "svg_all": [
+    1249.3,
+    1247.8,
+    1248.3
+  ],
+  "codegen": 1075.7,
+  "codegen_tokens": 1200,
+  "codegen_all": [
+    1077.7,
+    1075.2,
+    1075.7
+  ],
+  "chat": 617.9,
+  "chat_tokens": 359,
+  "chat_all": [
+    618.7,
+    617.7,
+    617.9
+  ],
+  "prose": 555.9,
+  "prose_tokens": 902,
+  "prose_all": [
+    557.6,
+    555.7,
+    555.9
+  ],
+  "longcode": 1030.6,
+  "longcode_tokens": 1200,
+  "longcode_all": [
+    1030.6,
+    1057.8,
+    1021.4
+  ],
+  "prefill": 24437,
+  "prefill_tokens": 16048,
+  "prefill_ttft_s": 0.657,
+  "mem_clock": "13801 MHz"
+}

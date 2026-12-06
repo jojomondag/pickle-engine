@@ -32,7 +32,7 @@ class ModelRuntime;
 namespace qwengine::engine {
 
 // Minimum distance between snapshots taken at prefill chunk boundaries.
-inline constexpr std::int32_t kSnapshotInterval = 4096;
+inline constexpr std::int32_t kSnapshotInterval = 16384;
 
 // PICKLE_VERIFY_STATE=1: every skipped snapshot copy is checked against the device state and
 // logged ("state check: ..."); a mismatch falls back to the copy.
