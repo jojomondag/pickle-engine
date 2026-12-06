@@ -428,7 +428,7 @@ draft confidence -> verify width (the real SVG/codegen lever), (c) lever #5 exac
 depth (second track, bit-exact). Also: the screen's exactness gap (scalar rescore vs tensor-core FP8) is the
 reason it lost; a retry would need the rescore to match production arithmetic, not just a wider window.
 
-## Iteration 13 (in progress)
+## Iteration 13
 Lever #3 (roadmap): gr_down FuseRows 8->4 at T=7,8 (iter10, kept bench-neutral on a profiler wall-clock
 win of -14..-42 us) retested under the REAL-settings criterion. Method: env gate PICKLE_GR_FUSEROWS
 (8 = old dispatch, default = current 4), one build, `PICKLE_GR_FUSEROWS=8 bench/pickle-bench iter13-fr8`
@@ -460,7 +460,7 @@ Durable finding -> docs/RESEARCH.md. Next: lever #4, per-round draft confidence 
 (branch iter12-round-conf): pick T per round from the drafter's per-position confidences; greedy output
 must stay bit-identical; gate PICKLE_ROUND_CONF.
 
-### Iteration 13, lever #4 (in progress): per-round draft confidence -> verify width
+### Iteration 13, lever #4: per-round draft confidence -> verify width
 Design (after reading speculation.h/.cpp, dflash.cu selector, step_graph.cpp, engine.cpp round loop):
 - DFlash2's selector (dflash_select_candidates) computes each slot's selected-token probability
   (sampled: probs[best] of the 16-way softmax; greedy: hoist the softmax, conf = exp(best-max)/z).
