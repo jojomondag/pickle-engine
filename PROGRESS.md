@@ -1824,3 +1824,26 @@ statistics is running, its findings will be appended here.)
   back when the tier is off; (2) a harder recall test (non-repetitive filler, facts at 10/25/50/75 %);
   (3) main track: deterministic verify-width for a fixed seed, so paired A/Bs resolve 0.3 % instead of 2 %;
   (4) the supervisor's sup-* levers (shared-expert fold, draft vocab, DRY while thinking) judged with ab-real.py.
+
+(01:00, supervising session: Codex reviewed the ab-real.py fix (sup-noise-floor). No statistics bug in the
+tokens-weighted ratio or thresholds, but six points, being fixed on the same branch now: the lock guard can skip
+locking when an ancestor only has the lock file open (risk of two GPU jobs overlapping), the 120 s watchdog arms
+too early, failed requests shift the prompt mix silently, "NO DIFFERENCE" should read INCONCLUSIVE, ABBA blocks are
+not resampled as blocks, and the small-run widening is a heuristic. Until the follow-up commit lands: use ab-real.py
+only with an explicit outer flock + --no-lock, and treat a WIN/LOSS inside 2 % as needing more rounds.)
+
+## Iteration 29 (in progress, started 00:40)
+Planning facts: the supervising session's workers hold aidator's GPU queue (sup2 depth bench, sup3 json-accept,
+sup4 kv-persist, sup5 flip-probe), so this iteration's GPU work goes to the DESKTOP (night, server stopped) and
+queues on aidator only for final verdicts. Merged sup-noise-floor @ fea0017 (ab-real.py clustered CI; tests pass;
+until its follow-up lands: outer flock + --no-lock). Levers chosen from the real-turn map and the round budget,
+none duplicating the supervisor's:
+- W1 `iter29-delta-prefill`: small-delta prefill at depth. Real turns prefill ~400 new tokens at 50-150K depth at
+  ~7K tok/s (55 ms of the 70 ms TTFT; 22.5 % of warm-turn wall). Hypothesis: a fixed per-turn cost (chunk shape,
+  graph, snapshot, selection) dominates and can be cut, output bit-identical.
+- W2 `iter29-draft-fwd`: faster DFlash draft forward (15.3 % of every round; swa_attn + mlp at B=8), bit-exact.
+- W3 `iter29-coupled`: acceptance under sampling via coupled (shared-noise / Gumbel) draft+target sampling:
+  measure the ceiling offline first, build behind a switch only if the ceiling is >= +5 % relative acceptance.
+- W4 `iter29-tier-hot`: RAM tier: hot window follows the newest tokens; get the -0.3 % prefill back when the tier
+  is off; harder recall test (non-repetitive filler, facts at 10/25/50/75 %).
+- W5 desktop A/A of ab-real.py (the desktop noise floor, owed since 23:25) + research scan into RESEARCH-WATCH.md.
