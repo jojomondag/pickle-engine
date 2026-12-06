@@ -58,9 +58,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("serve")
     ap.add_argument("--sizes", default="100000,150000")
+    ap.add_argument("--spec", default="auto", help="none: no speculation (width-independent greedy check)")
     ap.add_argument("--file", default=os.path.expanduser("~/scratch/sup4/kv-persist-test.bin"))
     a = ap.parse_args()
     dr.CTX = 262144
+    dr.SPEC = a.spec
     on = {"PICKLE_KV_PERSIST": "1", "PICKLE_KV_PERSIST_PATH": a.file}
     out = {}
     if os.path.exists(a.file):

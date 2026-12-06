@@ -27,6 +27,7 @@ from loop_guard_corpus import thinking_trip, units, is_prose, THINKING_WINDOW  #
 
 PORT = 8133
 CTX = 65536
+SPEC = "auto"
 SAMPLING = {"temperature": 0.6, "top_p": 0.95, "top_k": 20}
 PROVIDERS = {"pickleengine", "qwengine"}
 
@@ -117,7 +118,7 @@ def start_server(serve, env_extra, log_path):
     B = os.path.expanduser("~/Work/basalt-test")
     cmd = [serve, "--model-dir", f"{B}/ckpt/Qwen4-35B-A3B-OpenUncensored-NVFP4-qe", "--dflash-dir",
            f"{B}/ckpt/Qwen4-35B-A3B-Dflash2", "--ctx", str(CTX), "--prefill-chunk", "4096", "--kv", "k8v8",
-           "--spec", "auto", "--host", "127.0.0.1", "--port", str(PORT)]
+           "--spec", SPEC, "--host", "127.0.0.1", "--port", str(PORT)]
     env = dict(os.environ, PICKLE_LOOP_GUARD="0", PATH=f"{B}/venv/bin:/opt/cuda/bin:" + os.environ["PATH"])
     env.update(env_extra)
     p = subprocess.Popen(cmd, stdout=open(log_path, "w"), stderr=subprocess.STDOUT, env=env, start_new_session=True)
