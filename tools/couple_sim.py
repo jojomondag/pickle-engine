@@ -69,6 +69,63 @@ def qtemp(qpr, ratio, top_p=None):
     return w
 
 
+def dense(ids, pr, u):
+    v = np.zeros(len(u)); v[np.searchsorted(u, ids)] = pr; return v
+
+
+def path_estimates(r):
+    """Exact E[tokens | drafted path X] for the traced round (U integrated out):
+    token-wise speculative sampling (today) and block verification (Sun et al. 2024, Alg. 2).
+    Valid when every draft was drawn from its stored q (kind==1 rounds, q holds the draft)."""
+    k = r["T"] - 1
+    ratio, sm = [], []
+    for i in range(k):
+        qids, qpr = r["q"][i]; pids, ppr = r["p"][i]
+        d = int(r["drafts"][i])
+        qd = qpr[qids == d]; pd = ppr[pids == d]
+        if len(qd) == 0 or qd[0] <= 0:
+            return None
+        ratio.append((pd[0] if len(pd) else 0.0) / qd[0])
+    # token-wise
+    prod, tok = 1.0, 1.0
+    for i in range(k):
+        prod *= min(1.0, ratio[i]); tok += prod
+    # block verification
+    pi, h = 1.0, []
+    for i in range(1, k + 1):
+        pi = min(pi * ratio[i - 1], 1.0)
+        if i < k:
+            qids, qpr = r["q"][i]; pids, ppr = r["p"][i]
+            u = np.unique(np.concatenate([qids, pids]))
+            res = np.maximum(pi * dense(pids, ppr, u) - dense(qids, qpr, u), 0).sum()
+            h.append(res / (res + 1 - pi) if res + 1 - pi > 0 else 0.0)
+        else:
+            h.append(pi)
+    eta = 0.0
+    for i in range(k):
+        eta += 1 - np.prod([1 - x for x in h[i:]])
+    return tok, 1 + eta
+
+
+def path_report(rounds):
+    for sel, label in ((None, "ALL"), (True, "THINKING"), (False, "ANSWER")):
+        R = [r for r in rounds if sel is None or r["think"] == sel]
+        est = [(r, path_estimates(r)) for r in R]
+        est = [(r, e) for r, e in est if e is not None]
+        if not est:
+            continue
+        real = np.mean([r["acc"] + 1 for r, _ in est])
+        tw = np.array([e[0] for _, e in est]); bv = np.array([e[1] for _, e in est])
+        ks = {}
+        for r, e in est:
+            ks.setdefault(r["T"] - 1, []).append(e)
+        print(f"\n== PATH-EXACT {label}: {len(est)} rounds (of {len(R)}), realized tok/round {real:.3f}, "
+              f"token-wise E {tw.mean():.3f} (se {tw.std() / np.sqrt(len(tw)):.3f}), block-verify E {bv.mean():.3f}, "
+              f"gain {100 * (bv.mean() / tw.mean() - 1):+.2f}% (paired se {100 * (bv - tw).std() / np.sqrt(len(tw)) / tw.mean():.2f}%)")
+        print("   by k: " + ", ".join(f"k={kk}: n={len(v)} tw {np.mean([x[0] for x in v]):.3f} bv {np.mean([x[1] for x in v]):.3f}"
+                                    for kk, v in sorted(ks.items())))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("traces", nargs="+")
@@ -155,6 +212,7 @@ def main():
         for pol in pols:
             aall, areach, a0, tk = res[pol]
             print(f"   {pol:22s} {aall:14.4f} {areach:14.4f} {a0:7.4f} {tk:10.3f} {100 * (tk / base - 1):+8.1f}%")
+    path_report(rounds)
     report(None, "ALL")
     report(True, "THINKING")
     report(False, "ANSWER")
