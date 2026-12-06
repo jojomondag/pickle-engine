@@ -674,3 +674,43 @@ tolerance, deterministic; identical sources on main) — the bench never ran uni
 since iter6's merge. Next iteration should look at it (tolerance or the oracle).
 Durable findings -> docs/RESEARCH.md. Next: roadmap lever #7 (suffix-lookup in DFlash mode, PICKLE_DFLASH_LOOKUP,
 cheap) or the second track (b) RAM tier for old KV past 256K; also the test_nvfp4_moe fix.
+
+## Iteration 18 (kept)
+Hypothesis (roadmap lever #7, last cheap one): suffix lookup is OFF in DFlash mode (engine.cpp
+lookup_enabled = Auto||Lookup; speculation.cpp use_lookup likewise), so quote-heavy rounds (SVG/code
+quoting commit 2-6 extra tokens per COMPETITOR-WINS) never get lookup drafts. Enable lookup alongside
+DFlash2 block drafts behind PICKLE_DFLASH_LOOKUP and let decide() compete per round (expected value of
+lookup k drafts vs block k drafts at the block step-latency shape). Risks: lookup proposals pollute the
+shared round stats; greedy output must stay bit-identical (committed = target argmax chain regardless of
+source/width — verify with --greedy --print-token-ids). Also: fix the pre-existing failing
+tests/test_nvfp4_moe (prefill rel RMSE 0.179 vs 6e-2 tolerance, deterministic on main since the iter6/8
+merges; the bench never ran unit tests).
+
+### Iteration 18 result: lever #7 was a no-op waiting to happen; the test fix was the real work — KEPT
+Lever #7 (suffix lookup in DFlash mode): the premise was STALE. Bench and Fast Friend's serve both run
+`--spec auto`, where lookup was already live (use_lookup = Auto||Lookup) and winning rounds — aidator
+probe (PICKLE_SPEC_STATS=2, serve + 2 chat requests): 3 of 64 rounds on a quote task, 1 of 16 on a repeat
+task, mostly narrow widths; PromptLookup's own hit/miss estimates + the long-match prior (kMatchWeight,
+p -> 0.97) are the calibration, so "allow it on long matches" was already the mechanism. What WAS missing:
+explicit `--spec dflash` excluded lookup in both places. Change (commits c092240): engine.cpp
+lookup_enabled and speculation.cpp use_lookup now include DFlash under PICKLE_DFLASH_LOOKUP (default on;
+=0 disables); controller member dflash_lookup_. Under Auto it is a no-op by construction.
+test_nvfp4_moe (commit 6f71bd9): root cause = the fast-prefill gate (17a796f) re-pointed the test — its
+<=35-token chunks run the BF16 path while the oracle still demanded the FP4 reference from `pre_ws.fp4`
+(a capability flag); 0.179 was exactly the bf16-vs-fp4 gap (dec_vs_pre proved it; PICKLE_FAST_PREFILL_MIN=0
+passed). Fix is test-side: fp4_path = pre_ws.fp4 && fast_prefill(T) drives reference/tolerance/label, and
+a new T=2048 case covers the gate boundary + the TM=128 tile path. All 5 tests now pass on aidator (the
+bench never ran ctest — add it to the loop's habits).
+Bench (results/bench-iter18-lookup.json, aidator, vs best-aidator iter15-sel): svg 1267 (-0.1%), codegen
+1034 (-0.2%, target met), longcode 1081, chat 652 (-0.9%), prose 595 (-1.2%), prefill 19981 (+0.1%),
+real 825.3 (best ever, +0.15% vs 824.1), real_chat 706.6 / real_code 836.0 (per-metric bests),
+real_mixed 951.5 (below the 982.9 max, run noise), QA 20/20, code 5/5. Neutral as constructed; KEPT,
+merged to main (bbead57), best-aidator updated to the per-metric max (tag iter18-lookup), pushed.
+Durable findings -> docs/RESEARCH.md (stale roadmap premise: check WHICH config runs the cited code path;
+a kernel env gate silently re-pointed its test).
+Next (iteration 19): levers 1-7 all done. The last kernel lever for the only remaining miss (svg 1268 vs
+1278, all T=8 rounds): moe_down TILE 16->8 — it runs at 0.6 TB/s (45% of the bus) with 128 CTAs on 170 SMs
+(the step is latency/launch-bound, 620 GB/s of 1.79 TB/s); TILE 16->8 doubles the CTAs, expected -120..150
+us on the T=8 step, risk med (FP32 partial combine; check bit-exactness vs the TILE=16 kernel first).
+Fallbacks: moe_shared width-8 FP8 GEMV shape (-60..110 us serialized, aux stream), or second track (b) the
+RAM tier for old KV past 256K.
