@@ -214,11 +214,6 @@ __global__ __launch_bounds__(kScoreWarps * 32) void indexer_score_kernel(
     pdl_wait();
     q_idx                = pdl_coherent(q_idx);
     block_keys           = pdl_coherent(block_keys);
-    if (blockIdx.y == 0 && positions[0] == 0 && blockIdx.x == 0 && threadIdx.x == 0) {
-        const __nv_bfloat16* q3 = q_idx + static_cast<int64_t>(3) * qsa::kIdxHeads * qsa::kIdxDim;
-        const __nv_bfloat16* k166 = block_keys + static_cast<int64_t>(166) * qsa::kIdxDim;
-        std::printf("QW_SEL_HEAD_IN q3_0 %f k166_0 %f\n", (float)q3[0], (float)k166[0]);
-    }
     const int thread     = static_cast<int>(threadIdx.x);
     const int warp       = thread >> 5;
     const int lane       = thread & 31;
@@ -306,7 +301,6 @@ __global__ __launch_bounds__(kScoreWarps * 32) void indexer_score_kernel(
                                 float* dst = scores + static_cast<std::int64_t>(t1) * ld + block;
                                 dst[0] = __fdiv_rn(v[2], kScoreDivisor);
                                 if (two) dst[1] = __fdiv_rn(v[3], kScoreDivisor);
-                                if (t1 == 3 && block == 166) std::printf("QW_SEL_WRITE dst %p ld %d val %f READBACK %f\n", (void*)dst, ld, v[2] / kScoreDivisor, dst[0]);
                             }
                         }
                     }
@@ -562,12 +556,14 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
         atomicAdd(&prof_buf[candidates < qsa::kTopBlocks ? 10 : 11], 1ULL);
     }
     if (!force_fb && candidates >= qsa::kTopBlocks && !overflow && nb <= kBitmapWords * 32) {
-        // Every warp histograms every candidate; the iteration count is the same on every lane
-        // (the radix visit's ballot/match_any need that).
+        // Bound the visit by the real candidate count: `candidates` comes from shared memory, so
+        // every thread runs the same number of iterations (the radix visit's ballot/match_any
+        // collectives need that). At shallow depths the candidate set is ~2x512, so this is 1-3
+        // iterations instead of the fixed 8 over all kCandidates slots.
         const RadixResult r = radix_select(
             qsa::kTopBlocks,
             [&](auto&& fn) {
-                for (int base = 0; base < kCandidates; base += kSelectThreads) {
+                for (int base = 0; base < candidates; base += kSelectThreads) {
                     const int i = base + thread;
                     fn(i < candidates ? sh.cand_key[i] : 0u, i < candidates);
                 }
@@ -585,7 +581,10 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
                 }
             }
         }
-        for (int i = thread; i < kBitmapWords; i += kSelectThreads) sh.bitmap[i] = 0u;
+        // Bits are only ever set for block ids < nb, so only the first (nb+31)/32 words are used:
+        // clearing and emitting the whole 8192-word bitmap was fixed cost at every depth.
+        const int words_needed = (nb + 31) / 32;
+        for (int i = thread; i < words_needed; i += kSelectThreads) sh.bitmap[i] = 0u;
         __syncthreads();
         for (int c = thread; c < candidates; c += kSelectThreads) {
             const std::uint32_t key = sh.cand_key[c] & r.mask;
@@ -616,13 +615,14 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
             dbg[6] = r.want; dbg[7] = r.bucket;
         }
         __syncthreads();
-        // Ascending emission: thread t owns bitmap words [4t, 4t + 4); an exclusive scan of the
-        // per-thread bit counts gives each thread its first output slot.
+        // Ascending emission: thread t owns bitmap words [16t, 16t + 16); an exclusive scan of the
+        // per-thread bit counts gives each thread its first output slot. Threads beyond
+        // words_needed own nothing and contribute zero bits to the scan.
         constexpr int kWordsPerThread = kBitmapWords / kSelectThreads;
+        const int my_words = min(kWordsPerThread, max(0, words_needed - thread * kWordsPerThread));
         unsigned words[kWordsPerThread];
         int bits = 0;
-#pragma unroll
-        for (int k = 0; k < kWordsPerThread; ++k) {
+        for (int k = 0; k < my_words; ++k) {
             words[k] = sh.bitmap[thread * kWordsPerThread + k];
             bits += __popc(words[k]);
         }
@@ -636,8 +636,7 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
         __syncthreads();
         int slot = inclusive - bits;
         for (int w = 0; w < warp; ++w) slot += sh.warp_count[w];
-#pragma unroll
-        for (int k = 0; k < kWordsPerThread; ++k) {
+        for (int k = 0; k < my_words; ++k) {
             unsigned word = words[k];
             while (word != 0u) {
                 const int b = __ffs(word) - 1;

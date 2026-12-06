@@ -49,6 +49,9 @@ svg 1206, codegen 1022, longcode 1056, chat 655, prose 592, prefill 20085, QA 20
    The real long-context limit: scoring costs 2.6->4.5 us per 1K tokens (~8 ms/step at 1M). Fix the
    fallback above 65536 blocks. Verify QW_SEL_DUMP byte-identical at pos 60K/250K/500K. Matters because
    live conversations already run ~125-133K-token prompts.
+   **DONE + KEPT (iter14+15, branch iter14-sel-exact): select -58% @250K, -10% @60K, T=8 verify step -20%
+   @500K; prefill records bit-identical, verify within non-determinism; longcode regression (-6%) fixed to
+   -0.7%; real flat (824.1 vs 824.5); merged, best-aidator tag iter15-sel.**
 6. **Cache-miss TTFT / resume (medium, CPU-only, exact).** Branch `iter14-resume`. Fix the re-tokenise
    mismatch so a turn resumes at the generation end instead of re-prefilling the whole answer.
 7. **Suffix-lookup in DFlash mode (cheap, only if the night has time).** Branch `iter15-lookup`,

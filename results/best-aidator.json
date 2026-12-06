@@ -1,15 +1,15 @@
 {
  "qa": 20,
  "code": 5,
- "svg": 1266,
- "codegen": 1033,
- "longcode": 1091,
- "chat": 650,
- "prose": 593,
- "prefill": 20120,
- "real": 824.5,
- "real_chat": 706.0,
- "real_code": 835.0,
- "real_mixed": 950.7,
- "tag": "iter13-roundconf"
+ "svg": 1268,
+ "codegen": 1036,
+ "longcode": 1084,
+ "chat": 658,
+ "prose": 602,
+ "prefill": 19955,
+ "real": 824.1,
+ "real_chat": 705.6,
+ "real_code": 834.8,
+ "real_mixed": 982.9,
+ "tag": "iter15-sel"
 }

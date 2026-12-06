@@ -567,3 +567,56 @@ non-determinism, so the open item is the longcode regression — if it is the in
 overlap, recover the split's speed without breaking prefill parity (e.g. size the score workspace to
 `tokens` rows instead of min(tokens, kQueryChunk), so score and select need not interleave). The depth
 speedup (select -58%) is worth keeping.
+
+## Iteration 15 (kept)
+Hypothesis: the iter14 longcode/prefill regression (~6% longcode, -2.5% prefill vs best) is NOT the depth
+work (bench contexts are <256K, fallback never fires) but something the new select made slower at SHALLOW
+depth, or the per-subchunk interleave serialization losing score/select overlap on long prefills. Two
+candidate causes: (a) interleave fix serializes score+select per subchunk (no PDL overlap); (b) the
+8192-word bitmap / shared-atomic candidate machinery costs more than the old 2048-word per-warp path at
+small nb. Method: profile idx_score/idx_select at pos 60000 on aidator, baseline (main) vs HEAD, find the
+shallow-depth cost delta; fix it (likely: size the score workspace to `tokens` rows so the split keeps
+parity AND overlap; and/or keep the cheap path for small nb). Keep rule unchanged: QW_SEL_DUMP parity at
+60K/250K/500K, real flat-or-better, longcode back within 3% of best -> merge.
+
+### Iteration 15 result: the regression was fixed-cost at shallow depth — bounded-work select, KEPT
+Cause found: HEAD's score_topk already interleaved exactly like the baseline (no overlap loss — (a) was
+wrong). The regression was fixed costs the new common path pays at EVERY depth, worst at shallow depths
+(the bench's regime: longcode ~4K context -> nb~1000-1500, well above kTopBlocks=512 but far under 256K):
+the radix visit walked all 4096 candidate slots (8 ballot iterations per thread regardless of the ~512-1260
+real candidates), the bitmap clear stored 16 words/thread (baseline 4), and the emission scan walked 16
+words/thread (baseline 4). Fix (indexer.cu, all three bounded by real work):
+- radix visit `base < candidates` (candidates is a shared read -> uniform iteration count, collectives safe);
+- bitmap clear only the first (nb+31)/32 words (bits are only ever set for block ids < nb);
+- emission: each thread walks only `my_words = clamp(words_needed - thread*16, 0, 16)` words;
+- removed the two ungated debug printfs from the score kernel (QW_SEL_HEAD_IN / QW_SEL_WRITE).
+
+Profiler (aidator, qwengine-profile --ctx 524288 --kv4): select x10 layers 60K 168.0 us vs baseline 186.3
+(-9.8%); 250K ~215 vs baseline 770.2 and iter14's 209 (depth win kept, within noise of it); score unchanged
+(98.3 vs 97.8 @60K). pos 4000 (the longcode regime): select 145.6 us.
+Parity (QW_SEL_DUMP_ALL, CLI --no-cuda-graph, wl/a.json ~190K tokens, base=main+dump vs fix, two runs each):
+prefill records 0-469 BIT-IDENTICAL in every pair; decode/verify diffs base-vs-fix = 880 vs same-build
+self-noise 1070-1080 -> divergence is the known pipeline non-determinism, not the fix (iter14's call holds).
+Bench (aidator, results/bench-iter15-sel2.json / -sel2b.json, two runs):
+| metric | best (iter13) | it15 r1 | it15 r2 |
+| QA / code | 20/5 | 20/5 | 20/5 |
+| svg | 1266 | 1265 | **1268** |
+| codegen | 1033 | 1035 | **1036** |
+| longcode | 1091 | 1082 | 1084 |
+| chat | 650 | 658 | 658 |
+| prose | 593 | 601 | 602 |
+| prefill | 20120 | 19955 | 19935 |
+| real | 824.5 | 793.8 | **824.1** |
+| real_chat/code/mixed | 706/835/951 | 648/785/983 | 706/835/950 |
+Run 1's real 793.8 is run noise (same-build spread measured 787-824 in iter14); run 2 confirms real flat
+(824.1 vs 824.5). The longcode regression is FIXED: -6% -> -0.7% (1082/1084 vs 1091, reproduced). Prefill
+-2.5% -> -0.9%. No greedy metric >1.5% off best; QA 20/20, code 5/5.
+VERDICT: KEPT (second-track keep rule: selections bit-identical at prefill, verify within non-determinism,
+no greedy metric >3% worse — all hold). Merged to main. The prize is depth: select -58% @250K, -10% @60K,
+T=8 verify step -20% @500K (iter14) — the bench never runs >256K, so it shows as "no regression + small
+shallow wins" only. best-aidator.json updated to the per-metric max of the two kept-build runs (tag
+iter15-sel).
+Durable finding -> docs/RESEARCH.md.
+Next: lever #6 (roadmap) — cache-miss TTFT / resume: fix the re-tokenise mismatch so a turn resumes at
+the generation end instead of re-prefilling the whole answer (CPU-only, exact). Or second track (b): the
+RAM tier for old KV past 256K, now that the selector is kept.

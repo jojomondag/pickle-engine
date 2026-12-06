@@ -331,3 +331,32 @@ common selection equals the fallback's at the boundary) before merging. And: a s
 across subchunks forces producer and consumer to interleave, not pipeline.
 
 Status: WIP on iter14-sel-exact (89f88b9), not merged (real -2..-4.4%, longcode -5.3%).
+
+## QSA select at shallow depth: bound every loop by the real work (2026-12-06, iteration 15)
+
+The iter14 regression (longcode -6%, prefill -2.5%) was NOT the interleave fix (score_topk already
+interleaved exactly like the baseline — no PDL-overlap loss) and NOT the atomics. It was fixed cost the
+new common path pays at EVERY depth, proportionally worst at shallow depth (the bench's regime: longcode
+~4K context -> nb~1000-1500, above kTopBlocks=512 but far under 256K):
+
+- the radix visit walked all kCandidates=4096 slots — 8 ballot iterations per thread no matter whether the
+  candidate set was ~512 or 4096. Bound: `base < candidates`. `candidates` is read from shared memory, so
+  every thread still runs the same iteration count (the ballot/match_any collectives need exactly that).
+  Padding slots carry valid=false, so the histogram is unchanged.
+- the bitmap clear wrote all 8192 words (16 stores/thread; the baseline's 2048-word bitmap cost 4). Bits are
+  only ever set for block ids < nb -> clear only the first (nb+31)/32 words.
+- the emission scan walked 16 words/thread (baseline 4). Same bound: each thread walks
+  clamp(words_needed - thread*16, 0, 16) words; threads beyond words_needed contribute zero bits to the
+  warp scan, which is unaffected.
+
+Measured (aidator): select x10 @60K 168.0 us vs baseline 186.3 (-9.8%), @250K ~215 vs 770.2 (iter14's 209,
+within noise); bench longcode -6% -> -0.7% (1082/1084 vs 1091, two runs), prefill -2.5% -> -0.9%, real flat
+(824.1 vs 824.5; run 1's 793.8 is the known ~4% same-build spread). Parity: prefill records bit-identical,
+decode/verify diffs 880 vs 1070-1080 same-build self-noise. KEPT, merged.
+
+Lesson: when a kernel grows a bigger workspace (bitmap 2048->8192 words), every loop over that workspace
+becomes fixed cost at shallow depth — bound each loop by the depth-proportional bound (nb, candidates)
+before blaming the structural changes. The uniformity requirement ("same iteration count on every lane")
+is satisfiable from shared-memory scalars: candidates, words_needed are uniform by construction.
+
+Status: KEPT, merged to main (branch iter14-sel-exact). best-aidator tag iter15-sel.
