@@ -13,8 +13,12 @@ bench's server flags, and checks:
   4. ABBA order, one server at a time (the fake refuses to start while another fake is alive),
      no server left alive after a normal exit or after SIGTERM to the harness mid-run.
   5. Unit checks of run_order / bootstrap / verdict.
+  6. Clustered noise (a path flip moves a whole server run, ~3 %): simulated A/A with per-run offsets
+     gives WIN/LOSS in at most ~5 % of trials (cluster bootstrap), a real +5 % is still found,
+     flipped runs are counted per side; end to end with a fake that flips per process.
+  7. Started under a parent `flock` on its own lock file: runs under it, does not hang.
 """
-import glob, importlib.util, json, os, signal, subprocess, sys, tempfile, time
+import glob, importlib.util, json, math, os, random, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AB = os.path.join(HERE, "ab-real.py")
@@ -40,6 +44,10 @@ speed = float(os.environ.get("FAKE_SPEED", "20000"))     # tok/s
 noise = float(os.environ.get("FAKE_NOISE", "0.03"))      # per-request random noise (sd of log)
 pathsd = float(os.environ.get("FAKE_PATH_SD", "0.08"))   # per-(prompt,seed) path speed spread
 salt = os.environ.get("FAKE_PATH_SALT", "")
+# a per-SERVER path flip, as on the real engine: with prob FAKE_FLIP_P this process samples its own paths
+# (all requests) and runs FAKE_FLIP_GAIN faster
+if random.Random().random() < float(os.environ.get("FAKE_FLIP_P", "0")):
+    salt += f"flip{os.getpid()}"; speed *= float(os.environ.get("FAKE_FLIP_GAIN", "1.03"))
 ntok = int(os.environ.get("FAKE_TOKENS", "120"))
 time.sleep(float(os.environ.get("FAKE_LOAD_S", "0.3")))
 rng = random.Random()
@@ -209,6 +217,56 @@ def main():
     pids = [int(os.path.basename(f)[:-4]) for f in glob.glob(os.path.join(piddir, "*.pid"))]
     check(p.returncode != 0 and "did not load" in p.stderr, f"start timeout reported ({time.time() - t0:.1f}s)")
     check(bool(pids) and not any(alive(x) for x in pids), "hung server killed")
+
+    print("\n6. clustered noise: per-run offsets must not fake a WIN/LOSS")
+    def synth(rng, mode, delta=0.0, rounds=4, nseed=8):
+        prompts = ["chat", "code", "mixed"]; seeds = list(range(1, nseed + 1)); recs = []
+        base = {(k, s): 800 * math.exp(0.08 * rng.gauss(0, 1)) for k in prompts for s in seeds}
+        for i, side in enumerate(ab.run_order(rounds)):
+            if mode == "gauss":
+                off, flip = math.exp(0.03 * rng.gauss(0, 1)), False
+            else:                                   # the aidator picture: ~1/3 of servers flip, +3 %
+                flip = rng.random() < 0.35; off = 1.03 if flip else 1.0
+            for s in seeds:
+                for k in prompts:
+                    v = base[(k, s)] * off * math.exp(0.003 * rng.gauss(0, 1)) * (1 + delta if side == "B" else 1)
+                    recs.append(dict(side=side, run=i, prompt=k, seed=s, decode=v, tokens=1500, draft_n=0, draft_acc=0,
+                                     path=(f"f{i}" if flip else "c") + k + str(s)))
+        return recs, prompts, seeds
+    rng = random.Random(7)
+    for mode in ("flip", "gauss"):
+        n = 200; bad = 0
+        for _ in range(n):
+            r, pr, sd = synth(rng, mode)
+            bad += ab.summarize(r, pr, sd, n_boot=300)[0]["verdict"] != "NO"
+        check(bad / n <= 0.08, f"A/A with per-run offsets ({mode}, 3 %): WIN/LOSS in {100 * bad / n:.1f}% of {n} (<= ~5 %)")
+    n = 60; win = 0
+    for _ in range(n):
+        r, pr, sd = synth(rng, "flip", delta=0.05)
+        win += ab.summarize(r, pr, sd, n_boot=300)[0]["verdict"] == "WIN"
+    check(win / n >= 0.9, f"real +5 % under flip noise still WIN in {100 * win / n:.0f}% of {n}")
+    r, pr, sd = synth(random.Random(1), "flip")
+    want = {"A": sorted({x["run"] for x in r if x["side"] == "A" and x["path"].startswith("f")}),
+            "B": sorted({x["run"] for x in r if x["side"] == "B" and x["path"].startswith("f")})}
+    check(ab.flipped_runs(r) == want, f"flipped_runs counts the flipped servers per side ({want})")
+    p, res, piddir = run_ab(tmp, "aaflip", [], base_port + 5, env_a=["FAKE_FLIP_P=0.4", "FAKE_PATH_SD=0.08"],
+                            env_b=["FAKE_FLIP_P=0.4", "FAKE_PATH_SD=0.08"], seeds=8)
+    s = res.get("summary", {})
+    check(p.returncode == 0 and "runs flipped off the canonical token path" in p.stdout, "report prints flipped runs per side")
+    check(s.get("verdict") == "NO", f"fake A/A with per-server flips: NO DIFFERENCE ({s.get('verdict_line')})")
+    check(no_survivors(piddir), "no server alive after exit")
+
+    print("\n7. started under a parent flock on its own lock file: no self-deadlock")
+    lockf = os.path.join(tmp, "gpu.lock"); open(lockf, "w").close()
+    piddir = os.path.join(tmp, "lk"); os.makedirs(piddir)
+    try:
+        p = subprocess.run(["flock", lockf, sys.executable, AB, "--a", fake, "--b", fake, "--rounds", "1", "--seeds", "1",
+                            "--tag", "lk", "--port", str(base_port + 6), "--lock-file", lockf, "--allow-live",
+                            "--no-gpu-tools", "--out-dir", tmp, "--settle", "0", "--bootstrap", "200"],
+                           capture_output=True, text=True, env=dict(os.environ, FAKE_PIDDIR=piddir), timeout=60)
+        check(p.returncode == 0 and "held by my parent" in p.stdout, f"runs under the parent's lock (rc {p.returncode})")
+    except subprocess.TimeoutExpired:
+        check(False, "hung waiting for its own parent's lock")
 
     print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED'}  (artifacts in {tmp})")
     return 1 if FAILS else 0
