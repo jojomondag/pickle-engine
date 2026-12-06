@@ -24,6 +24,39 @@ if [[ "$main" == "$cur" ]]; then
   exit 0
 fi
 
+# A main commit that already failed the answer check below is not tried again.
+bad_file="$repo/results/release-rejected.txt"
+if grep -qsx "$main" "$bad_file"; then
+  echo "main $main was REJECTED by the answer check before (see $bad_file) — keeping $cur."
+  echo "Fix main (the engine wrote garbage with it), then release again."
+  exit 1
+fi
+
+# The running engine must still ANSWER, not only start. On 2026-12-06 a merged speed lever made every
+# reply garbage while /health and the speed numbers were fine. Three small questions, thinking on, real
+# sampling: all three must hold their answer.
+answers_ok() {
+  local q want out
+  while IFS='|' read -r q want; do
+    out=$(curl -s -m 120 http://127.0.0.1:8090/v1/chat/completions -H 'Content-Type: application/json' \
+      -d "{\"model\":\"qwen4-35b-a3b\",\"max_tokens\":1500,\"messages\":[{\"role\":\"user\",\"content\":\"$q\"}]}" \
+      | python3 -c 'import sys,json; print(json.load(sys.stdin)["choices"][0]["message"].get("content") or "")' 2>/dev/null || true)
+    [[ "$out" == *"$want"* ]] || { echo "  answer check FAILED: '$q' -> '${out:0:80}'"; return 1; }
+  done <<'QS'
+What is 17*23? Reply with only the number.|391
+What is the capital of France? One word.|Paris
+Write a Python function add(a, b) that returns their sum. Code only.|return a + b
+QS
+}
+restart_engine() {
+  "$HOME/.local/bin/basalt-serve" stop  >/dev/null 2>&1 || true
+  "$HOME/.local/bin/basalt-serve" start >/dev/null 2>&1 || true
+  for _ in $(seq 90); do
+    curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null 2>&1 && break
+    sleep 1
+  done
+}
+
 echo "release $cur -> main $main"
 if [[ $dry == 1 ]]; then
   echo "  (dry-run) would: checkout $main in $rel, rebuild, restart :8090"
@@ -41,12 +74,20 @@ if ! (cd "$rel" && cmake --build build -j 16 >> "$log" 2>&1); then
 fi
 
 # 3. restart :8090 so Fast Friend runs the new engine
-"$HOME/.local/bin/basalt-serve" stop  >/dev/null 2>&1 || true
-"$HOME/.local/bin/basalt-serve" start >/dev/null 2>&1 || true
-for _ in $(seq 90); do
-  curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null 2>&1 && break
-  sleep 1
-done
+restart_engine
+
+# 4. the new engine must answer; if not, put the old one back and remember the commit
+if ! answers_ok; then
+  echo "$main" >> "$bad_file"
+  echo "  main $main writes wrong answers — ROLLING BACK to $cur"
+  if [[ "$cur" != none ]]; then
+    git -C "$rel" checkout -q "$cur"
+    (cd "$rel" && cmake --build build -j 16 >> "$log" 2>&1) || echo "  rollback build failed; see $log"
+    restart_engine
+    answers_ok && echo "  rolled back: :8090 serves $cur again" || echo "  the old engine fails the check too — look at once"
+  fi
+  exit 1
+fi
 
 new="$(git -C "$rel" rev-parse --short HEAD)"
 if curl -fs -m 3 http://127.0.0.1:8090/v1/models >/dev/null 2>&1; then

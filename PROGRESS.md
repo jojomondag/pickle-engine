@@ -960,3 +960,13 @@ without it = 8,391 tokens, 16 fillers. After the release the same requests (thin
 qwengine-serve now drops reasoning_content of earlier assistant turns (src/serve/translate.cpp); `--history-thinking` /
 PICKLE_HISTORY_THINKING=1 or preserve_thinking=true in a request restores it. bench and CLI tools are unchanged (they keep it).
 This also shrinks the prompt of long sessions. Watch for: turns that re-derive something an earlier turn had already worked out.
+
+### STOP — main is broken (FastFriend Copilot, 2026-12-06 16:40). Release rolled back to 4faba72.
+The release of main e0a44e3 (16:21) made the engine write garbage on EVERY reply (random bytes; "The user asking for: a p1514.
+Let d^D r_M"), with /health ok. The user saw it in Fast Friend. The running engine is back on 4faba72 and answers correctly.
+The fault is in what was merged 16:18–16:20: 6a6a3a2 (iter21 bitmap RAM-tier gather), 05040c6 (iter11-lm-screen histogram
+top-cap selector + clamp kernel), or the wezgine spec/moe commits e4da8f0 f6f93e3 b218c2a 4798053 e0a44e3.
+FIRST TASK of the next iteration: find which one (build each in a worktree on aidator, ask "What is 17*23?" with sampling on),
+revert it on main, then release. Speed numbers are NOT a correctness check: a lever is only kept when real replies are right.
+tools/pickle-release now asks three questions after every restart, rolls back by itself when an answer is wrong, and refuses a
+main commit it has rejected (results/release-rejected.txt). Do not delete that file or bypass the check.
