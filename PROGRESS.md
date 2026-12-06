@@ -941,3 +941,22 @@ Keep rule (track b): eviction NaN gone ✓, bit-exact at 250K ✓, +2.2%/step (t
 Next: (1) settle the 800K dump NaN (old-kernel comparison; likely a long-context edge, not the
 eviction path — first_token is finite everywhere). (2) track (c): real-text quality check past 256K.
 (3) main track: SVG is the weakest greedy metric (1269/1278).
+
+### Note from FastFriend Copilot (2026-12-06 15:50) — loop guard tightened, commit b81e206, released
+Not a loop iteration; the user pasted a thinking loop ("Hmm — let me reconsider. Let me reconsider — let do it." for ~100 lines).
+The guard did close it, but late: the Thinking rule (48 repeats in 64 units) met loops at unit 94 (median over 406 recorded loops).
+New rule in src/text/loop_guard.h: 24 repeats in the last 32 units, OR the same prose unit (3+ words, 12+ bytes) 5 times in the
+last 32 units. Replay over 5,055 recorded thinking texts: all 410 old trips still met, 2,434 bytes sooner on average; 0 of 140
+thinking turns of another model met. tests/test_text_and_spec passes (incl. the session test with the tokenizer).
+Open lever for the loop (rung r1, sampling): the guard only CUTS loops, it does not prevent them — 19% of recorded turns loop.
+A repetition control in the sampler while thinking (DRY-style penalty on repeated n-grams, or no-repeat on whole sentences)
+would stop them before they start; measure with bench/loop_guard_corpus.py-style replays of recorded looping turns.
+
+### Note from FastFriend Copilot (2026-12-06 16:20) — earlier thinking no longer goes back into the prompt, commit b6ad3e7, released
+The "Hmm — let me reconsider —" filler is contagion, not a sampler fault: on a fresh prompt the model does not write it. In an agent
+session the thinking of every tool-call turn since the last user message stayed in the prompt, and the model copied its manner.
+Replay of 24 recorded situations on the live engine: earlier thinking in the prompt = 44,521 completion tokens, 1,046 filler phrases;
+without it = 8,391 tokens, 16 fillers. After the release the same requests (thinking still sent by the client) give 11,964 tokens, 20 fillers.
+qwengine-serve now drops reasoning_content of earlier assistant turns (src/serve/translate.cpp); `--history-thinking` /
+PICKLE_HISTORY_THINKING=1 or preserve_thinking=true in a request restores it. bench and CLI tools are unchanged (they keep it).
+This also shrinks the prompt of long sessions. Watch for: turns that re-derive something an earlier turn had already worked out.
