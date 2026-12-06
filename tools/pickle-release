@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# pickle-release — the living engine updates ITSELF.
+#
+# When the Ralph loop keeps a lever (merges to main), this brings the RUNNING engine
+# (Fast Friend's brain, qwengine-serve on :8090, served from ~/Work/pickle-engine-release)
+# up to the new main: check out main's commit, rebuild, restart :8090. Fast Friend then
+# continues on the improved engine instead of a stale one.
+#
+# Idempotent: a no-op when the release is already at main. Safe to call any time.
+#   tools/pickle-release            # update to main
+#   tools/pickle-release --dry-run  # show what would happen
+set -euo pipefail
+repo="$HOME/Work/pickle-engine"
+rel="$HOME/Work/pickle-engine-release"
+log="$repo/results/release-build.log"
+dry=0; [[ "${1:-}" == "--dry-run" ]] && dry=1
+
+cd "$repo"
+main="$(git rev-parse main)"
+cur="$(git -C "$rel" rev-parse HEAD 2>/dev/null || echo none)"
+
+if [[ "$main" == "$cur" ]]; then
+  echo "release already at main ($cur) — nothing to do"
+  exit 0
+fi
+
+echo "release $cur -> main $main"
+if [[ $dry == 1 ]]; then
+  echo "  (dry-run) would: checkout $main in $rel, rebuild, restart :8090"
+  exit 0
+fi
+
+# 1. check out main's commit (detached — the main repo holds the `main` branch)
+git -C "$rel" checkout -q "$main"
+
+# 2. rebuild the release engine (log to results/release-build.log)
+if ! (cd "$rel" && cmake --build build -j 16 >> "$log" 2>&1); then
+  echo "  BUILD FAILED — keeping the old engine running; see $log"
+  tail -5 "$log"
+  exit 1
+fi
+
+# 3. restart :8090 so Fast Friend runs the new engine
+"$HOME/.local/bin/basalt-serve" stop  >/dev/null 2>&1 || true
+"$HOME/.local/bin/basalt-serve" start >/dev/null 2>&1 || true
+for _ in $(seq 90); do
+  curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null 2>&1 && break
+  sleep 1
+done
+
+new="$(git -C "$rel" rev-parse --short HEAD)"
+if curl -fs -m 3 http://127.0.0.1:8090/v1/models >/dev/null 2>&1; then
+  echo "released: :8090 now serving $new (was $cur)"
+else
+  echo "released build $new but :8090 did not come back — check $log"
+  exit 1
+fi

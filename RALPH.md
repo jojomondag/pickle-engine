@@ -25,7 +25,10 @@ Each iteration:
    RTX 5090 (ssh aidator1), and compares with results/best-aidator.json; if aidator is unreachable it runs here and
    compares with results/best.json. Compare numbers only within one machine.
 4. Keep it only if quality holds and the target metric improves without making another metric >3% worse:
-   merge to main, update that machine's best file (copy the new numbers), commit, `git push`. Otherwise drop the branch.
+   merge to main, update that machine's best file (copy the new numbers), commit, `git push`, then run
+   `tools/pickle-release` so the RUNNING engine (Fast Friend on :8090, served from ~/Work/pickle-engine-release)
+   updates to the new main, rebuilds and restarts — **the engine updates itself** and continues on the improved
+   build. Otherwise drop the branch.
 5. Append to PROGRESS.md: hypothesis, change, numbers before/after, kept or dropped, and the next idea.
    Also record the lever's **action-ladder rung** (r0–r6, from docs/LIVING-ARCHITECTURE.md §8) and the
    **pickle-identity** before/after (`tools/pickle-identity`), plus the **gate** results (KL/argmax/PPL/termination)
