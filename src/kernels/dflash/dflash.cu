@@ -538,17 +538,30 @@ __launch_bounds__(256) __global__
         if (active_q) {
             const int tk_begin = max(0, my_lo - p0);
             const int tk_end   = min(count, my_hi - p0 + 1);
-            for (int tk = tk_begin; tk < tk_end; ++tk) {
+            // The 16 key dot products (and their warp reductions) are independent of the running
+            // softmax state, so they are issued together first; the online update then walks the
+            // keys in the same order with the same arithmetic as the one-key-at-a-time loop.
+            float dd0[kAttnTileKeys], dd1[kAttnTileKeys];
+#pragma unroll
+            for (int tk = 0; tk < kAttnTileKeys; ++tk) {
                 const uint2 kv_raw = *reinterpret_cast<const uint2*>(&s_k[tk][lane * 4]);
                 const float2 kf0 =
                     __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.x));
                 const float2 kf1 =
                     __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.y));
-                float d0 = fmaf(qr00, kf0.x, fmaf(qr01, kf0.y, fmaf(qr02, kf1.x, qr03 * kf1.y)));
-                float d1 = fmaf(qr10, kf0.x, fmaf(qr11, kf0.y, fmaf(qr12, kf1.x, qr13 * kf1.y)));
-                d0       = df_warp_sum(d0);
-                d1       = df_warp_sum(d1);
-
+                dd0[tk] = fmaf(qr00, kf0.x, fmaf(qr01, kf0.y, fmaf(qr02, kf1.x, qr03 * kf1.y)));
+                dd1[tk] = fmaf(qr10, kf0.x, fmaf(qr11, kf0.y, fmaf(qr12, kf1.x, qr13 * kf1.y)));
+            }
+#pragma unroll
+            for (int tk = 0; tk < kAttnTileKeys; ++tk) {
+                dd0[tk] = df_warp_sum(dd0[tk]);
+                dd1[tk] = df_warp_sum(dd1[tk]);
+            }
+#pragma unroll
+            for (int tk = 0; tk < kAttnTileKeys; ++tk) {
+                if (tk < tk_begin || tk >= tk_end) continue;
+                const float d0     = dd0[tk];
+                const float d1     = dd1[tk];
                 const float m0_new = fmaxf(m0, d0);
                 const float a0     = (m0 == -INFINITY) ? 0.0f : __expf(m0 - m0_new);
                 const float w0     = __expf(d0 - m0_new);
