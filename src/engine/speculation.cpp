@@ -70,7 +70,7 @@ SpeculationController::SpeculationController(SpeculationMode mode, int max_mtp, 
   // measured tokens per step millisecond per (source, confidence bucket, width) instead of by the
   // analytic acceptance/latency model alone. The model stays the prior of every cell.
   if (const char* y = std::getenv("PICKLE_SPEC_YIELD"); y && *y && std::atoi(y) != 0) {
-    yield_enabled_ = false;
+    yield_enabled_ = true;
   }
   // Wezgine's calibrated confidence scaling (PICKLE_CONF_GAMMA, default 1.25 = wezgine 2333144;
   // 0 = off = the linear iter13 behaviour). Aidator A/B (iter22): gamma 1.25 real 859.2 vs 837.9
