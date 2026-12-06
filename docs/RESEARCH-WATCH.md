@@ -75,7 +75,7 @@ engine). The engine tests/implements these as levers:
 
 Order matters; the loop works it top-down, but a benchmark finding outranks the queue.
 
-1. **Parallel 16-cand DFlash2 selector + splice thresholds** (wezgine lever 4) — highest
+1. ~~Parallel 16-cand selector~~ — **settled iter22/23** (auto: parallel when greedy, serial under sampling; gamma 1.25 kept). Was: (wezgine lever 4) — highest
    expected value: stacks on the iter13 confidence controller, targets SVG/codegen acceptance.
 2. **MinBlocksPerSm=8 shapes** (wezgine lever 5) — retest vs iter9's step-time cliff fix.
 3. ~~YieldTable / SpecWidthPolicy (SEIS spec policy)~~ — **implemented**: the controller's

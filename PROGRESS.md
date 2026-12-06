@@ -1281,7 +1281,7 @@ re-polling one command several times a second. Its job may still be on aidator a
 `python3 -u bench/longqa.py` with qwengine-serve --ctx 524288, last seen decoding at 0.4 tok/s inside
 `indexer_score_topk` (results/longqa-on-ctx524288.log there). Read that as a finding, then decide to wait or kill it.)
 
-## Iteration 27 (second run: Fable 5.2 orchestrator + Opus 5.5 workers) (in progress)
+## Iteration 27 (second run: Fable 5.2 orchestrator + Opus 5.5 workers) (cut short by the loop restart)
 Plan: (1) track (c) — the first real run of bench/longqa.py (Fast Friend's, 22:29) STALLED: tier ON, ctx 524288,
 one 400,148-token prompt, 21+ min in the first request, CPU 100 %, GPU 120 W (idle), stats "prefill 2310 tok/s".
 That is a finding: prefill past the hot window is host-bound with the RAM tier on. Root-cause it, then run a
@@ -1293,3 +1293,21 @@ selector + splice thresholds) and 2 (MinBlocksPerSm=8 shapes), each on its own b
 - bench/pickle-bench: the best-file merge was a full replacement whenever quality held (the "may LOWER" branch),
   not the per-metric max its comment and iter24 claim. Fixed: speed metrics = max from quality-holding runs,
   qa/code = latest. results/best.json restored to the max of the committed best and Track B's desktop-1206-2225.
+
+## Iteration 28 (in progress)
+State at start (22:50): aidator's GPU is STILL held by Fast Friend's stalled `bench/longqa.py` (pids 1680263 /
+1680947, 24 min in request 3 = the 400,148-token prompt, tier ON, ctx 524288; server at 100 % CPU, GPU 120 W,
+last stats line "prefill 2310 tok/s decode 0.4 tok/s"). `kill` over ssh was refused by the session's permission
+layer a third time (not worked around); ptrace there is not permitted either. So aidator is unusable until the
+user kills that job; this iteration runs on the desktop GPU only (numbers compared within the desktop only, and
+no lever can be KEPT this iteration: the keep rule needs an aidator win).
+Plan (3 Opus workers, each in its own worktree):
+- W1 (desktop GPU): track (c) — reproduce the tier-ON prefill stall scaled down (small hot window), root-cause,
+  fix, then a recall depth ladder with hard timeouts.
+- W2 (no GPU): the real-settings bench has a same-build noise floor of 742-859 on aidator (iter24), wider than any
+  lever we test. Build a paired, interleaved A/B harness (bench/ab-real.py) that gives a delta with a confidence
+  interval.
+- W3 (no GPU): research-watch queue item 2 — MinBlocksPerSm=8 isolated: a branch with ONLY that reverted, built,
+  ready for the paired A/B.
+Queue item 1 (parallel 16-cand selector) is already settled by iter22/23 (auto selector, parallel only when
+greedy); marked in RESEARCH-WATCH.md.
