@@ -13,10 +13,16 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
+#include <list>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
 
 namespace qwengine::text {
@@ -28,6 +34,87 @@ using Clock = std::chrono::steady_clock;
 constexpr std::string_view kThinkClose = "</think>";
 static_assert(kThinkingControl.ends_with(kCanonicalReasoningCloseSerialization));
 constexpr std::size_t kMaxResourceBytes = 64ULL << 20;
+
+// ---- incremental prompt preparation (PICKLE_PREP_INCREMENTAL, default on) --------------------
+// An agent turn re-sends the whole conversation (100-200K tokens) plus one small new message.
+// Rendering the full chat template and tokenizing the full text took ~38 ms at 172K tokens on
+// every turn (PROGRESS.md, "per-turn fixed cost at depth"). For the Qwen4 compat template (pinned
+// by its FNV-1a hash) the rendering of a message list is
+//     header(effort, tools) + R(m0) + ... + R(m_n-1) + generation prompt,
+// where R(mi) depends only on mi, the options, and (for tool-result ordering) the tool run it is
+// in and that run's assistant; and reasoning stripping depends on the last user index only when
+// preserve_thinking is false. So with a cached T_k = render(m[0:k], no generation prompt) and its
+// token ids, render(m[0:n]) = T_k + body(render(m[k:n])) whenever m[k:n] starts no tool run that
+// belongs to an assistant before k, and since body starts at a template "<|im_start|>" (a special
+// token outside any literal span), tokens(T_k + body + gen) = tokens(T_k) + tokens(body) +
+// tokens(gen). Every precondition is checked; anything else takes the full path.
+// PICKLE_PREP_CHECK=1 also runs the full path on every request and compares (debug).
+constexpr std::uint64_t kQwen4CompatTemplateFnv = 0x032c55d191c2e0f3ULL;
+constexpr std::string_view kImStart             = "<|im_start|>";
+constexpr std::size_t kPrepCacheEntries         = 8;
+
+std::uint64_t fnv1a64(std::string_view bytes) {
+    std::uint64_t h = 0xcbf29ce484222325ULL;
+    for (const unsigned char c : bytes) h = (h ^ c) * 0x100000001b3ULL;
+    return h;
+}
+
+bool env_flag(const char* name, bool fallback) {
+    const char* v = std::getenv(name);
+    return v == nullptr || *v == '\0' ? fallback : std::atoi(v) != 0;
+}
+
+bool same_message(const ChatMessage& a, const ChatMessage& b) {
+    if (a.role != b.role || a.content != b.content || a.reasoning_content != b.reasoning_content ||
+        a.tool_call_id != b.tool_call_id || a.parts.size() != b.parts.size() ||
+        a.tool_calls.size() != b.tool_calls.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.parts.size(); ++i) {
+        if (a.parts[i].kind != b.parts[i].kind || a.parts[i].text != b.parts[i].text ||
+            a.parts[i].image_url != b.parts[i].image_url) {
+            return false;
+        }
+    }
+    for (std::size_t i = 0; i < a.tool_calls.size(); ++i) {
+        if (a.tool_calls[i].id != b.tool_calls[i].id || a.tool_calls[i].name != b.tool_calls[i].name ||
+            a.tool_calls[i].arguments_json != b.tool_calls[i].arguments_json) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool same_options(const PromptOptions& a, const PromptOptions& b) {
+    return a.enable_thinking == b.enable_thinking && a.reasoning_effort == b.reasoning_effort &&
+           a.preserve_thinking == b.preserve_thinking &&
+           a.chat_template_kwargs_json == b.chat_template_kwargs_json && a.tool_jsons == b.tool_jsons;
+}
+
+bool inside_literal(std::span<const ByteSpan> spans, std::size_t pos) {
+    for (const ByteSpan& sp : spans) {
+        if (sp.begin <= pos && pos < sp.end) return true;
+        if (sp.begin > pos) break;
+    }
+    return false;
+}
+
+// Cached state of one conversation: T_k = render(messages, no generation prompt) and its ids.
+struct PrepEntry {
+    PromptOptions options;
+    std::vector<ChatMessage> messages;
+    std::string text;
+    std::vector<TokenId> tokens;
+    std::optional<std::size_t> answer_end_token;  // last closed assistant inside `text`
+};
+
+// Per-options constants: the header (system block) and the generation prompt.
+struct PrepFrame {
+    PromptOptions options;
+    std::string header;
+    std::string gen;
+    std::vector<TokenId> gen_tokens;
+};
 
 std::string read_file(const std::filesystem::path& path, std::size_t max_bytes) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -196,8 +283,12 @@ public:
         const auto template_path = options.chat_template_path.empty()
                                        ? dir / "chat_template.jinja"
                                        : options.chat_template_path;
+        const std::string template_source = read_file(template_path, 16ULL << 20);
+        incremental = fnv1a64(template_source) == kQwen4CompatTemplateFnv &&
+                      env_flag("PICKLE_PREP_INCREMENTAL", true);
+        prep_check  = incremental && env_flag("PICKLE_PREP_CHECK", false);
         chat_template = std::make_unique<CompiledChatTemplate>(CompiledChatTemplate::resolve(
-            read_file(template_path, 16ULL << 20), template_path.string(),
+            template_source, template_path.string(),
             special_token_variables(nlohmann::ordered_json::parse(tokenizer_config_json))));
 
         if (tokenizer->default_stop_token_ids().empty()) {
@@ -247,6 +338,14 @@ public:
     ModelSamplingDefaults sampling = kQwen4SamplingDefaults;
     std::shared_ptr<const std::vector<TokenId>> thinking_control;
     std::uint32_t max_context = 0;
+
+    // Incremental preparation (see kQwen4CompatTemplateFnv).
+    bool incremental = false;
+    bool prep_check  = false;
+    mutable std::mutex prep_mu;
+    mutable std::list<std::shared_ptr<const PrepEntry>> prep_cache;  // most recent first
+    mutable std::list<std::shared_ptr<const PrepFrame>> prep_frames;
+    mutable std::atomic<std::uint64_t> prep_hits{0};
 };
 
 Frontend Frontend::load(const std::filesystem::path& tokenizer_dir, FrontendOptions options) {
@@ -260,7 +359,7 @@ Frontend::Frontend(Frontend&&) noexcept            = default;
 Frontend& Frontend::operator=(Frontend&&) noexcept = default;
 Frontend::~Frontend()                              = default;
 
-PreparedText Frontend::prepare(PromptInput input, const PreparationControl& control) const {
+PreparedText Frontend::prepare_full(const PromptInput& input, const PreparationControl& control) const {
     check_preparation_control(control, "prompt preparation");
     const auto start = Clock::now();
     PreparedText result;
@@ -391,6 +490,234 @@ PreparedText Frontend::prepare(PromptInput input, const PreparationControl& cont
     result.stats.tokenize_seconds = std::chrono::duration<double>(end - rendered_at).count();
     result.stats.seconds          = std::chrono::duration<double>(end - start).count();
     return result;
+}
+
+namespace {
+
+bool prep_eligible(const PromptInput& input) {
+    if (input.options.preserve_thinking == std::optional<bool>(false)) return false;
+    if (!input.options.chat_template_kwargs_json.empty()) return false;
+    for (const auto& msg : input.messages) {
+        for (const auto& part : msg.parts) {
+            if (part.kind == MessagePart::Kind::ImageUrl) return false;
+        }
+    }
+    return !input.messages.empty();
+}
+
+} // namespace
+
+// Header and generation prompt for these options, from two renders of a one-message dummy list.
+static std::shared_ptr<const PrepFrame> prep_frame(const CompiledChatTemplate& tmpl,
+                                                   const Tokenizer& tokenizer,
+                                                   const PromptOptions& options,
+                                                   std::mutex& mu,
+                                                   std::list<std::shared_ptr<const PrepFrame>>& frames,
+                                                   std::uint32_t max_context) {
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        for (const auto& f : frames) {
+            if (same_options(f->options, options)) return f;
+        }
+    }
+    std::vector<ChatMessage> dummy(1);
+    dummy[0].role = ChatRole::User;
+    ChatRenderOptions ro0 = render_options(options);
+    ro0.add_generation_prompt = false;
+    const RenderedChat r0 = tmpl.render(dummy, ro0, {});
+    const RenderedChat r1 = tmpl.render(dummy, render_options(options), {});
+    constexpr std::string_view kDummy = "<|im_start|>user\n<|im_end|>\n";
+    if (!r0.text.ends_with(kDummy) || !r1.text.starts_with(r0.text)) return nullptr;
+    auto frame     = std::make_shared<PrepFrame>();
+    frame->options = options;
+    frame->header  = r0.text.substr(0, r0.text.size() - kDummy.size());
+    frame->gen     = r1.text.substr(r0.text.size());
+    if (!frame->gen.starts_with(kImStart)) return nullptr;
+    BoundaryEncodedText g = tokenizer.encode_with_boundaries(
+        frame->gen, {}, EncodeOptions{.max_tokens = static_cast<std::size_t>(max_context) + 1U}, {});
+    frame->gen_tokens.assign(g.input_ids.begin(), g.input_ids.end());
+    std::lock_guard<std::mutex> lock(mu);
+    frames.push_front(frame);
+    if (frames.size() > kPrepCacheEntries) frames.pop_back();
+    return frame;
+}
+
+static void prep_insert(std::mutex& mu, std::list<std::shared_ptr<const PrepEntry>>& cache,
+                        std::shared_ptr<const PrepEntry> entry) {
+    std::lock_guard<std::mutex> lock(mu);
+    // Drop entries this one supersedes (same options, their messages a prefix of ours).
+    for (auto it = cache.begin(); it != cache.end();) {
+        const PrepEntry& e = **it;
+        bool prefix = same_options(e.options, entry->options) &&
+                      e.messages.size() <= entry->messages.size();
+        for (std::size_t i = 0; prefix && i < e.messages.size(); ++i) {
+            prefix = same_message(e.messages[i], entry->messages[i]);
+        }
+        it = prefix ? cache.erase(it) : std::next(it);
+    }
+    cache.push_front(std::move(entry));
+    while (cache.size() > kPrepCacheEntries) cache.pop_back();
+}
+
+void Frontend::remember_prepared(const PromptInput& input, const PreparedText& full) const {
+    if (!prep_eligible(input) || full.has_vision()) return;
+    const auto frame = prep_frame(*impl_->chat_template, *impl_->tokenizer, input.options,
+                                  impl_->prep_mu, impl_->prep_frames, impl_->max_context);
+    if (!frame) return;
+    const std::size_t ng = frame->gen_tokens.size();
+    if (!full.rendered.ends_with(frame->gen) || full.token_ids.size() < ng ||
+        !std::equal(frame->gen_tokens.begin(), frame->gen_tokens.end(), full.token_ids.end() - ng)) {
+        return;
+    }
+    auto entry      = std::make_shared<PrepEntry>();
+    entry->options  = input.options;
+    entry->messages = input.messages;
+    entry->text     = full.rendered.substr(0, full.rendered.size() - frame->gen.size());
+    entry->tokens.assign(full.token_ids.begin(), full.token_ids.end() - ng);
+    if (full.answer_end_token && *full.answer_end_token <= entry->tokens.size()) {
+        entry->answer_end_token = full.answer_end_token;
+    }
+    prep_insert(impl_->prep_mu, impl_->prep_cache, std::move(entry));
+}
+
+bool Frontend::prepare_incremental(const PromptInput& input, const PreparationControl& control,
+                                   PreparedText& out) const {
+    if (!prep_eligible(input)) return false;
+    const auto start = Clock::now();
+    const std::size_t n = input.messages.size();
+    std::shared_ptr<const PrepEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(impl_->prep_mu);
+        for (const auto& e : impl_->prep_cache) {
+            if (e->messages.size() >= n || (entry && e->messages.size() <= entry->messages.size()) ||
+                !same_options(e->options, input.options)) {
+                continue;
+            }
+            bool prefix = true;
+            for (std::size_t i = 0; prefix && i < e->messages.size(); ++i) {
+                prefix = same_message(e->messages[i], input.messages[i]);
+            }
+            if (prefix) entry = e;
+        }
+    }
+    if (!entry) return false;
+    const std::size_t k = entry->messages.size();
+    // The suffix must not start a tool run whose assistant lies in the cached prefix.
+    bool seen_assistant = false;
+    for (std::size_t i = k; i < n; ++i) {
+        if (input.messages[i].role == ChatRole::Tool && !seen_assistant) return false;
+        if (input.messages[i].role == ChatRole::Assistant) seen_assistant = true;
+    }
+    const auto frame = prep_frame(*impl_->chat_template, *impl_->tokenizer, input.options,
+                                  impl_->prep_mu, impl_->prep_frames, impl_->max_context);
+    if (!frame) return false;
+
+    const std::vector<ChatMessage> suffix(input.messages.begin() + static_cast<std::ptrdiff_t>(k),
+                                          input.messages.end());
+    ChatRenderOptions ro0     = render_options(input.options);
+    ro0.add_generation_prompt = false;
+    const RenderedChat s0     = impl_->chat_template->render(suffix, ro0, control);
+    const RenderedChat s1     = impl_->chat_template->render(suffix, render_options(input.options), control);
+    const auto rendered_at    = Clock::now();
+    const std::size_t h       = frame->header.size();
+    if (!s0.text.starts_with(frame->header) || !s1.text.starts_with(s0.text) ||
+        std::string_view(s1.text).substr(s0.text.size()) != frame->gen) {
+        return false;
+    }
+    const std::string_view body = std::string_view(s0.text).substr(h);
+    if (!body.starts_with(kImStart) || inside_literal(s0.literal_spans, h)) return false;
+    std::vector<ByteSpan> spans;
+    for (const ByteSpan& sp : s0.literal_spans) {
+        if (sp.end <= h) continue;
+        if (sp.begin < h) return false;
+        spans.push_back({sp.begin - h, sp.end - h});
+    }
+    std::vector<std::size_t> boundaries;
+    if (s1.last_assistant_end) {
+        const std::size_t pos = *s1.last_assistant_end;
+        if (pos < h || pos > s0.text.size()) return false;
+        boundaries.push_back(pos - h);
+    }
+    BoundaryEncodedText enc = impl_->tokenizer->encode_with_boundaries(
+        body, boundaries,
+        EncodeOptions{.max_tokens = static_cast<std::size_t>(impl_->max_context) + 1U}, spans);
+    const std::size_t base = entry->tokens.size();
+    std::optional<std::size_t> answer_end = entry->answer_end_token;
+    if (!boundaries.empty()) {
+        if (enc.boundaries.empty()) return false;
+        const TokenBoundaryResult& b = enc.boundaries.front();
+        if (b.exact_frontier) {
+            answer_end = base + *b.exact_frontier;
+        } else if (b.stable_frontier > 0) {
+            answer_end = base + b.stable_frontier;
+        } else {
+            return false;  // the full path would see a stable frontier inside the prefix
+        }
+    }
+    check_preparation_control(control, "tokenization");
+
+    out.tool_call_output = build_tool_call_output_contract(input.options.tool_jsons,
+                                                           !input.options.tool_jsons.empty());
+    out.token_ids.reserve(base + enc.input_ids.size() + frame->gen_tokens.size());
+    out.token_ids.assign(entry->tokens.begin(), entry->tokens.end());
+    out.token_ids.insert(out.token_ids.end(), enc.input_ids.begin(), enc.input_ids.end());
+    out.token_ids.insert(out.token_ids.end(), frame->gen_tokens.begin(), frame->gen_tokens.end());
+    if (out.token_ids.size() > impl_->max_context) {
+        throw_context_length_exceeded(out.token_ids.size(), impl_->max_context);
+    }
+    out.starts_in_reasoning = s1.starts_in_reasoning;
+    out.answer_end_token    = answer_end;
+    out.rendered.reserve(entry->text.size() + body.size() + frame->gen.size());
+    out.rendered.append(entry->text).append(body).append(frame->gen);
+
+    auto next      = std::make_shared<PrepEntry>();
+    next->options  = input.options;
+    next->messages = input.messages;
+    next->text     = out.rendered.substr(0, out.rendered.size() - frame->gen.size());
+    next->tokens.assign(out.token_ids.begin(), out.token_ids.end() - static_cast<std::ptrdiff_t>(
+                                                                         frame->gen_tokens.size()));
+    next->answer_end_token = answer_end;
+    prep_insert(impl_->prep_mu, impl_->prep_cache, std::move(next));
+
+    const auto end         = Clock::now();
+    out.stats.render_seconds   = std::chrono::duration<double>(rendered_at - start).count();
+    out.stats.tokenize_seconds = std::chrono::duration<double>(end - rendered_at).count();
+    out.stats.seconds          = std::chrono::duration<double>(end - start).count();
+    return true;
+}
+
+std::uint64_t Frontend::incremental_prepare_hits() const noexcept {
+    return impl_->prep_hits.load(std::memory_order_relaxed);
+}
+
+PreparedText Frontend::prepare(PromptInput input, const PreparationControl& control) const {
+    if (!impl_->incremental) return prepare_full(input, control);
+    check_preparation_control(control, "prompt preparation");
+    PreparedText fast;
+    bool ok = false;
+    try {
+        ok = prepare_incremental(input, control, fast);
+    } catch (const RequestError&) {
+        throw;
+    } catch (const std::exception&) {
+        ok = false;  // the full path reports the error, if it is one
+    }
+    if (ok) impl_->prep_hits.fetch_add(1, std::memory_order_relaxed);
+    if (ok && !impl_->prep_check) return fast;
+    PreparedText full = prepare_full(input, control);
+    if (ok) {
+        const bool same = full.token_ids == fast.token_ids && full.rendered == fast.rendered &&
+                          full.answer_end_token == fast.answer_end_token &&
+                          full.starts_in_reasoning == fast.starts_in_reasoning;
+        std::fprintf(stderr, "[prep-check] incremental %s full: %zu tokens\n",
+                     same ? "==" : "!= (MISMATCH, cache cleared)", full.token_ids.size());
+        if (same) return fast;
+        std::lock_guard<std::mutex> lock(impl_->prep_mu);
+        impl_->prep_cache.clear();
+        return full;
+    }
+    remember_prepared(input, full);
+    return full;
 }
 
 std::uint32_t Frontend::count_tokens(PromptInput input, const PreparationControl& control) const {

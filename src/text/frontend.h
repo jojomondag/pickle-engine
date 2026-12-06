@@ -104,8 +104,16 @@ public:
     [[nodiscard]] const Tokenizer& tokenizer() const noexcept;
     [[nodiscard]] std::shared_ptr<const Tokenizer> shared_tokenizer() const noexcept;
     [[nodiscard]] std::span<const TokenId> thinking_control_tokens() const noexcept;
+    // Prompts served by the incremental (cached-prefix) preparation path so far.
+    [[nodiscard]] std::uint64_t incremental_prepare_hits() const noexcept;
 
 private:
+    [[nodiscard]] PreparedText prepare_full(const PromptInput& input,
+                                            const PreparationControl& control) const;
+    // Fills `out` from a cached conversation prefix; false = take the full path.
+    bool prepare_incremental(const PromptInput& input, const PreparationControl& control,
+                             PreparedText& out) const;
+    void remember_prepared(const PromptInput& input, const PreparedText& full) const;
     class Impl;
     explicit Frontend(std::shared_ptr<const Impl> impl) noexcept;
     std::shared_ptr<const Impl> impl_;

@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <random>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -673,6 +674,85 @@ void test_history_thinking() {
     std::cout << "  history thinking ok\n";
 }
 
+// Incremental prompt preparation (PICKLE_PREP_INCREMENTAL): over many synthetic agent conversations
+// grown turn by turn, the cached-prefix path must give the same ids, text, answer end and reasoning
+// start as the full render + tokenize, and it must actually be taken.
+void test_incremental_prepare_if_present() {
+    const std::filesystem::path tok_dir = tokenizer_dir();
+    if (!std::filesystem::exists(tok_dir / "tokenizer.json")) {
+        std::cout << "  incremental prepare skipped (set QWENGINE_TEST_TOKENIZER_DIR)\n";
+        return;
+    }
+    setenv("PICKLE_PREP_INCREMENTAL", "0", 1);
+    auto full = text::Frontend::load(tok_dir, text::FrontendOptions{{}, 262144});
+    setenv("PICKLE_PREP_INCREMENTAL", "1", 1);
+    auto inc = text::Frontend::load(tok_dir, text::FrontendOptions{{}, 262144});
+    unsetenv("PICKLE_PREP_INCREMENTAL");
+    std::mt19937 rng(20261207);
+    const auto pick = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+    const std::vector<std::string> words = {"alpha", "beta", " gamma", "\n", "<|im_start|>", "</think>",
+                                            "<think>", "<tool_call>", "{\"a\": 1}", "  ", "über", "😀",
+                                            "<|im_end|>", "def f(x):\n    return x", "\t", "tool"};
+    const auto text_of = [&](int n) {
+        std::string t;
+        for (int i = 0; i < n; ++i) t += words[std::size_t(pick(int(words.size())))];
+        return t;
+    };
+    const std::vector<std::string> tools = {
+        R"({"type":"function","function":{"name":"read","description":"Read a file","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}})",
+        R"({"type":"function","function":{"name":"bash","description":"Run <|im_end|> a command","parameters":{"type":"object","properties":{"command":{"type":"string"}}}}})"};
+    int checked = 0, convs = 0;
+    for (int c = 0; c < 60; ++c) {
+        PromptInput in;
+        const int opt = c % 4;
+        if (opt == 1) in.options.reasoning_effort = ReasoningEffort::None;
+        if (opt == 2) in.options.enable_thinking = true;
+        if (c % 3 != 0) in.options.tool_jsons = tools;
+        if (c % 2 == 0) in.messages.push_back({ChatRole::System, text_of(6)});
+        in.messages.push_back({ChatRole::User, text_of(5)});
+        int call_id = 0;
+        for (int turn = 0; turn < 14; ++turn) {
+            // the model's answer: assistant with 0-3 tool calls, maybe reasoning
+            ChatMessage a;
+            a.role    = ChatRole::Assistant;
+            a.content = pick(3) == 0 ? text_of(3) : "";
+            if (pick(2) == 0) a.reasoning_content = text_of(4);
+            const int calls = pick(4);
+            for (int k = 0; k < calls; ++k) {
+                a.tool_calls.push_back({"call_" + std::to_string(call_id + k), pick(2) ? "read" : "bash",
+                                        "{\"path\": \"src/" + std::to_string(pick(100)) + ".py\", \"n\": " +
+                                            std::to_string(pick(9)) + "}"});
+            }
+            in.messages.push_back(a);
+            // tool results in a random order (the template sorts them by call position)
+            std::vector<int> order(static_cast<std::size_t>(calls));
+            for (int k = 0; k < calls; ++k) order[std::size_t(k)] = k;
+            std::shuffle(order.begin(), order.end(), rng);
+            for (const int k : order) {
+                ChatMessage t;
+                t.role         = ChatRole::Tool;
+                t.content      = text_of(8);
+                t.tool_call_id = pick(10) == 0 ? "call_unknown" : "call_" + std::to_string(call_id + k);
+                in.messages.push_back(t);
+            }
+            call_id += calls;
+            if (calls == 0 || pick(4) == 0) in.messages.push_back({ChatRole::User, text_of(4)});
+            const auto f = full.prepare(in);
+            const auto g = inc.prepare(in);
+            require(f.token_ids == g.token_ids, "incremental prepare: token ids differ");
+            require(f.rendered == g.rendered, "incremental prepare: rendered text differs");
+            require(f.answer_end_token == g.answer_end_token, "incremental prepare: answer end differs");
+            require(f.starts_in_reasoning == g.starts_in_reasoning, "incremental prepare: reasoning start differs");
+            ++checked;
+        }
+        ++convs;
+    }
+    require(inc.incremental_prepare_hits() > std::uint64_t(checked) / 2,
+            "incremental prepare path must serve most growing turns");
+    std::cout << "  incremental prepare ok: " << checked << " turns in " << convs << " conversations, "
+              << inc.incremental_prepare_hits() << " served incrementally, all identical\n";
+}
+
 int main() {
     std::cout << "[test_text_and_spec]\n";
     test_history_thinking();
@@ -684,6 +764,7 @@ int main() {
     test_loop_guard_rules();
     test_loop_guard_session_if_present();
     test_qwen4_frontend_if_present();
+    test_incremental_prepare_if_present();
     std::cout << "PASS\n";
     return 0;
 }
