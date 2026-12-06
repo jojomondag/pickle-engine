@@ -1180,3 +1180,9 @@ Durable finding -> docs/RESEARCH.md: a measured-yield table under sampling needs
 feedback loop defeats; the greedy-only table (high-confidence rounds only) is the keep.
 Next: lever 5 (MinBlocks=8 isolated A/B, iter23 lever 4), or the DRY/no-repeat sampler lever, or
 second track (c) the >256K quality check.
+
+## Iteration 25 (in progress)
+Track: second track (c) — real-text quality check past 256K (RALPH.md step (c): plant facts early in a
+400K+ prompt and ask for them). The RAM tier (track b) is default-OFF behind PICKLE_RAM_KV; the check
+runs the same prompt tier ON vs OFF at ctx 524288 (the tier's working design point) and asks for facts
+planted early in the prompt, verifying the answer contains them.
