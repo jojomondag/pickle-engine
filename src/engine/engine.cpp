@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <exception>
@@ -688,6 +689,23 @@ void Engine::Impl::process(RequestState& rq) {
             std::array<std::uint64_t, model::kStepMaxTokens + 1> accepted{};
         };
         std::array<WidthStats, model::kStepMaxTokens + 1> width_stats{};
+        // PICKLE_ROUND_TRACE=<file>: per request one JSON line per round (source, width, accepted,
+        // the drafts verified, the committed tokens, the DFlash block and the lookup proposal that
+        // were available), after a line with the context tokens; for offline rejection analysis.
+        static std::FILE* round_trace = [] {
+            const char* v = std::getenv("PICKLE_ROUND_TRACE");
+            return v && *v ? std::fopen(v, "a") : nullptr;
+        }();
+        const auto trace_ids = [](std::FILE* f, const char* key, const std::int32_t* ids, std::size_t n) {
+            std::fprintf(f, "\"%s\":[", key);
+            for (std::size_t i = 0; i < n; ++i) std::fprintf(f, i ? ",%d" : "%d", ids[i]);
+            std::fprintf(f, "]");
+        };
+        if (round_trace) {
+            std::fprintf(round_trace, "{");
+            trace_ids(round_trace, "ctx", seq_.data(), seq_.size());
+            std::fprintf(round_trace, ",\"temp\":%.3f}\n", double(rq.sampling.temperature));
+        }
         const auto t_decode = Clock::now();
         struct {
             int width      = 0;
@@ -830,6 +848,25 @@ void Engine::Impl::process(RequestState& rq) {
                     spec_trace += choice.source == engine::SpecSource::Lookup ? 'L' : ' ';
                 }
             }
+            if (round_trace) {
+                const auto lic = r.tokens();
+                std::fprintf(round_trace, "{\"s\":\"%c\",\"k\":%d,\"a\":%d,",
+                             choice.source == engine::SpecSource::Mtp      ? 'M'
+                             : choice.source == engine::SpecSource::Lookup ? 'L'
+                                                                           : 'N',
+                             choice.k, r.accepted);
+                trace_ids(round_trace, "d", drafts.data(), drafts.size());
+                std::fprintf(round_trace, ",");
+                trace_ids(round_trace, "t", lic.data(), lic.size());
+                std::fprintf(round_trace, ",");
+                trace_ids(round_trace, "md", mtp_drafts.data(), std::size_t(std::max(0, mtp_available)));
+                std::fprintf(round_trace, ",\"mc\":[");
+                for (int i = 0; i < mtp_available && rt_->has_dflash(); ++i)
+                    std::fprintf(round_trace, i ? ",%.3f" : "%.3f", double(mtp_conf[std::size_t(i)]));
+                std::fprintf(round_trace, "],");
+                trace_ids(round_trace, "lk", look.data(), std::size_t(look_n));
+                std::fprintf(round_trace, ",\"lp\":%.4f,\"us\":%.1f}\n", double(look_p), r.seconds * 1e6);
+            }
             if (look_n > 0) lookup_.observe(r.tokens());
             ++result.speculative.rounds;
             switch (choice.source) {
@@ -872,6 +909,10 @@ void Engine::Impl::process(RequestState& rq) {
             if (local_.decode_steps % 32 == 0) publish_stats();
         }
         record_timed();
+        if (round_trace) {
+            std::fprintf(round_trace, "{\"end\":1}\n");
+            std::fflush(round_trace);
+        }
         if (spec_stats) {
             std::string line;
             for (int w = 1; w <= model::kStepMaxTokens; ++w) {
