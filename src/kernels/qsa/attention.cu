@@ -162,13 +162,16 @@ __device__ __forceinline__ void load_chunk(const KvPlanes& cache, int kv_head, c
             const int key  = idx / kParts;
             const int part = idx % kParts;
             const int p    = pos[key];
+            bool host      = false;
             const std::int64_t off =
                 p >= 0 ? paged_kv_element_offset<kD, qsa::kKvHeads>(
-                               paged_kv_resolve_page(cache.tier, p), kv_head,
+                               paged_kv_resolve_page_host(cache.tier, p, host), kv_head,
                                p & kPagedKVPageMask, part * 8)
                        : 0;
-            cp_async_zfill<16, Cache::cg>(sk + key * kStride + part * 8, k + off, p >= 0 ? 16 : 0);
-            cp_async_zfill<16, Cache::cg>(sv + key * kStride + part * 8, v + off, p >= 0 ? 16 : 0);
+            const auto* kb = host ? static_cast<const __nv_bfloat16*>(cache.tier.mirror_k) : k;
+            const auto* vb = host ? static_cast<const __nv_bfloat16*>(cache.tier.mirror_v) : v;
+            cp_async_zfill<16, Cache::cg>(sk + key * kStride + part * 8, kb + off, p >= 0 ? 16 : 0);
+            cp_async_zfill<16, Cache::cg>(sv + key * kStride + part * 8, vb + off, p >= 0 ? 16 : 0);
         }
         cp_commit();
         cp_wait<0>();
@@ -185,11 +188,14 @@ __device__ __forceinline__ void load_chunk(const KvPlanes& cache, int kv_head, c
         if (thread < kChunkKeys) {
             const int p = pos[thread];
             if (p >= 0) {
-                const int page       = paged_kv_resolve_page(cache.tier, p);
+                bool host            = false;
+                const int page       = paged_kv_resolve_page_host(cache.tier, p, host);
                 const int off        = p & kPagedKVPageMask;
                 const std::int64_t si = kv_cache_fp8_scale_index<Geometry>(page, kv_head, off);
-                kscale[thread]       = __half2float(planes_scales[0][si]);
-                vscale[thread]       = __half2float(planes_scales[1][si]);
+                const __half* ks = host ? static_cast<const __half*>(cache.tier.mirror_k_scale) : planes_scales[0];
+                const __half* vs = host ? static_cast<const __half*>(cache.tier.mirror_v_scale) : planes_scales[1];
+                kscale[thread]       = __half2float(ks[si]);
+                vscale[thread]       = __half2float(vs[si]);
             } else {
                 kscale[thread] = 0.0f;
                 vscale[thread] = 0.0f;
@@ -204,9 +210,14 @@ __device__ __forceinline__ void load_chunk(const KvPlanes& cache, int kv_head, c
                 const int part = idx % kParts;
                 const int p    = pos[key];
                 if (p >= 0) {
-                    const int page = paged_kv_resolve_page(cache.tier, p);
+                    bool host      = false;
+                    const int page = paged_kv_resolve_page_host(cache.tier, p, host);
                     const int off  = p & kPagedKVPageMask;
-                    codes[operand][j]  = load_vec<int4>(planes_codes[operand] +
+                    const std::uint8_t* base =
+                        host ? static_cast<const std::uint8_t*>(operand == 0 ? cache.tier.mirror_k
+                                                                             : cache.tier.mirror_v)
+                             : planes_codes[operand];
+                    codes[operand][j]  = load_vec<int4>(base +
                                                         kv_cache_fp8_code_index<Geometry>(page, kv_head, part * 16, off));
                 } else {
                     codes[operand][j]  = make_int4(0, 0, 0, 0);
@@ -247,9 +258,11 @@ __device__ __forceinline__ void load_chunk(const KvPlanes& cache, int kv_head, c
         if (thread < kChunkKeys) {
             const int p = pos[thread];
             if (p >= 0) {
-                const int page = paged_kv_resolve_page(cache.tier, p);
+                bool host      = false;
+                const int page = paged_kv_resolve_page_host(cache.tier, p, host);
                 const int off  = p & kPagedKVPageMask;
-                kscale[thread] = __half2float(k_scales[kv_cache_fp8_scale_index<Geometry>(page, kv_head, off)]);
+                const __half* ks = host ? static_cast<const __half*>(cache.tier.mirror_k_scale) : k_scales;
+                kscale[thread] = __half2float(ks[kv_cache_fp8_scale_index<Geometry>(page, kv_head, off)]);
             } else {
                 kscale[thread] = 0.0f;
             }
@@ -261,10 +274,13 @@ __device__ __forceinline__ void load_chunk(const KvPlanes& cache, int kv_head, c
             const int part = idx % kKParts;
             const int p    = pos[key];
             if (p >= 0) {
-                const int page = paged_kv_resolve_page(cache.tier, p);
+                bool host      = false;
+                const int page = paged_kv_resolve_page_host(cache.tier, p, host);
                 const int off  = p & kPagedKVPageMask;
-                kc[j] = load_vec<int4>(k_codes + kv_cache_fp8_code_index<Geometry>(page, kv_head,
-                                                                                   part * 16, off));
+                const std::uint8_t* kb =
+                    host ? static_cast<const std::uint8_t*>(cache.tier.mirror_k) : k_codes;
+                kc[j] = load_vec<int4>(kb + kv_cache_fp8_code_index<Geometry>(page, kv_head,
+                                                                              part * 16, off));
             } else {
                 kc[j] = make_int4(0, 0, 0, 0);
             }
@@ -276,12 +292,17 @@ __device__ __forceinline__ void load_chunk(const KvPlanes& cache, int kv_head, c
             const int part = idx % kVParts;
             const int p    = pos[key];
             if (p >= 0) {
-                const int page = paged_kv_resolve_page(cache.tier, p);
+                bool host      = false;
+                const int page = paged_kv_resolve_page_host(cache.tier, p, host);
                 const int off  = p & kPagedKVPageMask;
-                vc[j] = load_vec<int4>(v_codes + kv_cache_nvfp4_code_index<Geometry>(
-                                                     page, kv_head, part * 32, off));
-                vs[j] = load_vec<std::uint16_t>(v_scales + kv_cache_nvfp4_scale_index<Geometry>(
-                                                               page, kv_head, part * 2, off));
+                const std::uint8_t* vcb =
+                    host ? static_cast<const std::uint8_t*>(cache.tier.mirror_v) : v_codes;
+                const std::uint8_t* vsb =
+                    host ? static_cast<const std::uint8_t*>(cache.tier.mirror_v_scale) : v_scales;
+                vc[j] = load_vec<int4>(vcb + kv_cache_nvfp4_code_index<Geometry>(
+                                                 page, kv_head, part * 32, off));
+                vs[j] = load_vec<std::uint16_t>(vsb + kv_cache_nvfp4_scale_index<Geometry>(
+                                                          page, kv_head, part * 2, off));
             } else {
                 vc[j] = make_int4(0, 0, 0, 0);
                 vs[j] = 0;

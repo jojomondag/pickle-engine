@@ -1,0 +1,13 @@
+iter28 W1 (desktop RTX 5090), bench/longqa.py runs. Files map:
+w1-run1  60K, ctx 131072, hot/cache 16K: BEFORE fixes; ON garbage + SIGSEGV in park; OFF 7/7
+w1-run2  200K, ctx 262144, hot/cache 16K: BEFORE fixes; ON garbage + SIGSEGV; OFF 6/6
+w1-run3  400K, ctx 524288, hot/cache 128K (aidator stall config): BEFORE fixes; no stall, prefill 19818 tok/s; ON 2/7
+w1-l150  150K, ctx 262144, hot/cache 64K: after grid+park fixes, before attention fallback; ON tail miss, OFF 7/7
+w1-l150c 150K, hot 64K cache 128K (all cold pages fit): ON 7/7, same answers as OFF
+w1-l150d 150K, hot/cache 64K, with attention mirror fallback: ON 7/7
+w1-off-w1-serve-base / w1-off-qwengine-serve  tier OFF A/B, binary before / after all fixes (150K)
+w1-on-300000 / w1-on-400000  ladder ON at ctx 524288 (hot/cache 128K), final code
+w1-off-300000 / w1-off-400000 ladder OFF at ctx 524288, final code
+w1-on-400000-p1  experiment kGatherPasses=1 (reverted: +3%, within noise)
+server-*.txt  qwengine-serve logs of the ON 300K/400K ladder runs
+longqa-*.json  per-run JSON from longqa.py (in time order)

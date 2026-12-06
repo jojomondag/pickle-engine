@@ -1,0 +1,148 @@
+{
+ "ctx": 131072,
+ "target_tokens": 60000,
+ "chars": 274997,
+ "probe": {},
+ "results": [
+  {
+   "tier": "ON",
+   "ctx": 131072,
+   "facts": [
+    {
+     "label": "fact 1",
+     "hit": false,
+     "answer": "M!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+     "ttft": 2.7465574741363525,
+     "decode_tps": 810.8664620005931,
+     "prompt_tokens": 60001,
+     "cache_n": 0,
+     "completion_tokens": 32
+    },
+    {
+     "label": "fact 2",
+     "hit": false,
+     "answer": "",
+     "ttft": 5.32422137260437,
+     "decode_tps": 0.0,
+     "prompt_tokens": 0,
+     "cache_n": 0,
+     "completion_tokens": 0
+    },
+    {
+     "label": "fact 3",
+     "hit": null,
+     "answer": "REQUEST FAILED: <urlopen error [Errno 104] Connection reset by peer>"
+    },
+    {
+     "label": "fact 4",
+     "hit": null,
+     "answer": "REQUEST FAILED: <urlopen error [Errno 111] Connection refused>"
+    },
+    {
+     "label": "fact 5",
+     "hit": null,
+     "answer": "REQUEST FAILED: <urlopen error [Errno 111] Connection refused>"
+    },
+    {
+     "label": "tail",
+     "hit": null,
+     "answer": "REQUEST FAILED: <urlopen error [Errno 111] Connection refused>"
+    }
+   ],
+   "error": null,
+   "ratio": 0.21781818181818183,
+   "probes": [
+    [
+     4405,
+     983
+    ],
+    [
+     48405,
+     10567
+    ]
+   ],
+   "chars": 274997,
+   "prompt_tokens": 60001,
+   "early_hits": 0,
+   "tail_hit": null,
+   "ttft": 2.7465574741363525,
+   "ttft_warm": 5.32422137260437,
+   "decode_tps": 810.8664620005931,
+   "log_path": "/home/jojomondag/Work/pickle-engine-w1/bench/../results/longqa-on-ctx131072.log"
+  },
+  {
+   "tier": "OFF",
+   "ctx": 131072,
+   "facts": [
+    {
+     "label": "fact 1",
+     "hit": true,
+     "answer": "Mimsy",
+     "ttft": 2.5145809650421143,
+     "decode_tps": 148.3904477655793,
+     "prompt_tokens": 60001,
+     "cache_n": 0,
+     "completion_tokens": 4
+    },
+    {
+     "label": "fact 2",
+     "hit": true,
+     "answer": "7381",
+     "ttft": 0.6388955116271973,
+     "decode_tps": 187.1371714343791,
+     "prompt_tokens": 60000,
+     "cache_n": 49152,
+     "completion_tokens": 5
+    },
+    {
+     "label": "fact 3",
+     "hit": true,
+     "answer": "**41** \u2014 Fact 3 states that the harbour bell rings exactly 41 times at dawn.",
+     "ttft": 0.6425957679748535,
+     "decode_tps": 485.63180190681845,
+     "prompt_tokens": 59999,
+     "cache_n": 49152,
+     "completion_tokens": 23
+    },
+    {
+     "label": "fact 4",
+     "hit": true,
+     "answer": "Vanora Trelawney",
+     "ttft": 0.6367630958557129,
+     "decode_tps": 214.38293913619356,
+     "prompt_tokens": 59999,
+     "cache_n": 49152,
+     "completion_tokens": 7
+    },
+    {
+     "label": "fact 5",
+     "hit": true,
+     "answer": "Kestrel-November-49",
+     "ttft": 0.6296930313110352,
+     "decode_tps": 366.943046810476,
+     "prompt_tokens": 60000,
+     "cache_n": 49152,
+     "completion_tokens": 9
+    },
+    {
+     "label": "tail",
+     "hit": true,
+     "answer": "90210",
+     "ttft": 0.6256191730499268,
+     "decode_tps": 242.25375450925083,
+     "prompt_tokens": 60004,
+     "cache_n": 49152,
+     "completion_tokens": 6
+    }
+   ],
+   "error": null,
+   "prompt_tokens": 60004,
+   "early_hits": 5,
+   "tail_hit": true,
+   "ttft": 2.5145809650421143,
+   "ttft_warm": 0.6347133159637451,
+   "decode_tps": 274.1231935937829,
+   "log_path": "/home/jojomondag/Work/pickle-engine-w1/bench/../results/longqa-off-ctx131072.log"
+  }
+ ]
+}
