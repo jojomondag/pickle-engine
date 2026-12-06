@@ -81,6 +81,12 @@ waiting for the other:
 - The orchestrator keeps the queue ordered (a benchmark finding may jump the queue), judges every result and
   refills idle workers at once. A GPU with no job while the queue is non-empty is a planning error.
 
+**Short tests only (the user's order 2026-12-06 23:15).** No single test longer than 20 minutes; run more short
+ones instead. One `bench/pickle-bench` run takes about a minute once built, so repeat it (5-10 runs per side) rather
+than lengthen it. `bench/ab-real.py`: use the short setting (`--seeds 8 --rounds 4`, ~7 min) by default and at most
+`--rounds 2` (~17 min). Long-context checks run with a hard `timeout 1200` and a scaled-down prompt first; a test
+that hits 20 minutes is killed by its own timeout and recorded as a finding, never left running.
+
 Context is limited: early in the iteration append '## Iteration N (in progress)' with your hypothesis to PROGRESS.md,
 and update it after each milestone (commit hashes, numbers), so nothing is lost if the session ends. Read big files in
 parts or let a deepseek_agent read them and report only what matters.
