@@ -70,6 +70,17 @@ ALWAYS EVOLVING against the user's metrics (SVG ≥ 1278, codegen ≥ 1034, chat
 QA ≥ 19/20, code ≥ 4/5; primary = real-settings decode) — find a win, confirm it on real hardware, merge, serve,
 measure, repeat.
 
+**How the work is split (the user's order 2026-12-06 23:10).** Build and research run side by side, never one
+waiting for the other:
+- BUILD/TEST workers (most of them, and both GPUs): take the top items of the pending queue in
+  docs/RESEARCH-WATCH.md (plus docs/ITER23-NEXT.md), one item per worker and branch: implement, build, measure
+  on aidator, confirm on the desktop. Earlier iterations already researched these; do not re-research them.
+- RESEARCH worker(s) (at most one or two, no GPU): scan for new advances and analyse our own results; they do
+  NOT interrupt the builders. Everything they find goes to the END of the pending queue in RESEARCH-WATCH.md
+  (source, the idea, expected gain, how to test it), and the builders pick it up when they reach it.
+- The orchestrator keeps the queue ordered (a benchmark finding may jump the queue), judges every result and
+  refills idle workers at once. A GPU with no job while the queue is non-empty is a planning error.
+
 Context is limited: early in the iteration append '## Iteration N (in progress)' with your hypothesis to PROGRESS.md,
 and update it after each milestone (commit hashes, numbers), so nothing is lost if the session ends. Read big files in
 parts or let a deepseek_agent read them and report only what matters.
