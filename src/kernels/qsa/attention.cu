@@ -147,7 +147,21 @@ __device__ __forceinline__ KeyList make_key_list(std::int32_t p, std::int32_t co
 // scale in kscale[] (applied to the FP32 scores). K8V4 V: E2M1 code * E4M3 group scale in FP16
 // (exact). K8V8 V: E4M3 codes in FP16 (exact) with the per-key scale in vscale[] (folded into
 // the probabilities). Ends with the data visible to the CTA.
-template <QsaKvFormat Format>
+// Tiered = false (tier off, QsaKvTier.table == nullptr): pure identity addressing, no table or
+// owner reads and no mirror-pointer selects in the load path (the launcher picks the variant once
+// per launch). Tiered = true: the RAM-tier resolve that never reads a stolen slot.
+template <bool Tiered>
+__device__ __forceinline__ std::int32_t resolve_page(const QsaKvTier& tier, std::int32_t p,
+                                                     bool& host) {
+    if constexpr (Tiered) {
+        return paged_kv_resolve_page_host(tier, p, host);
+    } else {
+        host = false;
+        return paged_kv_physical_page(p);
+    }
+}
+
+template <QsaKvFormat Format, bool Tiered>
 __device__ __forceinline__ void load_chunk(const KvPlanes& cache, int kv_head, const int* pos,
                                            typename Elem<Format>::type* sk,
                                            typename Elem<Format>::type* sv, float* kscale,
@@ -165,7 +179,7 @@ __device__ __forceinline__ void load_chunk(const KvPlanes& cache, int kv_head, c
             bool host      = false;
             const std::int64_t off =
                 p >= 0 ? paged_kv_element_offset<kD, qsa::kKvHeads>(
-                               paged_kv_resolve_page_host(cache.tier, p, host), kv_head,
+                               resolve_page<Tiered>(cache.tier, p, host), kv_head,
                                p & kPagedKVPageMask, part * 8)
                        : 0;
             const auto* kb = host ? static_cast<const __nv_bfloat16*>(cache.tier.mirror_k) : k;
@@ -189,7 +203,7 @@ __device__ __forceinline__ void load_chunk(const KvPlanes& cache, int kv_head, c
             const int p = pos[thread];
             if (p >= 0) {
                 bool host            = false;
-                const int page       = paged_kv_resolve_page_host(cache.tier, p, host);
+                const int page       = resolve_page<Tiered>(cache.tier, p, host);
                 const int off        = p & kPagedKVPageMask;
                 const std::int64_t si = kv_cache_fp8_scale_index<Geometry>(page, kv_head, off);
                 const __half* ks = host ? static_cast<const __half*>(cache.tier.mirror_k_scale) : planes_scales[0];
@@ -211,7 +225,7 @@ __device__ __forceinline__ void load_chunk(const KvPlanes& cache, int kv_head, c
                 const int p    = pos[key];
                 if (p >= 0) {
                     bool host      = false;
-                    const int page = paged_kv_resolve_page_host(cache.tier, p, host);
+                    const int page = resolve_page<Tiered>(cache.tier, p, host);
                     const int off  = p & kPagedKVPageMask;
                     const std::uint8_t* base =
                         host ? static_cast<const std::uint8_t*>(operand == 0 ? cache.tier.mirror_k
@@ -259,7 +273,7 @@ __device__ __forceinline__ void load_chunk(const KvPlanes& cache, int kv_head, c
             const int p = pos[thread];
             if (p >= 0) {
                 bool host      = false;
-                const int page = paged_kv_resolve_page_host(cache.tier, p, host);
+                const int page = resolve_page<Tiered>(cache.tier, p, host);
                 const int off  = p & kPagedKVPageMask;
                 const __half* ks = host ? static_cast<const __half*>(cache.tier.mirror_k_scale) : k_scales;
                 kscale[thread] = __half2float(ks[kv_cache_fp8_scale_index<Geometry>(page, kv_head, off)]);
@@ -275,7 +289,7 @@ __device__ __forceinline__ void load_chunk(const KvPlanes& cache, int kv_head, c
             const int p    = pos[key];
             if (p >= 0) {
                 bool host      = false;
-                const int page = paged_kv_resolve_page_host(cache.tier, p, host);
+                const int page = resolve_page<Tiered>(cache.tier, p, host);
                 const int off  = p & kPagedKVPageMask;
                 const std::uint8_t* kb =
                     host ? static_cast<const std::uint8_t*>(cache.tier.mirror_k) : k_codes;
@@ -293,7 +307,7 @@ __device__ __forceinline__ void load_chunk(const KvPlanes& cache, int kv_head, c
             const int p    = pos[key];
             if (p >= 0) {
                 bool host      = false;
-                const int page = paged_kv_resolve_page_host(cache.tier, p, host);
+                const int page = resolve_page<Tiered>(cache.tier, p, host);
                 const int off  = p & kPagedKVPageMask;
                 const std::uint8_t* vcb =
                     host ? static_cast<const std::uint8_t*>(cache.tier.mirror_v) : v_codes;
@@ -359,7 +373,7 @@ __device__ __forceinline__ void store_output_row(float (&values)[8], int token, 
     }
 }
 
-template <QsaKvFormat Format, bool Split, bool HiLo = true>
+template <QsaKvFormat Format, bool Split, bool HiLo = true, bool Tiered = false>
 __global__ __launch_bounds__(kThreads, 2) void qsa_attention_kernel(
     KvPlanes cache, const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__ qkv,
     const std::int32_t* __restrict__ positions, const std::int32_t* __restrict__ selected,
@@ -476,7 +490,7 @@ __global__ __launch_bounds__(kThreads, 2) void qsa_attention_kernel(
         __syncthreads();  // previous chunk's PV reads of sv/sp are done
         if (thread < kChunkKeys) spos[thread] = thread < valid ? list.position(sel, key_base + thread) : -1;
         __syncthreads();
-        load_chunk<Format>(cache, kv_head, spos, sk, sv, skscale, svscale, thread);
+        load_chunk<Format, Tiered>(cache, kv_head, spos, sk, sv, skscale, svscale, thread);
 
         // S = Q K^T for this warp's 8 keys (one n-tile; one x4 ldmatrix covers two k-steps).
         {
@@ -777,7 +791,7 @@ __global__ __launch_bounds__(kMergeThreads) void qsa_attention_merge_kernel(
 
 std::once_flag g_attention_attributes_once;
 
-template <QsaKvFormat Format>
+template <QsaKvFormat Format, bool Tiered>
 void launch(const QsaKvCache& cache, const __nv_bfloat16* q, const __nv_bfloat16* qkv,
             const int32_t* positions, const int32_t* selected, const int32_t* counts,
             int32_t tokens, int32_t splits, float* part_o, float* part_ml, __nv_bfloat16* out,
@@ -785,7 +799,7 @@ void launch(const QsaKvCache& cache, const __nv_bfloat16* q, const __nv_bfloat16
     const KvPlanes planes{cache.k, cache.v, cache.k_scale, cache.v_scale, cache.tier};
     const dim3 grid(static_cast<unsigned>(splits), qsa::kKvHeads, static_cast<unsigned>(tokens));
     if (splits > 1) {
-        CUDA_CHECK(pdl_launch(qsa_attention_kernel<Format, true>, grid, dim3(kThreads),
+        CUDA_CHECK(pdl_launch(qsa_attention_kernel<Format, true, true, Tiered>, grid, dim3(kThreads),
                               SharedLayout::bytes, stream, planes, q, qkv, positions, selected, counts,
                               splits, part_o, part_ml, out));
         CUDA_CHECK(pdl_launch(qsa_attention_merge_kernel<Format>, dim3(tokens * qsa::kHeads),
@@ -797,11 +811,11 @@ void launch(const QsaKvCache& cache, const __nv_bfloat16* q, const __nv_bfloat16
             return e == nullptr || e[0] != '0';
         }();
         if (kFastQsaPrefill && fast_prefill(tokens)) {
-            CUDA_CHECK(pdl_launch(qsa_attention_kernel<Format, false, false>, grid, dim3(kThreads),
+            CUDA_CHECK(pdl_launch(qsa_attention_kernel<Format, false, false, Tiered>, grid, dim3(kThreads),
                                   SharedLayout::bytes, stream, planes, q, qkv, positions, selected, counts,
                                   1, static_cast<float*>(nullptr), static_cast<float*>(nullptr), out));
         } else {
-            CUDA_CHECK(pdl_launch(qsa_attention_kernel<Format, false, true>, grid, dim3(kThreads),
+            CUDA_CHECK(pdl_launch(qsa_attention_kernel<Format, false, true, Tiered>, grid, dim3(kThreads),
                                   SharedLayout::bytes, stream, planes, q, qkv, positions, selected, counts,
                                   1, static_cast<float*>(nullptr), static_cast<float*>(nullptr), out));
         }
@@ -841,15 +855,19 @@ void qsa_attention(const QsaKvCache& cache, const __nv_bfloat16* q, const __nv_b
     if (tokens <= 0) return;
     std::call_once(g_attention_attributes_once, [] {
         const void* kernels[] = {
-            reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V4, true>),
-            reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V4, false>),
-            reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V8, true>),
-            reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V8, false>),
-            reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::BF16, true>),
-            reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::BF16, false>),
-            reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V4, false, false>),
-            reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V8, false, false>),
-            reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::BF16, false, false>),
+#define QSA_ATTN_VARIANTS(TIER)                                                                     \
+    reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V4, true, true, TIER>),       \
+    reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V4, false, true, TIER>),      \
+    reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V8, true, true, TIER>),       \
+    reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V8, false, true, TIER>),      \
+    reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::BF16, true, true, TIER>),       \
+    reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::BF16, false, true, TIER>),      \
+    reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V4, false, false, TIER>),     \
+    reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V8, false, false, TIER>),     \
+    reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::BF16, false, false, TIER>)
+            QSA_ATTN_VARIANTS(false),
+            QSA_ATTN_VARIANTS(true),
+#undef QSA_ATTN_VARIANTS
         };
         for (const void* kernel : kernels) {
             CUDA_CHECK(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
@@ -867,16 +885,22 @@ void qsa_attention(const QsaKvCache& cache, const __nv_bfloat16* q, const __nv_b
         part_o  = static_cast<float*>(workspace);
         part_ml = part_o + units * kD;
     }
+    // Tier off (table == nullptr) launches the identity-addressing variant: it pays nothing for
+    // the RAM tier's slot-owner check. Resolved here, once per launch.
+    const bool tiered = cache.tier.table != nullptr;
+#define QSA_ATTN_LAUNCH(FMT)                                                                       \
+    (tiered ? launch<FMT, true>(cache, q, qkv, positions, selected, counts, tokens, splits, part_o, \
+                                part_ml, out, stream)                                              \
+            : launch<FMT, false>(cache, q, qkv, positions, selected, counts, tokens, splits,       \
+                                 part_o, part_ml, out, stream))
     if (cache.format == QsaKvFormat::K8V4) {
-        launch<QsaKvFormat::K8V4>(cache, q, qkv, positions, selected, counts, tokens, splits,
-                                  part_o, part_ml, out, stream);
+        QSA_ATTN_LAUNCH(QsaKvFormat::K8V4);
     } else if (cache.format == QsaKvFormat::K8V8) {
-        launch<QsaKvFormat::K8V8>(cache, q, qkv, positions, selected, counts, tokens, splits,
-                                  part_o, part_ml, out, stream);
+        QSA_ATTN_LAUNCH(QsaKvFormat::K8V8);
     } else {
-        launch<QsaKvFormat::BF16>(cache, q, qkv, positions, selected, counts, tokens, splits,
-                                  part_o, part_ml, out, stream);
+        QSA_ATTN_LAUNCH(QsaKvFormat::BF16);
     }
+#undef QSA_ATTN_LAUNCH
 }
 
 }  // namespace qwengine::kernels
