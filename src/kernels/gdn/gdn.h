@@ -134,6 +134,11 @@ void gdn_conv_prefill(const __nv_bfloat16* qkvz, const float* conv_w,
 void gdn_gating(const float* ab, const float* A_log, const float* dt_bias, float* g, float* beta,
                 std::int32_t tokens, cudaStream_t stream);
 
+// Fused BF16 GEMV [64, 2048] + GDN gating for T <= 8 (bit-exact with linear_bf16 + gdn_gating).
+void gdn_ab_gating_decode(const __nv_bfloat16* x, const __nv_bfloat16* w_ab, const float* A_log,
+                          const float* dt_bias, float* g, float* beta, std::int32_t tokens,
+                          cudaStream_t stream);
+
 // ---------------------------------------------------------------------------------------------
 // Recurrence. conv_out BF16 [T][10240] supplies q/k/v; g/beta FP32 [T][48]; core BF16 [T][6144].
 

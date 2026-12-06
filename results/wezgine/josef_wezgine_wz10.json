@@ -1,0 +1,49 @@
+{
+  "tag": "wezgine-wz10-gdn-ab-fused",
+  "model": "qwen4-35b-a3b",
+  "runs": 3,
+  "presence_penalty": 0.0,
+  "qa": 20,
+  "qa_total": 20,
+  "code": 5,
+  "code_total": 5,
+  "svg": 1248.5,
+  "svg_tokens": 1500,
+  "svg_all": [
+    1250.6,
+    1248.5,
+    1248.2
+  ],
+  "codegen": 1076.2,
+  "codegen_tokens": 1200,
+  "codegen_all": [
+    1077.5,
+    1075.5,
+    1076.2
+  ],
+  "chat": 617.7,
+  "chat_tokens": 359,
+  "chat_all": [
+    618.5,
+    617.7,
+    617.7
+  ],
+  "prose": 555.8,
+  "prose_tokens": 902,
+  "prose_all": [
+    557.4,
+    555.7,
+    555.8
+  ],
+  "longcode": 1030.6,
+  "longcode_tokens": 1200,
+  "longcode_all": [
+    1030.6,
+    1047.6,
+    1011.2
+  ],
+  "prefill": 22662,
+  "prefill_tokens": 16048,
+  "prefill_ttft_s": 0.708,
+  "mem_clock": "13801 MHz"
+}

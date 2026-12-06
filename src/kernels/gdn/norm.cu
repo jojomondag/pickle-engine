@@ -2,6 +2,7 @@
 // see NOTICE) and the new gated output norm.
 
 #include "kernels/gdn/gating.cuh"
+#include "kernels/linear/bf16/bf16_gemv.cuh"
 #include "kernels/gdn/gdn.h"
 
 #include "core/device.h"
@@ -70,7 +71,53 @@ __global__ void __launch_bounds__(kNormWarps* kWarpSize)
     store_vec(out + core_offset, result);
 }
 
+
+struct OutGdnGating {
+    float* g;
+    float* beta;
+    const float* A_log;
+    const float* dt_bias;
+
+    __device__ __forceinline__ void store(std::int32_t row, std::int32_t token, float v) const {
+        constexpr int kV = gdn_dims::kValueHeads;
+        if (row < kV) {
+            g[static_cast<std::int64_t>(token) * kV + row] =
+                -expf(A_log[row]) * softplus(v + dt_bias[row]);
+        } else {
+            const int h = row - kV;
+            beta[static_cast<std::int64_t>(token) * kV + h] = sigmoid(v);
+        }
+    }
+};
+
+template <int Tokens>
+void launch_gdn_ab_gating(const __nv_bfloat16* x, const __nv_bfloat16* w_ab, const float* A_log,
+                          const float* dt_bias, float* g, float* beta, cudaStream_t stream) {
+    OutGdnGating out{g, beta, A_log, dt_bias};
+    detail::Bf16IdentityRows rows{};
+    CUDA_CHECK(pdl_launch(
+        detail::bf16_gemv_kernel<Tokens, 1, 1, 8, OutGdnGating, detail::Bf16IdentityRows, false, true>,
+        dim3(64), dim3(256), 0, stream, x, w_ab, std::int32_t(64), std::int32_t(dims::kHidden),
+        std::int32_t(Tokens), out, rows));
+}
+
 } // namespace
+
+void gdn_ab_gating_decode(const __nv_bfloat16* x, const __nv_bfloat16* w_ab, const float* A_log,
+                          const float* dt_bias, float* g, float* beta, std::int32_t tokens,
+                          cudaStream_t stream) {
+    switch (tokens) {
+    case 1: return launch_gdn_ab_gating<1>(x, w_ab, A_log, dt_bias, g, beta, stream);
+    case 2: return launch_gdn_ab_gating<2>(x, w_ab, A_log, dt_bias, g, beta, stream);
+    case 3: return launch_gdn_ab_gating<3>(x, w_ab, A_log, dt_bias, g, beta, stream);
+    case 4: return launch_gdn_ab_gating<4>(x, w_ab, A_log, dt_bias, g, beta, stream);
+    case 5: return launch_gdn_ab_gating<5>(x, w_ab, A_log, dt_bias, g, beta, stream);
+    case 6: return launch_gdn_ab_gating<6>(x, w_ab, A_log, dt_bias, g, beta, stream);
+    case 7: return launch_gdn_ab_gating<7>(x, w_ab, A_log, dt_bias, g, beta, stream);
+    case 8: return launch_gdn_ab_gating<8>(x, w_ab, A_log, dt_bias, g, beta, stream);
+    default: throw std::invalid_argument("gdn_ab_gating_decode: tokens must be in 1..8");
+    }
+}
 
 void gdn_gating(const float* ab, const float* A_log, const float* dt_bias, float* g, float* beta,
                 std::int32_t tokens, cudaStream_t stream) {

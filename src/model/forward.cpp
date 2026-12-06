@@ -182,14 +182,25 @@ void Forward::gdn(int32_t l, const StepIo& io, cudaStream_t s) {
     auto& prof        = PrefillProfiler::get();
     const bool prof_on = prof.on() && io.pass == Pass::Prefill;
     const cudaStream_t aux = fork_aux(io, s);
+    const bool fused_ab = T <= dims::kMaxStepTokens && io.pass != Pass::Prefill;
     if (aux) {
-        dense(ws.mix, T, w.ab, k::linear_store_f32(ws.ab), aux);
-        k::gdn_gating(ws.ab, w.A_log.data, w.dt_bias.data, ws.g, ws.beta, T, aux);
+        if (fused_ab) {
+            k::gdn_ab_gating_decode(ws.mix, w.ab.data, w.A_log.data, w.dt_bias.data, ws.g, ws.beta, T, aux);
+        } else {
+            dense(ws.mix, T, w.ab, k::linear_store_f32(ws.ab), aux);
+            k::gdn_gating(ws.ab, w.A_log.data, w.dt_bias.data, ws.g, ws.beta, T, aux);
+        }
     }
     if (prof_on) prof.mark(s, "gdn_gemm_qkvz");
     dense(ws.mix, T, w.qkvz, k::linear_store_bf16(ws.qkvz), s);
     if (prof_on) prof.mark_end(s, "gdn_gemm_qkvz");
-    if (!aux) dense(ws.mix, T, w.ab, k::linear_store_f32(ws.ab), s);
+    if (!aux) {
+        if (fused_ab) {
+            k::gdn_ab_gating_decode(ws.mix, w.ab.data, w.A_log.data, w.dt_bias.data, ws.g, ws.beta, T, s);
+        } else {
+            dense(ws.mix, T, w.ab, k::linear_store_f32(ws.ab), s);
+        }
+    }
     switch (io.pass) {
     case Pass::Prefill:
         if (prof_on) prof.mark(s, "gdn_conv");
@@ -204,7 +215,7 @@ void Forward::gdn(int32_t l, const StepIo& io, cudaStream_t s) {
     case Pass::Decode:
         k::gdn_conv_decode(ws.qkvz, w.conv.data, st.gdn_pool(), gi, st.gdn_control(), ws.conv_out, s);
         if (aux) join_aux(s);
-        else k::gdn_gating(ws.ab, w.A_log.data, w.dt_bias.data, ws.g, ws.beta, T, s);
+        else if (!fused_ab) k::gdn_gating(ws.ab, w.A_log.data, w.dt_bias.data, ws.g, ws.beta, T, s);
         k::gdn_recurrent_decode(ws.conv_out, ws.g, ws.beta, st.gdn_pool(), gi, st.gdn_control(),
                                 ws.core, s);
         break;
@@ -212,7 +223,7 @@ void Forward::gdn(int32_t l, const StepIo& io, cudaStream_t s) {
         k::gdn_conv_record(ws.qkvz, w.conv.data, st.gdn_pool(), gi, st.gdn_control(),
                            st.gdn_records(), T, ws.conv_out, s);
         if (aux) join_aux(s);
-        else k::gdn_gating(ws.ab, w.A_log.data, w.dt_bias.data, ws.g, ws.beta, T, s);
+        else if (!fused_ab) k::gdn_gating(ws.ab, w.A_log.data, w.dt_bias.data, ws.g, ws.beta, T, s);
         k::gdn_recurrent_record(ws.conv_out, ws.g, ws.beta, st.gdn_pool(), gi, st.gdn_control(),
                                 st.gdn_records(), T, ws.core, s);
         break;
