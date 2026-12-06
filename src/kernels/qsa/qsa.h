@@ -18,6 +18,8 @@
 //   * RMSNorm multipliers are the pack's FP32 effective multipliers (1 + w already applied).
 //   * RoPE: NeoX rotation of dims [0, 64) of each head, pairs (i, i + 32), angle
 //     float(float(pos) * inv_freq[i]) with inv_freq the HF float32 table (theta 1e7, dim 64).
+#include "kernels/qsa/paged_kv_address.cuh"
+
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
 
@@ -57,12 +59,25 @@ enum class QsaKvFormat : int32_t { K8V4 = 0, BF16 = 1, K8V8 = 2 };
 
 struct QsaKvCache {
     QsaKvFormat format = QsaKvFormat::K8V4;
-    int32_t capacity_tokens = 0;  // multiple of 64
+    int32_t capacity_tokens = 0;  // multiple of 64 (RAM tier: hot + cache pages, not the full cap)
     void* k = nullptr;
     void* v = nullptr;
     void* k_scale = nullptr;
     void* v_scale = nullptr;
+    // RAM tier (PICKLE_RAM_KV). `table == nullptr`: all-VRAM identity cache, as before.
+    // With a table the planes cover hot_pages + cache_pages pages: pages [0, hot) are the VRAM
+    // hot prefix, [hot, hot + cache) the LRU slots; cold pages live in the host mirror.
+    QsaKvTier tier;
 };
+
+// Bytes of one layer's RAM-tier metadata: page table [cap_pages] + slot owner [cache_pages] +
+// cursor (each 256-byte aligned, cursor last). `table == nullptr` states need none.
+std::size_t qsa_tier_meta_bytes(int32_t capacity_tokens, int32_t cache_pages);
+// Binds the tier fields of `cache` (table/owner/cursor at the given bases, mirror plane pointers
+// from qsa_kv_cache_view(format, mirror_base, cold_tokens)). Returns the updated cache.
+QsaKvCache qsa_kv_cache_tier(QsaKvCache cache, std::int32_t* table, std::int32_t* owner,
+                             std::uint32_t* cursor, int32_t hot_pages,
+                             QsaKvCache mirror_view);
 
 inline constexpr int32_t kQsaKvPageTokens = 64;
 
@@ -83,6 +98,9 @@ std::array<QsaKvPlane, 4> qsa_kv_planes(QsaKvFormat format, int32_t capacity_tok
 
 // Writes token t's K/V at positions[t]. k: bf16 [T][2][256] (ld 512); v: bf16 rows with
 // v + t * v_ld + head * 256 (v_ld = 13312 to read in place from qkv).
+// RAM tier: hot pages (q < tier.hot_pages) go to VRAM as usual; cold pages go to the host mirror
+// and their table entry is invalidated (or refreshed in the slot they already own, so a resident
+// page keeps its new token without a re-gather).
 void qsa_kv_append(const QsaKvCache& cache, const __nv_bfloat16* k, const __nv_bfloat16* v,
                    int64_t v_ld, const int32_t* positions, int32_t tokens, cudaStream_t stream);
 
@@ -170,5 +188,17 @@ void qsa_attention(const QsaKvCache& cache, const __nv_bfloat16* q, const __nv_b
                    const int32_t* positions, const int32_t* selected, const int32_t* counts,
                    int32_t tokens, void* workspace, size_t workspace_bytes, __nv_bfloat16* out,
                    cudaStream_t stream);
+
+// ---------------------------------------------------------------------------------------------
+// 6. RAM-tier gather (only when cache.tier.table != nullptr).
+// ---------------------------------------------------------------------------------------------
+// After indexer_score_topk and qsa_kv_append, before qsa_attention: for every query t, every
+// selected block's page (selected[t][0..counts[t]) >> 4) and the tail pages ([4*nb, p] of the
+// query's position) that are not resident in VRAM are copied from the host mirror into a free LRU
+// slot (atomic cursor, owner-tagged so a reused slot invalidates its previous page), and the page
+// table is updated. Queries entirely inside the hot prefix (p < 64 * hot_pages) exit at once.
+// Attention then reads VRAM only, so the tier is bit-exact against the all-VRAM path.
+void qsa_ram_gather(const QsaKvCache& cache, const int32_t* selected, const int32_t* counts,
+                    const int32_t* positions, int32_t tokens, cudaStream_t stream);
 
 }  // namespace qwengine::kernels

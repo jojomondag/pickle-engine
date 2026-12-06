@@ -1,3 +1,4 @@
+#include <cmath>
 #include "model/forward.h"
 
 #include "core/device.h"
@@ -285,10 +286,93 @@ void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* 
             std::fflush(sel_dump);
         }
     }
+    // RAM tier (PICKLE_RAM_KV): gather the cold pages this step needs into VRAM before attention
+    // reads them (after selection and append, so the mirror holds every token of this step). The
+    // eager prefill skips the launch entirely while the whole chunk is inside the hot prefix;
+    // captured passes always launch and exit per query on the device.
+    if (st.kv.tier.table != nullptr &&
+        (io.pass != Pass::Prefill ||
+         io.last_position >= st.kv.tier.hot_pages * k::kPagedKVPageSize)) {
+        k::qsa_ram_gather(st.kv, ws.selected, ws.counts, io.positions, T, s);
+        static const bool tier_dbg = std::getenv("PICKLE_TIER_RES") != nullptr;
+        if (tier_dbg) {
+            CUDA_CHECK(cudaStreamSynchronize(s));
+            const std::int32_t cap_pages = st.kv.tier.cap_pages;
+            static thread_local std::vector<std::int32_t> counts;
+            static thread_local std::vector<std::int32_t> table;
+            static thread_local std::vector<std::int32_t> owner;
+            static thread_local std::vector<std::int32_t> selected;
+            static thread_local std::vector<std::int32_t> pos;
+            const std::int32_t cache_pages = st.kv.tier.cache_pages;
+            counts.assign(std::size_t(T), 0);
+            table.assign(std::size_t(cap_pages), 0);
+            owner.assign(std::size_t(cache_pages), 0);
+            selected.assign(std::size_t(T) * dims::kIndexerTopBlocks, 0);
+            pos.assign(std::size_t(T), 0);
+            CUDA_CHECK(cudaMemcpy(counts.data(), ws.counts, std::size_t(T) * 4, cudaMemcpyDeviceToHost));
+            CUDA_CHECK(cudaMemcpy(selected.data(), ws.selected,
+                                  std::size_t(T) * dims::kIndexerTopBlocks * 4, cudaMemcpyDeviceToHost));
+            CUDA_CHECK(cudaMemcpy(table.data(), st.kv.tier.table, std::size_t(cap_pages) * 4,
+                                  cudaMemcpyDeviceToHost));
+            CUDA_CHECK(cudaMemcpy(owner.data(), st.kv.tier.owner, std::size_t(cache_pages) * 4,
+                                  cudaMemcpyDeviceToHost));
+            CUDA_CHECK(cudaMemcpy(pos.data(), io.positions, std::size_t(T) * 4, cudaMemcpyDeviceToHost));
+            std::string bad;
+            const std::int32_t hot = st.kv.tier.hot_pages;
+            for (std::int32_t t = 0; t < T && bad.empty(); ++t) {
+                for (std::int32_t i = 0; i < counts[t] && bad.empty(); ++i) {
+                    const std::int32_t q = selected[std::size_t(t) * dims::kIndexerTopBlocks + i] >> 6;
+                    if (q >= hot && q < cap_pages && table[q] < 0)
+                        bad = "selected page " + std::to_string(q) + " of query " + std::to_string(t) +
+                              " is not resident";
+                    else if (q >= hot && q < cap_pages && owner[table[q] - hot] != q)
+                        bad = "selected page " + std::to_string(q) + " of query " + std::to_string(t) +
+                              " slot stolen (owner=" + std::to_string(owner[table[q] - hot]) + ")";
+                }
+                const std::int32_t p = pos[t];
+                const std::int32_t nb = (io.last_position + 1) / 4;
+                for (std::int32_t q = (nb * 4) >> 6; q <= (p >> 6) && bad.empty(); ++q) {
+                    if (q >= hot && q < cap_pages && table[q] < 0)
+                        bad = "tail page " + std::to_string(q) + " of query " + std::to_string(t) +
+                              " is not resident";
+                }
+            }
+            if (!bad.empty())
+                std::fprintf(stderr, "[tier] cache %d layer %d: %s\n", cache, layer_idx, bad.c_str());
+        }
+    }
     if (prof_on) prof.mark(s, "qsa_attn");
     k::qsa_attention(st.kv, ws.q, ws.qkv, io.positions, ws.selected, ws.counts, T, ws.attn_ws,
                      ws.attn_ws_bytes, ws.attn, s);
     if (prof_on) prof.mark_end(s, "qsa_attn");
+    static const bool tier_sent = std::getenv("PICKLE_TIER_SENT") != nullptr;
+    if (tier_sent && io.pass == Pass::Prefill) {
+        CUDA_CHECK(cudaStreamSynchronize(s));
+        // Is the query itself already NaN (came from X) or does attention make it NaN?
+        {
+            std::vector<__nv_bfloat16> qrow(std::size_t(dims::kQsaAttnOut));
+            CUDA_CHECK(cudaMemcpy(qrow.data(), ws.q + std::size_t(53) * dims::kQsaAttnOut,
+                                  std::size_t(dims::kQsaAttnOut) * 2, cudaMemcpyDeviceToHost));
+            int qnan = 0;
+            for (const __nv_bfloat16 v : qrow) qnan += std::isnan(static_cast<float>(v));
+            std::fprintf(stderr, "[tier] cache %d layer %d: Q row53 nan=%d first=%g\n", cache,
+                         layer_idx, qnan, static_cast<float>(qrow[0]));
+        }
+        std::vector<__nv_bfloat16> row(std::size_t(dims::kQsaAttnOut));
+        CUDA_CHECK(cudaMemcpy(row.data(), ws.attn + std::size_t(53) * dims::kQsaAttnOut,
+                              std::size_t(dims::kQsaAttnOut) * 2, cudaMemcpyDeviceToHost));
+        int nan = 0;
+        for (const __nv_bfloat16 v : row) nan += std::isnan(static_cast<float>(v));
+        if (nan > 0) {
+            std::fprintf(stderr, "[tier] cache %d layer %d: attn row53 nan=%d first=%g\n", cache,
+                         layer_idx, nan, static_cast<float>(row[0]));
+            const std::vector<std::int32_t> sentinel = ctx_.state->debug_mirror_sentinel_pages(cache);
+            std::fprintf(stderr, "[tier] cache %d: %zu mirror pages never written\n", cache,
+                         sentinel.size());
+            for (std::size_t j = 0; j < std::size_t(8) && j < sentinel.size(); ++j)
+                std::fprintf(stderr, "[tier]   unwritten page %d\n", sentinel[j]);
+        }
+    }
     const bool ablate_attn = layer_idx >= 0 && ctx_.ablation && ctx_.ablation->dir_attn &&
                              ctx_.ablation->w_attn &&
                              (io.pass != Pass::Prefill || ((ctx_.ablation->attn_mask >> layer_idx) & 1ull));
@@ -306,6 +390,17 @@ void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* 
         if (prof_on) prof.mark(s, "qsa_gemm_o");
         dense(ws.attn, T, w.o, k::linear_gr_write(X, ws.inj), s);
         if (prof_on) prof.mark_end(s, "qsa_gemm_o");
+    }
+    static const bool tier_dbg3 = std::getenv("PICKLE_TIER_DEBUG") != nullptr;
+    if (tier_dbg3 && io.pass == Pass::Prefill) {
+        CUDA_CHECK(cudaStreamSynchronize(s));
+        std::vector<float> xrow{std::size_t(dims::kStreamHidden)};
+        CUDA_CHECK(cudaMemcpy(xrow.data(), X + std::size_t(53) * dims::kStreamHidden,
+                              std::size_t(dims::kStreamHidden) * 4, cudaMemcpyDeviceToHost));
+        int xnan = 0;
+        for (const float v : xrow) xnan += std::isnan(v);
+        std::fprintf(stderr, "[tier] cache %d layer %d: X-after-attention row53 nan=%d first=%g\n",
+                     cache, layer_idx, xnan, static_cast<double>(xrow[0]));
     }
 }
 
@@ -326,6 +421,23 @@ void Forward::moe(const MoeWeights& w, int32_t l, float* X, const StepIo& io, cu
     }
     auto& prof = PrefillProfiler::get();
     const bool prof_moe = prof.on() && io.pass == Pass::Prefill;
+    static const bool dbg_pre = std::getenv("PICKLE_MOE_DEBUG") != nullptr;
+    if (dbg_pre && io.pass == Pass::Prefill && (l == 15 || l == 19 || l == 23)) {
+        CUDA_CHECK(cudaStreamSynchronize(s));
+        static thread_local std::vector<__nv_bfloat16> xn{std::size_t(dims::kStreamHidden)};
+        static thread_local std::vector<__nv_bfloat16> rr{std::size_t(dims::kGrLowRankPadded)};
+        static thread_local std::vector<__nv_bfloat16> mr{std::size_t(dims::kHidden)};
+        CUDA_CHECK(cudaMemcpy(xn.data(), ws.Xn + std::size_t(53) * dims::kStreamHidden,
+                              std::size_t(dims::kStreamHidden) * 2, cudaMemcpyDeviceToHost));
+        int xnan = 0;
+        for (const __nv_bfloat16 v : xn) xnan += std::isnan(static_cast<float>(v));
+        const int rnan = 0, mnan = 0;
+        std::fprintf(stderr, "[moe] layer=%d T=%d row53 nan: Xn=%d r=%d mix=%d | first %g %g %g\n",
+                     l, T, xnan, rnan, mnan, static_cast<double>(static_cast<float>(xn[0])),
+                     static_cast<double>(static_cast<float>(rr[0])),
+                     static_cast<double>(static_cast<float>(mr[0])));
+        (void)0;
+    }
     if (prof_moe) prof.mark(s, "moe");
     if (prof_moe) prof.mark(s, "moe_router");
     dense(ws.mix, T, w.router, k::linear_store_f32(ws.router), s);
@@ -337,6 +449,8 @@ void Forward::moe(const MoeWeights& w, int32_t l, float* X, const StepIo& io, cu
               k::linear_shared_scale(ws.y_shared, ws.router + dims::kExperts, dims::kRouterRows), s);
         if (prof_moe) prof.mark_end(s, "moe_shared");
         if (prof_moe) prof.mark(s, "moe_experts");
+        static const bool dbg_moe = std::getenv("PICKLE_MOE_DEBUG") != nullptr;
+        if (dbg_moe) std::fprintf(stderr, "[moe] layer=%d T=%d\n", l, T);
         k::moe_prefill(ws.mix, ws.router, dims::kRouterRows, T, exp, ws.y_shared, ws.inj, target_X,
                        ws.moe_prefill, s);
         if (prof_moe) prof.mark_end(s, "moe_experts");
@@ -455,6 +569,9 @@ void Forward::mtp_layer_finish_single(float* x_inout, const StepIo& io, cudaStre
     const int32_t max_blocks = ctx_.state->max_blocks();
     k::indexer_score_topk(ws.q_idx, st.block_keys, io.positions, 1, max_blocks, ws.score_ws,
                           ws.score_ws_bytes, ws.selected, ws.counts, s);
+    if (st.kv.tier.table != nullptr) {
+        k::qsa_ram_gather(st.kv, ws.selected, ws.counts, io.positions, 1, s);
+    }
     k::qsa_attention(st.kv, ws.q, ws.qkv, io.positions, ws.selected, ws.counts, 1, ws.attn_ws,
                      ws.attn_ws_bytes, ws.attn, s);
     dense(ws.attn, 1, w.o, k::linear_gr_write(x_inout, ws.inj), s);

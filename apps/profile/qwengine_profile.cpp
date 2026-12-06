@@ -147,6 +147,11 @@ void profile_step_breakdown(ModelRuntime& rt, int32_t T, int iters) {
                     k::indexer_select_launch(ws.score_ws, st.max_blocks(), io.positions, T, ws.selected,
                                              ws.counts, s);
                 });
+                us["08a3_ram_gather_x10"] += timer.measure_us(s, [&] {
+                    if (qst.kv.tier.table != nullptr) {
+                        k::qsa_ram_gather(qst.kv, ws.selected, ws.counts, io.positions, T, s);
+                    }
+                });
                 us["08b_qsa_attn_x10"] += timer.measure_us(s, [&] {
                     k::qsa_attention(qst.kv, ws.q, ws.qkv, io.positions, ws.selected, ws.counts, T,
                                      ws.attn_ws, ws.attn_ws_bytes, ws.attn, s);
@@ -358,6 +363,7 @@ int main(int argc, char** argv) {
         opt.prefill_chunk = 2048;
         int32_t ctx_pos = 256;
         int iters = 10;
+        int dump_tokens = 0;
         for (int i = 1; i < argc; ++i) {
             std::string_view a = argv[i];
             if (a == "--model-dir" && i + 1 < argc) opt.model_dir = argv[++i];
@@ -369,6 +375,7 @@ int main(int argc, char** argv) {
             else if (a == "--ctx" && i + 1 < argc) opt.max_context = std::uint32_t(std::stoul(argv[++i]));
             else if (a == "--prefill-chunk" && i + 1 < argc) opt.prefill_chunk = std::uint32_t(std::stoul(argv[++i]));
             else if (a == "--kv4") opt.kv = kernels::QsaKvFormat::K8V4;
+            else if (a == "--tokens" && i + 1 < argc) dump_tokens = std::stoi(argv[++i]);
             else if (a == "--no-mtp") opt.mtp = false;
             else if (a == "--widths" && i + 1 < argc) ++i;  // width list; parsed by the breakdown loop below
             else throw std::invalid_argument("unknown arg: " + std::string(a));
@@ -385,6 +392,36 @@ int main(int argc, char** argv) {
         // 1. Measure actual CUDA-graphed T=1 and T=4 wall-clock step time
         auto r0 = runner.first_token(ctx_pos);
         int32_t anchor = r0.licensed[0];
+        // Logit fingerprint: a bit-level comparison value for the model output (deterministic).
+        auto fingerprint = [&] {
+            std::vector<float> h(dims::kVocab);
+            CUDA_CHECK(cudaMemcpy(h.data(), rt.ws().logits, sizeof(float) * dims::kVocab,
+                                  cudaMemcpyDeviceToHost));
+            double sum = 0.0;
+            int argmax = 0;
+            float mx   = h[0];
+            for (std::size_t i = 0; i < h.size(); ++i) {
+                sum += double(h[i]);
+                if (h[i] > mx) { mx = h[i]; argmax = static_cast<int>(i); }
+            }
+            std::cout << "logit-fingerprint: sum=" << std::scientific << std::setprecision(10) << sum
+                      << " argmax=" << argmax << " max=" << std::fixed << std::setprecision(4) << mx
+                      << '\n';
+        };
+        fingerprint();
+        if (dump_tokens > 0) {
+            // Bit-exactness probe: the same deterministic greedy token trace under two builds.
+            std::cout << "tokens:" << ' ' << r0.licensed[0];
+            int32_t a = r0.licensed[0];
+            for (int i = 1; i < dump_tokens; ++i) {
+                const std::vector<int32_t> no_drafts;
+                auto r = runner.step(a, no_drafts, false);
+                a = r.licensed[r.count - 1];
+                std::cout << ' ' << a;
+            }
+            std::cout << '\n';
+            fingerprint();
+        }
         // Warmup graphs so GPU settles at steady-state P0 clocks
         for (int i = 0; i < 30; ++i) {
             auto r = runner.step(anchor, {}, false);

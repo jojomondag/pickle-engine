@@ -4,6 +4,7 @@
 #include "core/model_dims.h"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -27,22 +28,46 @@ struct Layout {
   std::array<std::size_t, kQsaCaches> kv{}, indexer{};
   std::size_t ple = 0, dflash_ring = 0, dflash_ring_bytes = 0, total = 0;
   std::size_t gdn_pool_bytes = 0, kv_bytes = 0, indexer_bytes = 0;
+  // RAM tier (PICKLE_RAM_KV): VRAM holds pages [0, hot + cache); the host mirror holds the cold
+  // pages [hot, cap_pages). Tier off: hot = cap_pages, cache = 0 (everything in VRAM).
+  std::size_t tier_meta = 0, tier_meta_bytes = 0;  // per-layer table/owner/cursor block
+  int32_t hot_pages = 0, cache_pages = 0;
 };
 
 Layout layout(const StateOptions& o) {
   const int32_t cap = round_capacity(o.max_context);
+  const std::int32_t cap_pages = cap / kernels::kQsaKvPageTokens;
   Layout l;
   l.num_qsa = o.has_mtp ? kQsaCaches : kMtpCache;
+  if (o.ram_tier) {
+    std::int32_t hot = std::min(round_capacity(o.ram_hot_tokens) / kernels::kQsaKvPageTokens,
+                                cap_pages);
+    std::int32_t cache = o.ram_cache_tokens > 0 && hot < cap_pages
+                             ? round_capacity(o.ram_cache_tokens) / kernels::kQsaKvPageTokens
+                             : 0;
+    if (cache == 0) hot = cap_pages;  // no cache: every page stays hot (the tier is a no-op)
+    l.hot_pages = hot;
+    l.cache_pages = cache;
+  } else {
+    l.hot_pages = cap_pages;
+    l.cache_pages = 0;
+  }
+  const std::int32_t vram_pages = l.hot_pages + l.cache_pages;
   std::size_t off = 0;
   l.gdn_pool_bytes = kernels::gdn_state_pool_bytes(1);
   l.gdn_pool = off;    off = align_up(off + l.gdn_pool_bytes);
   l.gdn_records = off; off = align_up(off + kernels::gdn_records_bytes());
   l.gdn_control = off; off = align_up(off + sizeof(kernels::GdnStepControl));
-  l.kv_bytes = kernels::qsa_kv_layer_bytes(o.kv_format, cap);
+  l.kv_bytes = kernels::qsa_kv_layer_bytes(o.kv_format, vram_pages * kernels::kQsaKvPageTokens);
   l.indexer_bytes = kernels::indexer_state_bytes(cap);
   for (int i = 0; i < l.num_qsa; ++i) {
     l.kv[std::size_t(i)] = off;      off = align_up(off + l.kv_bytes);
     l.indexer[std::size_t(i)] = off; off = align_up(off + l.indexer_bytes);
+  }
+  if (o.ram_tier && l.cache_pages > 0) {
+    l.tier_meta_bytes = kernels::qsa_tier_meta_bytes(cap, l.cache_pages);
+    l.tier_meta = off;
+    off = align_up(off + std::size_t(l.num_qsa) * l.tier_meta_bytes);
   }
   l.ple = off; off = align_up(off + std::size_t(dims::kPleConvState) * dims::kStreamHidden * 2);
   if (o.has_dflash) {
@@ -63,11 +88,12 @@ std::size_t ModelState::device_bytes(const StateOptions& options) { return layou
 std::vector<PositionRegion> ModelState::position_regions(const StateOptions& options) {
   const Layout l = layout(options);
   const int32_t cap = round_capacity(options.max_context);
-  const auto planes = kernels::qsa_kv_planes(options.kv_format, cap);
+  const int32_t hot_tokens = l.hot_pages * kernels::kQsaKvPageTokens;
+  const auto planes = kernels::qsa_kv_planes(options.kv_format, hot_tokens);
   std::vector<PositionRegion> regions;
   for (int i = 0; i < l.num_qsa; ++i) {
     for (const auto& p : planes)
-      if (p.bytes) regions.push_back({l.kv[std::size_t(i)] + p.offset, p.bytes, p.bytes / std::size_t(cap)});
+      if (p.bytes) regions.push_back({l.kv[std::size_t(i)] + p.offset, p.bytes, p.bytes / std::size_t(hot_tokens)});
     // Block keys: one 128-wide bf16 row per 4 tokens, after the 16-entry raw-key ring.
     const std::size_t keys = std::size_t(cap / 4) * 128 * 2;
     regions.push_back({l.indexer[std::size_t(i)] + align_up(16 * 128 * 2), keys, keys / std::size_t(cap)});
@@ -94,7 +120,9 @@ ModelState::ModelState(const StateOptions& options, void* memory)
   num_qsa_caches_ = l.num_qsa;
   for (int i = 0; i < l.num_qsa; ++i) {
     QsaLayerState& q = qsa_[std::size_t(i)];
-    q.kv = kernels::qsa_kv_cache_view(options.kv_format, base + l.kv[std::size_t(i)], capacity_);
+    const std::int32_t vram_tokens =
+        (l.hot_pages + l.cache_pages) * kernels::kQsaKvPageTokens;
+    q.kv = kernels::qsa_kv_cache_view(options.kv_format, base + l.kv[std::size_t(i)], vram_tokens);
     auto* ix = base + l.indexer[std::size_t(i)];
     q.ring = reinterpret_cast<__nv_bfloat16*>(ix);
     q.block_keys = reinterpret_cast<__nv_bfloat16*>(ix + align_up(16 * 128 * 2));
@@ -102,6 +130,47 @@ ModelState::ModelState(const StateOptions& options, void* memory)
       throw std::logic_error("indexer state layout does not fit indexer_state_bytes");
   }
   ple_state_ = reinterpret_cast<__nv_bfloat16*>(base + l.ple);
+  // RAM tier (PICKLE_RAM_KV): bind the per-layer page table / slot owners / cursor and the pinned
+  // host mirror of the cold pages [hot, cap). The mirror is written by the append kernels and
+  // gathered into VRAM on demand; reset() re-initialises the table to all "host" (-1).
+  const std::int32_t cap_pages = capacity_ / kernels::kQsaKvPageTokens;
+  if (options.ram_tier && l.cache_pages > 0) {
+    ram_hot_pages_ = l.hot_pages;
+    ram_cache_pages_ = l.cache_pages;
+    const std::int32_t cold_tokens = (cap_pages - l.hot_pages) * kernels::kQsaKvPageTokens;
+    ram_mirror_layer_bytes_ = kernels::qsa_kv_layer_bytes(options.kv_format, cold_tokens);
+    ram_mirror_ = MappedHostBuffer(ram_mirror_layer_bytes_ * std::size_t(l.num_qsa));
+    ram_mirror_device_ = ram_mirror_.device_ptr();
+    if (std::getenv("PICKLE_TIER_FILL")) {
+        // Debug: sentinel-fill the mirror so never-written pages stay recognisable.
+        std::memset(ram_mirror_.data(), 0xCD, ram_mirror_layer_bytes_ * std::size_t(l.num_qsa));
+    }
+    const std::size_t table_bytes = align_up(std::size_t(cap_pages) * 4);
+    const std::size_t owner_bytes = align_up(std::size_t(l.cache_pages) * 4);
+    const std::size_t cursor_bytes = align_up(4);
+    const std::size_t bitmap_bytes = align_up(std::size_t((cap_pages + 31) / 32) * 4);
+    for (int i = 0; i < l.num_qsa; ++i) {
+      auto* meta = base_ + l.tier_meta + std::size_t(i) * l.tier_meta_bytes;
+      auto* table = reinterpret_cast<std::int32_t*>(meta);
+      auto* owner = reinterpret_cast<std::int32_t*>(meta + table_bytes);
+      auto* cursor = reinterpret_cast<std::uint32_t*>(meta + table_bytes + owner_bytes);
+      auto* touched = reinterpret_cast<std::uint32_t*>(meta + table_bytes + owner_bytes + cursor_bytes);
+      auto* done = reinterpret_cast<std::uint32_t*>(meta + table_bytes + owner_bytes +
+                                              cursor_bytes + bitmap_bytes);
+      auto* mirror = static_cast<unsigned char*>(ram_mirror_device_) +
+                     std::size_t(i) * ram_mirror_layer_bytes_;
+      const auto mirror_view = kernels::qsa_kv_cache_view(options.kv_format, mirror, cold_tokens);
+      qsa_[std::size_t(i)].kv = kernels::qsa_kv_cache_tier(qsa_[std::size_t(i)].kv, table, owner,
+                                                           cursor, l.hot_pages, mirror_view);
+      qsa_[std::size_t(i)].kv.tier.cache_pages = l.cache_pages;
+      qsa_[std::size_t(i)].kv.tier.cap_pages   = cap_pages;
+      qsa_[std::size_t(i)].kv.tier.touched     = touched;
+      qsa_[std::size_t(i)].kv.tier.done        = done;
+    }
+  } else {
+    ram_hot_pages_ = options.ram_tier ? l.hot_pages : 0;
+    ram_cache_pages_ = 0;
+  }
   if (options.has_dflash) {
     dflash_ring_base_ = base + l.dflash_ring;
     dflash_ring_bytes_ = l.dflash_ring_bytes;
@@ -124,6 +193,18 @@ void ModelState::reset(cudaStream_t stream) {
     at = std::max(at, r.offset + r.bytes);
   }
   if (bytes_ > at) CUDA_CHECK(cudaMemsetAsync(base_ + at, 0, bytes_ - at, stream));
+  // RAM tier: table = every logical page "host" (-1), owner = every slot free (-1), cursor = 0.
+  // (The walk above zeroed the tier block; overwrite the two -1 arrays and the cursor.)
+  const Layout l = layout(options_);
+  if (options_.ram_tier && l.cache_pages > 0) {
+    const std::size_t table_bytes = align_up(std::size_t(capacity_ / kernels::kQsaKvPageTokens) * 4);
+    const std::size_t owner_bytes = align_up(std::size_t(l.cache_pages) * 4);
+    for (int i = 0; i < num_qsa_caches_; ++i) {
+      auto* meta = base_ + l.tier_meta + std::size_t(i) * l.tier_meta_bytes;
+      CUDA_CHECK(cudaMemsetAsync(meta, 0xFF, table_bytes + owner_bytes, stream));
+      CUDA_CHECK(cudaMemsetAsync(meta + table_bytes + owner_bytes, 0, 256, stream));
+    }
+  }
   const kernels::GdnStepControl control{0, 0, 0, 0};
   CUDA_CHECK(cudaMemcpyAsync(gdn_control_, &control, sizeof(control), cudaMemcpyHostToDevice, stream));
   CUDA_CHECK(cudaStreamSynchronize(stream));
@@ -156,6 +237,130 @@ std::vector<ModelState::PositionPlane> ModelState::position_planes() const {
   std::vector<PositionPlane> planes;
   for (const PositionRegion& r : position_regions(options_)) planes.push_back({base_ + r.offset, r.bytes_per_token});
   return planes;
+}
+
+std::vector<ModelState::PositionPlane> ModelState::mirror_planes() const {
+  std::vector<PositionPlane> planes;
+  if (ram_mirror_device_ == nullptr) return planes;
+  const Layout l = layout(options_);
+  const std::int32_t cold_tokens =
+      (capacity_ / kernels::kQsaKvPageTokens - l.hot_pages) * kernels::kQsaKvPageTokens;
+  const auto vp = kernels::qsa_kv_planes(options_.kv_format, cold_tokens);
+  for (int i = 0; i < num_qsa_caches_; ++i) {
+    auto* mirror = static_cast<unsigned char*>(ram_mirror_device_) +
+                   std::size_t(i) * ram_mirror_layer_bytes_;
+    for (const auto& p : vp)
+      if (p.bytes) planes.push_back({mirror + p.offset, p.bytes / std::size_t(cold_tokens)});
+  }
+  return planes;
+}
+
+void ModelState::invalidate_cold_pages(cudaStream_t stream) const {
+  const Layout l = layout(options_);
+  if (options_.ram_tier && l.cache_pages > 0) {
+    const std::size_t cap_pages   = std::size_t(capacity_ / kernels::kQsaKvPageTokens);
+    const std::size_t hot_pages   = std::size_t(l.hot_pages);
+    const std::size_t table_bytes = align_up(cap_pages * 4);
+    for (int i = 0; i < num_qsa_caches_; ++i) {
+      auto* table = reinterpret_cast<std::int32_t*>(
+          base_ + l.tier_meta + std::size_t(i) * l.tier_meta_bytes);
+      CUDA_CHECK(cudaMemsetAsync(table + hot_pages, 0xFF, (cap_pages - hot_pages) * 4, stream));
+    }
+  }
+}
+
+std::string ModelState::debug_tier_violation() const {
+  const Layout l = layout(options_);
+  if (!options_.ram_tier || l.cache_pages <= 0) return {};
+  const std::size_t cap_pages = std::size_t(capacity_ / kernels::kQsaKvPageTokens);
+  const std::size_t hot_pages = std::size_t(l.hot_pages);
+  const std::size_t cache     = std::size_t(l.cache_pages);
+  const std::size_t table_bytes = align_up(cap_pages * 4);
+  const std::size_t owner_bytes = align_up(cache * 4);
+  std::vector<std::int32_t> table(cap_pages), owner(cache);
+  for (std::size_t i = 0; i < std::size_t(num_qsa_caches_); ++i) {
+    auto* meta = base_ + l.tier_meta + i * l.tier_meta_bytes;
+    auto* table_p = reinterpret_cast<std::int32_t*>(meta);
+    auto* owner_p = reinterpret_cast<std::int32_t*>(meta + table_bytes);
+    CUDA_CHECK(cudaMemcpy(table.data(), table_p, cap_pages * 4, cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(owner.data(), owner_p, cache * 4, cudaMemcpyDeviceToHost));
+    for (std::size_t q = 0; q < cap_pages; ++q) {
+      const std::int32_t phys = table[q];
+      if (phys >= 0 && !(phys >= std::int32_t(hot_pages) &&
+                         phys < std::int32_t(hot_pages + cache) &&
+                         owner[phys - hot_pages] == std::int32_t(q))) {
+        return "layer " + std::to_string(i) + ": table[" + std::to_string(q) + "]=" +
+               std::to_string(phys);
+      }
+    }
+    for (std::size_t s = 0; s < cache; ++s) {
+      const std::int32_t q = owner[s];
+      // table[q] == -1 is legal: the slot still holds q's bytes but the page was lazily
+      // invalidated (the stale owner tag is re-checked at the next eviction).
+      if (q >= 0 && table[q] != std::int32_t(hot_pages + s) && table[q] != -1) {
+        return "layer " + std::to_string(i) + ": owner[" + std::to_string(s) + "]=" +
+               std::to_string(q);
+      }
+    }
+    // Byte check (PICKLE_TIER_BYTES=1): a resident cold page's VRAM slot must equal its mirror
+    // page (the LRU may have recycled the slot underneath a stale table entry). Checks the K and
+    // V planes.
+    static const bool bytes_check = std::getenv("PICKLE_TIER_BYTES") != nullptr;
+    if (bytes_check) {
+      const std::size_t run_k = std::size_t(2) * kernels::kQsaKvPageTokens *
+                                (options_.kv_format == kernels::QsaKvFormat::BF16 ? 512 : 256);
+      const std::size_t run_ks = std::size_t(2) * kernels::kQsaKvPageTokens * 2;
+      std::vector<unsigned char> a(run_k), b(run_k);
+      const unsigned char* mirror_base =
+          ram_mirror_device_ ? static_cast<const unsigned char*>(ram_mirror_device_) +
+                                   std::size_t(i) * ram_mirror_layer_bytes_
+                             : nullptr;
+      const std::size_t cold = cap_pages - hot_pages;
+      const unsigned char* mirror_v =
+          mirror_base ? mirror_base + cold * (run_k + run_ks) : nullptr;
+      const unsigned char* vram_k = static_cast<const unsigned char*>(qsa_[i].kv.k);
+      const unsigned char* vram_v = static_cast<const unsigned char*>(qsa_[i].kv.v);
+      for (std::size_t q = hot_pages; q < cap_pages; ++q) {
+        const std::int32_t phys = table[q];
+        if (phys < 0 || !mirror_base) continue;
+        CUDA_CHECK(cudaMemcpy(a.data(), vram_k + std::size_t(phys) * run_k, run_k,
+                              cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(b.data(), mirror_base + (q - hot_pages) * run_k, run_k,
+                              cudaMemcpyDeviceToHost));
+        if (a != b) {
+          return "layer " + std::to_string(i) + ": slot K bytes of page " + std::to_string(q) +
+                 " (phys " + std::to_string(phys) + ") != mirror";
+        }
+        CUDA_CHECK(cudaMemcpy(a.data(), vram_v + std::size_t(phys) * run_k, run_k,
+                              cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(b.data(), mirror_v + (q - hot_pages) * run_k, run_k,
+                              cudaMemcpyDeviceToHost));
+        if (a != b) {
+          return "layer " + std::to_string(i) + ": slot V bytes of page " + std::to_string(q) +
+                 " (phys " + std::to_string(phys) + ") != mirror";
+        }
+      }
+    }
+  }
+  return {};
+}
+
+std::vector<std::int32_t> ModelState::debug_mirror_sentinel_pages(std::int32_t cache) const {
+  std::vector<std::int32_t> out;
+  if (ram_mirror_.size() == 0 || cache < 0 || cache >= num_qsa_caches_) return out;
+  const Layout l = layout(options_);
+  const std::size_t cap_pages = std::size_t(capacity_ / kernels::kQsaKvPageTokens);
+  const std::size_t cold      = cap_pages - std::size_t(l.hot_pages);
+  const std::size_t run_k     = std::size_t(2) * kernels::kQsaKvPageTokens * 256;
+  const unsigned char* base =
+      static_cast<const unsigned char*>(ram_mirror_.data()) + std::size_t(cache) * ram_mirror_layer_bytes_;
+  for (std::size_t q = 0; q < cold; ++q) {
+    const unsigned char* p = base + q * run_k;
+    bool all = true;
+    for (std::size_t j = 0; j < run_k && all; ++j) all = (p[j] == 0xCD);
+    if (all) out.push_back(static_cast<std::int32_t>(q + l.hot_pages));
+  }
+  return out;
 }
 
 }  // namespace qwengine::model

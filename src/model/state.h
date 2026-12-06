@@ -3,6 +3,7 @@
 // Persistent per-sequence device state: GDN recurrent/conv state and verify records, the QSA
 // paged KV caches and indexer state (12 main layers + the MTP layer), and the PLE conv state.
 #include "core/arena.h"
+#include "core/host_memory.h"
 #include "kernels/dflash/dflash.h"
 #include "kernels/gdn/gdn.h"
 #include "kernels/qsa/qsa.h"
@@ -13,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace qwengine::model {
@@ -26,6 +28,13 @@ struct StateOptions {
   kernels::QsaKvFormat kv_format = kernels::QsaKvFormat::K8V8;
   bool has_mtp = true;
   bool has_dflash = false;
+  // RAM tier (PICKLE_RAM_KV): KV pages [0, hot) stay in VRAM (identity addressing); every page
+  // >= hot lives in a pinned mapped host mirror and is gathered into an LRU VRAM cache of
+  // ram_cache_tokens tokens on demand, so a context past VRAM's KV budget still runs. Bit-exact:
+  // the mirror is written by the same append kernels and the gather copies whole pages.
+  bool ram_tier = false;
+  int32_t ram_hot_tokens = 131072;
+  int32_t ram_cache_tokens = 131072;
 };
 
 struct QsaLayerState {
@@ -100,6 +109,22 @@ class ModelState {
     std::size_t bytes_per_token;
   };
   [[nodiscard]] std::vector<PositionPlane> position_planes() const;
+  // RAM tier (PICKLE_RAM_KV). ram_mirror_device() == nullptr: the tier is off (all pages hot).
+  [[nodiscard]] int32_t ram_hot_pages() const noexcept { return ram_hot_pages_; }
+  [[nodiscard]] int32_t ram_cache_pages() const noexcept { return ram_cache_pages_; }
+  [[nodiscard]] void* ram_mirror_device() const noexcept { return ram_mirror_device_; }
+  // The mirror's cold-plane device views (host memory: page q >= hot lives at mirror page
+  // q - hot; per layer, planes in the same address order as position_planes()).
+  [[nodiscard]] std::vector<PositionPlane> mirror_planes() const;
+  // Mark every cold logical page host-only (table = -1). Called after the mirror is overwritten
+  // (conversation restore) so resident slots cannot serve stale bytes.
+  void invalidate_cold_pages(cudaStream_t stream) const;
+  // Debug (PICKLE_TIER_DEBUG): check the tier table/owner invariants of every layer after a
+  // stream sync; returns the first violation as text (empty = all layers consistent).
+  [[nodiscard]] std::string debug_tier_violation() const;
+  // Debug (PICKLE_TIER_FILL): logical cold pages whose mirror K-plane run is still the 0xCD
+  // sentinel (never written by an append).
+  [[nodiscard]] std::vector<std::int32_t> debug_mirror_sentinel_pages(std::int32_t cache) const;
 
  private:
   StateOptions options_;
@@ -113,6 +138,11 @@ class ModelState {
   kernels::GdnStepControl* gdn_control_ = nullptr;
   std::array<QsaLayerState, kQsaCaches> qsa_{};
   __nv_bfloat16* ple_state_ = nullptr;
+  MappedHostBuffer ram_mirror_;
+  std::size_t ram_mirror_layer_bytes_ = 0;
+  void* ram_mirror_device_ = nullptr;
+  int32_t ram_hot_pages_ = 0;
+  int32_t ram_cache_pages_ = 0;
   std::array<__nv_bfloat16*, kernels::kDflashLayers> dflash_k_{};
   std::array<__nv_bfloat16*, kernels::kDflashLayers> dflash_v_{};
   unsigned char* dflash_ring_base_ = nullptr;

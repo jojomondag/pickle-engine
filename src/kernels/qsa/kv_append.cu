@@ -80,6 +80,20 @@ __device__ __forceinline__ void append_k8v4_row(const __nv_bfloat16* __restrict_
     }
 }
 
+// RAM tier residency for the page `q` written by one (token, KV head) warp: hot pages (and
+// all-VRAM caches) return the identity VRAM page. A cold page that already owns its slot
+// (table[q] >= 0 and the slot's owner tag matches; owner is SLOT-indexed, table holds the
+// physical page hot+slot) is refreshed in place and returns that physical page; any other cold
+// page invalidates its table entry (forcing a re-gather before attention reads it) and returns -1
+// (mirror-only write). Only lane 0 writes the invalidation; the read is redundant across lanes.
+__device__ __forceinline__ int append_tier_vram_page(const QsaKvTier& tier, int q, int lane) {
+    if (tier.table == nullptr || q < tier.hot_pages) return q;
+    const int s = tier.table[q];
+    if (s >= 0 && tier.owner[s - tier.hot_pages] == q) return s;  // resident: refresh in place
+    if (lane == 0) tier.table[q] = -1;           // force a re-gather before attention reads it
+    return -1;
+}
+
 // Programmatic dependents (pdl.cuh): K and V are read after pdl_wait() through coherent loads.
 __launch_bounds__(kWarps * 32) __global__
     void qsa_kv_append_k8v4_kernel(const __nv_bfloat16* __restrict__ k,
@@ -88,7 +102,8 @@ __launch_bounds__(kWarps * 32) __global__
                                    std::uint8_t* __restrict__ cache_k,
                                    std::uint8_t* __restrict__ cache_v,
                                    __half* __restrict__ scale_k,
-                                   std::uint8_t* __restrict__ scale_v, std::int32_t tokens) {
+                                   std::uint8_t* __restrict__ scale_v, std::int32_t tokens,
+                                   const QsaKvTier tier) {
     __shared__ float scratch[kWarps][qsa::kHeadDim];
     pdl_trigger();
     const int warp = static_cast<int>(threadIdx.x) >> 5;
@@ -98,12 +113,25 @@ __launch_bounds__(kWarps * 32) __global__
     const int kv_head  = unit % qsa::kKvHeads;
     const int token    = unit / qsa::kKvHeads;
     const int position = positions[token];
+    const int q        = paged_kv_physical_page(position);
+    const int offset   = position & kPagedKVPageMask;
     pdl_wait();
-    append_k8v4_row(pdl_coherent(k) + (static_cast<std::int64_t>(token) * qsa::kKvHeads + kv_head) *
-                                          qsa::kHeadDim,
-                    pdl_coherent(v) + static_cast<std::int64_t>(token) * v_ld + kv_head * qsa::kHeadDim,
-                    cache_k, cache_v, scale_k, scale_v, kv_head, paged_kv_physical_page(position),
-                    position & kPagedKVPageMask, lane, scratch[warp]);
+    const auto* k_row = pdl_coherent(k) +
+                        (static_cast<std::int64_t>(token) * qsa::kKvHeads + kv_head) * qsa::kHeadDim;
+    const auto* v_row = pdl_coherent(v) + static_cast<std::int64_t>(token) * v_ld + kv_head * qsa::kHeadDim;
+    const int vram_page = append_tier_vram_page(tier, q, lane);
+    if (tier.table != nullptr && q >= tier.hot_pages) {
+        append_k8v4_row(k_row, v_row,
+                        static_cast<std::uint8_t*>(tier.mirror_k),
+                        static_cast<std::uint8_t*>(tier.mirror_v),
+                        static_cast<__half*>(tier.mirror_k_scale),
+                        static_cast<std::uint8_t*>(tier.mirror_v_scale),
+                        kv_head, q - tier.hot_pages, offset, lane, scratch[warp]);
+    }
+    if (vram_page >= 0) {
+        append_k8v4_row(k_row, v_row, cache_k, cache_v, scale_k, scale_v, kv_head, vram_page,
+                        offset, lane, scratch[warp]);
+    }
 }
 
 // K8V8: K and V both use the row-256 E4M3 codec (one warp per (token, KV head)).
@@ -114,7 +142,7 @@ __launch_bounds__(kWarps * 32) __global__
                                    std::uint8_t* __restrict__ cache_k,
                                    std::uint8_t* __restrict__ cache_v,
                                    __half* __restrict__ scale_k, __half* __restrict__ scale_v,
-                                   std::int32_t tokens) {
+                                   std::int32_t tokens, const QsaKvTier tier) {
     pdl_trigger();
     const int warp = static_cast<int>(threadIdx.x) >> 5;
     const int lane = static_cast<int>(threadIdx.x) & 31;
@@ -126,11 +154,22 @@ __launch_bounds__(kWarps * 32) __global__
     const int page     = paged_kv_physical_page(position);
     const int offset   = position & kPagedKVPageMask;
     pdl_wait();
-    append_fp8_row(pdl_coherent(k) + (static_cast<std::int64_t>(token) * qsa::kKvHeads + kv_head) *
-                                         qsa::kHeadDim,
-                   cache_k, scale_k, kv_head, page, offset, lane);
-    append_fp8_row(pdl_coherent(v) + static_cast<std::int64_t>(token) * v_ld + kv_head * qsa::kHeadDim,
-                   cache_v, scale_v, kv_head, page, offset, lane);
+    const auto* k_row = pdl_coherent(k) +
+                        (static_cast<std::int64_t>(token) * qsa::kKvHeads + kv_head) * qsa::kHeadDim;
+    const auto* v_row = pdl_coherent(v) + static_cast<std::int64_t>(token) * v_ld + kv_head * qsa::kHeadDim;
+    const int vram_page = append_tier_vram_page(tier, page, lane);
+    if (tier.table != nullptr && page >= tier.hot_pages) {
+        append_fp8_row(k_row, static_cast<std::uint8_t*>(tier.mirror_k),
+                       static_cast<__half*>(tier.mirror_k_scale), kv_head, page - tier.hot_pages,
+                       offset, lane);
+        append_fp8_row(v_row, static_cast<std::uint8_t*>(tier.mirror_v),
+                       static_cast<__half*>(tier.mirror_v_scale), kv_head, page - tier.hot_pages,
+                       offset, lane);
+    }
+    if (vram_page >= 0) {
+        append_fp8_row(k_row, cache_k, scale_k, kv_head, vram_page, offset, lane);
+        append_fp8_row(v_row, cache_v, scale_v, kv_head, vram_page, offset, lane);
+    }
 }
 
 // One warp copies one (token, KV head) row of K and of V: 512 bytes each, 16 bytes per lane.
@@ -139,7 +178,8 @@ __launch_bounds__(kWarps * 32) __global__
                                    const __nv_bfloat16* __restrict__ v, std::int64_t v_ld,
                                    const std::int32_t* __restrict__ positions,
                                    __nv_bfloat16* __restrict__ cache_k,
-                                   __nv_bfloat16* __restrict__ cache_v, std::int32_t tokens) {
+                                   __nv_bfloat16* __restrict__ cache_v, std::int32_t tokens,
+                                   const QsaKvTier tier) {
     pdl_trigger();
     const int warp = static_cast<int>(threadIdx.x) >> 5;
     const int lane = static_cast<int>(threadIdx.x) & 31;
@@ -148,15 +188,27 @@ __launch_bounds__(kWarps * 32) __global__
     const int kv_head  = unit % qsa::kKvHeads;
     const int token    = unit / qsa::kKvHeads;
     const int position = positions[token];
-    const std::int64_t dst =
-        paged_kv_position_offset<qsa::kHeadDim, qsa::kKvHeads>(kv_head, position, lane * 8);
+    const int q        = paged_kv_physical_page(position);
+    const int offset   = position & kPagedKVPageMask;
     pdl_wait();
     const __nv_bfloat16* k_row =
         pdl_coherent(k) + (static_cast<std::int64_t>(token) * qsa::kKvHeads + kv_head) * qsa::kHeadDim;
     const __nv_bfloat16* v_row =
         pdl_coherent(v) + static_cast<std::int64_t>(token) * v_ld + kv_head * qsa::kHeadDim;
-    store_vec(cache_k + dst, load_vec<int4>(k_row + lane * 8));
-    store_vec(cache_v + dst, load_vec<int4>(v_row + lane * 8));
+    const int vram_page = append_tier_vram_page(tier, q, lane);
+    if (tier.table != nullptr && q >= tier.hot_pages) {
+        const std::int64_t dst = paged_kv_element_offset<qsa::kHeadDim, qsa::kKvHeads>(
+            q - tier.hot_pages, kv_head, offset, lane * 8);
+        store_vec(static_cast<__nv_bfloat16*>(tier.mirror_k) + dst, load_vec<int4>(k_row + lane * 8));
+        store_vec(static_cast<__nv_bfloat16*>(tier.mirror_v) + dst, load_vec<int4>(v_row + lane * 8));
+    }
+    if (vram_page >= 0) {
+        const std::int64_t dst =
+            paged_kv_element_offset<qsa::kHeadDim, qsa::kKvHeads>(vram_page, kv_head, offset,
+                                                                  lane * 8);
+        store_vec(cache_k + dst, load_vec<int4>(k_row + lane * 8));
+        store_vec(cache_v + dst, load_vec<int4>(v_row + lane * 8));
+    }
 }
 
 // Fused Q/K RMSNorm + RoPE + K8V8 KV-cache append: one warp (1 CTA) per unit,
@@ -171,7 +223,7 @@ __global__ __launch_bounds__(32, 8) void qsa_qk_norm_rope_kv_append_k8v8_kernel(
     const float* __restrict__ k_weight, const std::int32_t* __restrict__ positions,
     __nv_bfloat162* __restrict__ q_out, std::uint8_t* __restrict__ cache_k,
     std::uint8_t* __restrict__ cache_v, __half* __restrict__ scale_k,
-    __half* __restrict__ scale_v) {
+    __half* __restrict__ scale_v, const QsaKvTier tier) {
     __shared__ __nv_bfloat162 s_k[kFusedHeadPairs];
     pdl_trigger();
     const int lane  = static_cast<int>(threadIdx.x);
@@ -189,7 +241,15 @@ __global__ __launch_bounds__(32, 8) void qsa_qk_norm_rope_kv_append_k8v8_kernel(
         const __nv_bfloat16* v_row = pdl_coherent(qkv) +
                                      static_cast<std::int64_t>(token) * qsa::kQkvLd +
                                      qsa::kValueCol + kv_head * qsa::kHeadDim;
-        append_fp8_row(v_row, cache_v, scale_v, kv_head, page, offset, lane);
+        const int vram_page = append_tier_vram_page(tier, page, lane);
+        if (tier.table != nullptr && page >= tier.hot_pages) {
+            append_fp8_row(v_row, static_cast<std::uint8_t*>(tier.mirror_v),
+                           static_cast<__half*>(tier.mirror_v_scale), kv_head,
+                           page - tier.hot_pages, offset, lane);
+        }
+        if (vram_page >= 0) {
+            append_fp8_row(v_row, cache_v, scale_v, kv_head, vram_page, offset, lane);
+        }
         return;
     }
 
@@ -247,8 +307,18 @@ __global__ __launch_bounds__(32, 8) void qsa_qk_norm_rope_kv_append_k8v8_kernel(
 #pragma unroll
         for (int step = 0; step < 4; ++step) s_k[lane + step * kWarpSize] = out[step];
         __syncwarp();
-        append_fp8_row(reinterpret_cast<const __nv_bfloat16*>(s_k), cache_k, scale_k, kv_head,
-                       paged_kv_physical_page(position), position & kPagedKVPageMask, lane);
+        const auto* k_row = reinterpret_cast<const __nv_bfloat16*>(s_k);
+        const int page      = paged_kv_physical_page(position);
+        const int vram_page = append_tier_vram_page(tier, page, lane);
+        if (tier.table != nullptr && page >= tier.hot_pages) {
+            append_fp8_row(k_row, static_cast<std::uint8_t*>(tier.mirror_k),
+                           static_cast<__half*>(tier.mirror_k_scale), kv_head,
+                           page - tier.hot_pages, position & kPagedKVPageMask, lane);
+        }
+        if (vram_page >= 0) {
+            append_fp8_row(k_row, cache_k, scale_k, kv_head, vram_page,
+                           position & kPagedKVPageMask, lane);
+        }
     }
 }
 
@@ -308,6 +378,28 @@ QsaKvCache qsa_kv_cache_view(QsaKvFormat format, void* base, int32_t capacity_to
     return cache;
 }
 
+QsaKvCache qsa_kv_cache_tier(QsaKvCache cache, std::int32_t* table, std::int32_t* owner,
+                             std::uint32_t* cursor, int32_t hot_pages,
+                             QsaKvCache mirror_view) {
+    cache.tier.table       = table;
+    cache.tier.owner       = owner;
+    cache.tier.cursor      = cursor;
+    cache.tier.hot_pages   = hot_pages;
+    cache.tier.mirror_k    = mirror_view.k;
+    cache.tier.mirror_v    = mirror_view.v;
+    cache.tier.mirror_k_scale = mirror_view.k_scale;
+    cache.tier.mirror_v_scale = mirror_view.v_scale;
+    return cache;
+}
+
+std::size_t qsa_tier_meta_bytes(int32_t capacity_tokens, int32_t cache_pages) {
+    const auto align = [](std::size_t v) { return (v + 255) / 256 * 256; };
+    const std::size_t cap_pages = std::size_t(std::max(capacity_tokens, 0)) / kQsaKvPageTokens;
+    const std::size_t words     = (cap_pages + 31) / 32;
+    return align(cap_pages * 4) + align(std::size_t(std::max(cache_pages, 0)) * 4) + align(4) +
+           2 * align(words * 4);
+}
+
 void qsa_kv_append(const QsaKvCache& cache, const __nv_bfloat16* k, const __nv_bfloat16* v,
                    int64_t v_ld, const int32_t* positions, int32_t tokens, cudaStream_t stream) {
     if (tokens <= 0) return;
@@ -317,16 +409,16 @@ void qsa_kv_append(const QsaKvCache& cache, const __nv_bfloat16* k, const __nv_b
         CUDA_CHECK(pdl_launch(qsa_kv_append_k8v4_kernel, dim3(grid), dim3(kWarps * 32), 0, stream, k, v,
                               v_ld, positions, static_cast<std::uint8_t*>(cache.k),
                               static_cast<std::uint8_t*>(cache.v), static_cast<__half*>(cache.k_scale),
-                              static_cast<std::uint8_t*>(cache.v_scale), tokens));
+                              static_cast<std::uint8_t*>(cache.v_scale), tokens, cache.tier));
     } else if (cache.format == QsaKvFormat::K8V8) {
         CUDA_CHECK(pdl_launch(qsa_kv_append_k8v8_kernel, dim3(grid), dim3(kWarps * 32), 0, stream, k, v,
                               v_ld, positions, static_cast<std::uint8_t*>(cache.k),
                               static_cast<std::uint8_t*>(cache.v), static_cast<__half*>(cache.k_scale),
-                              static_cast<__half*>(cache.v_scale), tokens));
+                              static_cast<__half*>(cache.v_scale), tokens, cache.tier));
     } else {
         CUDA_CHECK(pdl_launch(qsa_kv_append_bf16_kernel, dim3(grid), dim3(kWarps * 32), 0, stream, k, v,
                               v_ld, positions, static_cast<__nv_bfloat16*>(cache.k),
-                              static_cast<__nv_bfloat16*>(cache.v), tokens));
+                              static_cast<__nv_bfloat16*>(cache.v), tokens, cache.tier));
     }
 }
 
@@ -343,7 +435,7 @@ void qsa_qk_norm_rope_kv_append(const QsaKvCache& cache, const __nv_bfloat16* qk
                               static_cast<std::uint8_t*>(cache.k),
                               static_cast<std::uint8_t*>(cache.v),
                               static_cast<__half*>(cache.k_scale),
-                              static_cast<__half*>(cache.v_scale)));
+                              static_cast<__half*>(cache.v_scale), cache.tier));
         return;
     }
     qsa_qk_norm_rope(qkv, q_norm, k_norm, positions, tokens, q_out, k_scratch, stream);

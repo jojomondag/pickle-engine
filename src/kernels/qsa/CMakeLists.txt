@@ -3,6 +3,7 @@ add_library(qwengine_kernels_qsa STATIC
   indexer.cu
   kv_append.cu
   qk_norm_rope.cu
+  ram_gather.cu
 )
 qwengine_cuda_target(qwengine_kernels_qsa)
 qwengine_internal_includes(qwengine_kernels_qsa)

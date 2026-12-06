@@ -20,9 +20,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
 #include <type_traits>
+#include <vector>
 
 // Activation terms of the FP4 path: 1 = single-pass A4 (default), 2 = Basalt's two-pass
 // residual mode (a second E2M1 plane of the quantization residual; twice the MMAs).
@@ -185,7 +187,7 @@ __global__ void prefill_topk_kernel(const float* __restrict__ logits, int ld, in
 }
 
 __global__ void __launch_bounds__(1024)
-prefill_route_kernel(const int* __restrict__ idx, int T, int TR, MoePrefillWorkspace w) {
+prefill_route_kernel(const int* __restrict__ idx, int T, int TR, MoePrefillWorkspace w, int dbg) {
     __shared__ int offs[kExperts], tile0[kExperts + 1], cursor[kExperts];
     const int tid = static_cast<int>(threadIdx.x);
     if (tid == 0) {
@@ -211,8 +213,13 @@ prefill_route_kernel(const int* __restrict__ idx, int T, int TR, MoePrefillWorks
     for (int p = tid; p < T * kTopK; p += static_cast<int>(blockDim.x)) {
         const int e = idx[p];
         const int pos = offs[e] + atomicAdd(&cursor[e], 1);
-        w.pair_token[pos] = p / kTopK;
-        w.pair_dst[pos] = p;
+        if (dbg && pos < 0) {
+            printf("route dbg: p=%d e=%d offs[e]=%d counts[e]=%d pos=%d pair_token=%p\n", p, e,
+                   offs[e], w.counts[e], pos, (const void*)w.pair_token);
+        }
+        const int pos_c = dbg ? std::max(0, std::min(pos, T * kTopK - 1)) : pos;
+        w.pair_token[pos_c] = p / kTopK;
+        w.pair_dst[pos_c] = p;
     }
 }
 
@@ -930,9 +937,28 @@ void moe_prefill(const __nv_bfloat16* x, const float* router_logits, std::int32_
     prefill_topk_kernel<<<(T + 7) / 8, 256, 0, stream>>>(router_logits, router_ld, T, ws.idx,
                                                          ws.wts, ws.counts);
     CUDA_CHECK(cudaGetLastError());
+    static const bool dbg = std::getenv("PICKLE_MOE_DEBUG") != nullptr;
+    if (dbg) {
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        std::vector<std::int32_t> c(kExperts);
+        CUDA_CHECK(cudaMemcpy(c.data(), ws.counts, kExperts * 4, cudaMemcpyDeviceToHost));
+        std::int32_t sum = 0, neg = 0;
+        for (const std::int32_t v : c) {
+            sum += v;
+            neg += (v < 0);
+        }
+        // Router logits of token 53 (the p=424.. row that produced e=256): NaN check.
+        std::vector<float> row(8);
+        CUDA_CHECK(cudaMemcpy(row.data(), router_logits + std::size_t(53) * router_ld, 8 * 4,
+                              cudaMemcpyDeviceToHost));
+        std::fprintf(stderr, "moe_prefill dbg: T=%d counts_sum=%d neg=%d row53=%g,%g,%g,%g,%g,%g,%g,%g "
+                    "pair_token=%p\n",
+                    T, sum, neg, row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7],
+                    (const void*)ws.pair_token);
+    }
     const int tm = moe_tile_rows(T);
     const int max_tiles = moe_max_tiles_for(T, tm);
-    prefill_route_kernel<<<1, 1024, 0, stream>>>(ws.idx, T, tm, ws);
+    prefill_route_kernel<<<1, 1024, 0, stream>>>(ws.idx, T, tm, ws, dbg ? 1 : 0);
     CUDA_CHECK(cudaGetLastError());
 
     const int pairs = T * kTopK;

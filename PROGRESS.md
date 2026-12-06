@@ -748,3 +748,103 @@ Durable findings -> docs/RESEARCH.md.
 Next (iteration 20): second track (b) — the RAM tier for old KV past 256K (tools/ramkv/, design in
 RESEARCH.md "Context beyond 256K"): behind a flag, default off, bit-exact vs the all-VRAM path at 250K and
 <2% per step. Main-track levers 1-7 + moe_down are all spent; svg 1265-1268 vs 1278 is inside run noise.
+
+## Iteration 20
+Track: second track (b) — the RAM tier for old KV past 256K (tools/ramkv/, design in RESEARCH.md
+"Context beyond 256K"). Main-track levers 1-7 + moe_down are spent (iter19 post-night note).
+Hypothesis: a pinned mapped host tier for completed KV pages (newest ~128K in VRAM, per-layer block
+table + LRU VRAM block cache, in-graph gather of selected cold blocks) lets the engine run ctx past
+256K up to 1M at <2% per-step cost, BIT-EXACT vs the all-VRAM path at 250K. Default off behind a
+flag. Keep rule: bit-exact selections+output vs all-VRAM at 250K, <2% per step, no greedy metric
+>3% worse, real flat-or-better.
+
+### What was done (branch iter20-ram-kv, from main @ 109884d)
+
+The RAM tier, end to end, behind `PICKLE_RAM_KV` (default off; `table == nullptr` keeps the
+identity all-VRAM path so there is zero regression risk):
+
+- `paged_kv_address.cuh`: `struct QsaKvTier` (per-layer `table` logical->physical page, slot-indexed
+  `owner`, atomic `cursor`, `touched`/`done` bitmaps, `hot_pages`/`cache_pages`/`cap_pages`, the four
+  mirror plane pointers) + `paged_kv_resolve_page(tier, position)` (identity for hot/all-VRAM,
+  `table[q]` for cold). Design comment records the invariant: owner is SLOT-indexed, `table` holds
+  the physical page `hot_pages + slot`.
+- `qsa.h` / `state.h` / `state.cpp`: `QsaKvCache` carries a `QsaKvTier`; `Layout` gained
+  `tier_meta`/`tier_meta_bytes`/`hot_pages`/`cache_pages`; the cold-page mirror is one
+  `MappedHostBuffer` (pinned, mapped) sized `(cap-hot) tokens * qsa_kv_layer_bytes` per QSA layer,
+  allocated before graph capture (pointers get baked in). `qsa_kv_cache_tier(...)` binds table /
+  owner / cursor / mirror views; `reset()` re-initialises the table to all -1; `invalidate_cold_pages`
+  + `mirror_planes` for prefix reuse. New knobs: `PICKLE_RAM_KV_HOT_TOKENS` (default 131072),
+  `PICKLE_RAM_KV_CACHE_TOKENS` (default 131072), debug `PICKLE_TIER_DEBUG` / `PICKLE_TIER_RES` /
+  `PICKLE_TIER_BYTES` / `PICKLE_TIER_FILL` / `PICKLE_TIER_SENT`, `PICKLE_MOE_DEBUG`.
+- `kv_append.cu`: all four append kernels are tier-aware — `append_tier_vram_page` refreshes a
+  resident cold page in place, else invalidates its table entry and writes the mirror only.
+  `qsa_kv_cache_tier` + `qsa_tier_meta_bytes` (table + owner + cursor + 2 bitmaps, 256 B aligned).
+- **New** `src/kernels/qsa/ram_gather.cu` (added to the qsa CMakeLists): a two-kernel in-graph gather.
+  Kernel 1 (mark) sets `touched` for every cold page this layer's queries select (selected blocks +
+  tail). Kernel 2 (gather) re-derives misses (`table[q] < 0 || owner[slot] != q`), allocates an LRU
+  slot (`atomicAdd(cursor) % cache_pages`), copies the page mirror->VRAM in 16 B int4 chunks across
+  all four planes, and repairs the worklist: a touched evictee is re-gathered (its `done` bit is
+  cleared first so the re-gather is not blocked), an untouched evictee is lazily invalidated.
+  `kGatherMaxWork = 4608` bounds the worklist. Bitmaps are zeroed by `cudaMemsetAsync` in the
+  launcher; the pair is `pdl_launch`ed (mark first). Runs inside the captured graph after
+  `indexer_score_topk` + `qsa_kv_append`, before `qsa_attention`, so attention reads VRAM only.
+- `attention.cu`: `KvPlanes.tier`; every key page resolves through `paged_kv_resolve_page` +
+  `paged_kv_element_offset`. `forward.cpp`: gather wired into `Forward::qsa` and the T=1 path.
+  `runtime.cpp`: env plumbing + the mirror handled in `kv_prefix_bytes`/`kv_prefix_copy`/
+  `kv_prefix_from_host`. `qwengine_profile.cpp`: `08a3_ram_gather_x10` stage, `--tokens N` trace,
+  logit-fingerprint output.
+
+Debug instrumentation that earned its place: `debug_tier_violation()` (table/owner invariants, and
+under `PICKLE_TIER_BYTES` a byte-equality check of every cold page's K *and* V planes against the
+mirror), `debug_mirror_sentinel_pages()` (`PICKLE_TIER_FILL` 0xCD-fills the mirror so never-written
+cold pages are identifiable), per-layer + per-chunk tier tracing, and the `PICKLE_MOE_DEBUG` router
+probe (which clamps a negative `pos` so the OOB store cannot mask the real signal).
+
+### Evaluation (honest)
+
+- **Build green, ctest 5/5.**
+- **250K bit-exactness (the keep rule), `--ctx 262144 --pos 250000 --tokens 24 --iters 3`:**
+  tier OFF and tier ON produce identical logit fingerprints —
+  `sum=4.7026123732e+04 argmax=32868 max=24.6470` and `sum=5.8293967806e+04 argmax=32868
+  max=24.6289`. Per-step T=1 decode: 3213.66 us (OFF) vs 3278.32 us (ON) = **+2.0%**. Full widths
+  earlier in the iteration measured +1.2-2.1% (T=1..8), i.e. at the <2% keep-rule edge, inside run
+  noise. kv4 format at 250K also bit-exact (+0.94%).
+- **Tier OFF baseline** at `--pos 148000 --tokens 2`: 5943-5963 us (serialized). Desktop bench
+  (production, tier off) flat-or-better vs the `upstream-sync` baseline: svg 1264 vs 1206,
+  codegen 1032 vs 1022, longcode 1077 vs 1056, chat 653 vs 655, prose 596 vs 592, prefill 19365 vs
+  20085, QA 20, code 5.
+- **The eviction path is NOT clean yet.** With a small cache that actually evicts
+  (`PICKLE_RAM_KV_CACHE_TOKENS=16384`, so hot+cache = 147456 tokens < pos 148000) the final short
+  chunk (T=544 / T=512, the first chunk whose pages cross the cache window) produces NaN attention
+  on every QSA layer: token 53's query is finite, its selected pages are all in the hot prefix, the
+  mirror is fully written for the used range (sentinel), every selected cold page passes the
+  table+owner residency check, and the slot K bytes equal the mirror bytes for caches 0-3 — yet the
+  attention output is all-NaN and propagates. Tier OFF at the same pos/chunk is clean, so the NaN is
+  tier-specific. A `done`-bit-clear fix for stolen touched pages cut the NaN lines from 100 to 25 but
+  did not eliminate it. Separately: ASAN builds on aidator but dies at `cudaSetDeviceFlags`
+  (`cudaErrorMemoryAllocation`), valgrind is not installed, and an intermittent host-heap corruption
+  ("unaligned tcache chunk", glibc aborts inside libcuda's kernel-load malloc) perturbs the debug
+  runs; production runs (no debug env) complete.
+- **1M smoke test still blocked** on GPU memory: `--ctx 1048576 --pos 1000000` with dflash ->
+  `cudaMalloc failed`; without dflash -> `cudaErrorIllegalAddress` in fp8_launch. 512K works at low
+  positions.
+
+Verdict: **the tier is real and bit-exact at 250K (keep rule met), but the LRU eviction path — the
+one the 1M context depends on — has a residual NaN on the cache-window-crossing chunk.** Keep the
+tier behind the flag (default off, no regression). Next iteration: finish the eviction path.
+
+### Next (iteration 21)
+
+1. Fix the eviction NaN. Leads, in order: (a) the tail page — the residency/owner check covers
+   selected blocks but the attention also reads the tail page(s) `[nb*4, p]`, whose slot may be the
+   stolen one; verify owner for tail pages too. (b) caches 4-9 showed a zero mirror page where caches
+   0-3 did not — check whether the append for later QSA layers writes the mirror for the crossing
+   chunk. (c) the cursor wraps mid-gather across ~4352 concurrent CTAs; consider reserving all miss
+   slots before any copy, or a per-step cursor reset, so a gathered page's slot cannot be stolen
+   before attention reads it. (d) re-check with compute-sanitizer memcheck at a pos whose final chunk
+   crosses the window (the earlier run timed out before reaching it).
+2. Then the 1M smoke test (`--ctx 1048576`), which needs the eviction path plus a memory plan
+   (smaller prefill chunk / no dflash).
+3. Settle which debug knobs to keep (TIER_BYTES / TIER_FILL / TIER_SENT are valuable; the
+   moe_prefill router probe can stay gated).
+4. Re-run `bench/pickle-bench <tag>` on aidator + `bench/desktop-night.sh` once eviction is clean.

@@ -120,6 +120,23 @@ ModelRuntime::ModelRuntime(const RuntimeOptions& options) : options_(options) {
         sopt.kv_format   = options_.kv;
         sopt.has_mtp     = options_.mtp;
         sopt.has_dflash  = has_dflash;
+        // RAM tier (PICKLE_RAM_KV): pinned host mirror for KV pages past the hot prefix.
+        if (const char* env = std::getenv("PICKLE_RAM_KV")) {
+            sopt.ram_tier = std::atoi(env) != 0;
+            if (const char* hot = std::getenv("PICKLE_RAM_KV_HOT_TOKENS")) {
+                const int v = std::atoi(hot);
+                if (v > 0) sopt.ram_hot_tokens = v;
+            }
+            if (const char* cache = std::getenv("PICKLE_RAM_KV_CACHE_TOKENS")) {
+                const int v = std::atoi(cache);
+                if (v >= 0) sopt.ram_cache_tokens = v;
+            }
+            if (sopt.ram_tier)
+                spdlog::info("RAM KV tier: hot {:.0f}K tokens in VRAM, {:.0f}K-token LRU cache, "
+                             "cold pages in pinned host RAM",
+                             double(sopt.ram_hot_tokens) / 1024,
+                             double(sopt.ram_cache_tokens) / 1024);
+        }
         state_           = std::make_unique<ModelState>(sopt);
 
         WorkspaceOptions wsopt;
@@ -267,6 +284,7 @@ void ModelRuntime::prefill(std::span<const int32_t> tokens, const PrefillHooks* 
     }
     note_dflash_tokens(tokens);
     std::size_t done = 0;
+    static const bool tier_debug = std::getenv("PICKLE_TIER_DEBUG") != nullptr;
     while (done < tokens.size()) {
         int32_t T =
             int32_t(std::min<std::size_t>(std::size_t(options_.prefill_chunk), tokens.size() - done));
@@ -275,8 +293,15 @@ void ModelRuntime::prefill(std::span<const int32_t> tokens, const PrefillHooks* 
         const bool last     = done + std::size_t(T) == tokens.size();
         const bool has_next = !last || next_token.has_value();
         const int32_t next  = last ? next_token.value_or(0) : tokens[done + std::size_t(T)];
+        if (tier_debug) std::fprintf(stderr, "[tier] chunk at token %zu (T=%d)\n", done, T);
         prefill_chunk(tokens.data() + done, T, has_next, next, hooks);
         done += std::size_t(T);
+        if (tier_debug) {
+            const std::string v = state_->debug_tier_violation();
+            if (!v.empty()) {
+                std::fprintf(stderr, "[tier] violation after %zu tokens: %s\n", done, v.c_str());
+            }
+        }
     }
     PrefillProfiler::get().report();
 }
@@ -319,6 +344,7 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
     io.positions     = w.positions;
     io.pass          = Pass::Prefill;
     io.last_position = p0 + T - 1;
+    static const bool tier_debug = std::getenv("PICKLE_TIER_DEBUG") != nullptr;
 
     forward_->embed(io, stream_);
     if (prof.on()) prof.mark_end(stream_, "embed");
@@ -328,7 +354,15 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
     }
     if (prof.on()) prof.mark(stream_, "layers");
     for (int32_t l = 0; l < dims::kLayers; ++l) {
+        if (tier_debug) std::fprintf(stderr, "[tier] entering layer %d\n", l);
         forward_->layer(l, io, stream_);
+        if (tier_debug) {
+            CUDA_CHECK(cudaStreamSynchronize(stream_));
+            const std::string v = state_->debug_tier_violation();
+            if (!v.empty())
+                std::fprintf(stderr, "[tier] violation after layer %d (p0=%d, T=%d): %s\n", l, p0,
+                             T, v.c_str());
+        }
         if (hooks && hooks->after_layer) {
             CUDA_CHECK(cudaStreamSynchronize(stream_));
             hooks->after_layer(l, p0, T);
@@ -445,6 +479,7 @@ std::size_t ModelRuntime::kv_prefix_bytes(int32_t tokens) const {
     const std::size_t rows = kv_prefix_rows(tokens);
     std::size_t total      = 0;
     for (const auto& p : state_->position_planes()) total += rows * p.bytes_per_token;
+    for (const auto& p : state_->mirror_planes()) total += rows * p.bytes_per_token;
     return total;
 }
 
@@ -459,10 +494,21 @@ void ModelRuntime::kv_prefix_copy(int32_t tokens, int32_t stored_tokens,
     }
     const std::size_t rows   = kv_prefix_rows(tokens);
     const std::size_t stored = kv_prefix_rows(stored_tokens);
+    // RAM tier: the hot prefix copies by DMA with the device planes; the cold rows live in the
+    // pinned host mirror and copy by host memcpy (both sides are host memory there).
+    const std::size_t hot_rows =
+        state_->ram_mirror_device() == nullptr
+            ? rows
+            : std::min(rows, std::size_t(state_->ram_hot_pages()) *
+                                  std::size_t(kernels::kQsaKvPageTokens));
+    const std::size_t cold_rows = rows - hot_rows;
+    const auto devs    = state_->position_planes();
+    const auto mirrors = state_->mirror_planes();
     std::size_t base         = 0;  // packed offset of the current plane in the host chunks
     CUDA_CHECK(cudaStreamSynchronize(stream_));
-    for (const auto& p : state_->position_planes()) {
-        std::size_t left   = rows * p.bytes_per_token;
+    for (std::size_t pi = 0; pi < devs.size(); ++pi) {
+        const auto& p = devs[pi];
+        std::size_t left   = hot_rows * p.bytes_per_token;
         std::size_t at     = base;
         unsigned char* dev = p.data;
         while (left > 0) {
@@ -478,6 +524,21 @@ void ModelRuntime::kv_prefix_copy(int32_t tokens, int32_t stored_tokens,
             left -= n;
             at += n;
         }
+        if (cold_rows > 0 && pi < mirrors.size()) {
+            unsigned char* mem = static_cast<unsigned char*>(mirrors[pi].data);
+            left = cold_rows * p.bytes_per_token;
+            at   = base + hot_rows * p.bytes_per_token;
+            while (left > 0) {
+                const std::size_t in_chunk = at % chunk_bytes;
+                const std::size_t n        = std::min(left, chunk_bytes - in_chunk);
+                auto* host = static_cast<unsigned char*>(chunks[at / chunk_bytes]) + in_chunk;
+                if (to_host) std::memcpy(host, mem, n);
+                else         std::memcpy(mem, host, n);
+                mem  += n;
+                left -= n;
+                at   += n;
+            }
+        }
         base += stored * p.bytes_per_token;
     }
     CUDA_CHECK(cudaStreamSynchronize(stream_));
@@ -492,6 +553,9 @@ void ModelRuntime::kv_prefix_from_host(int32_t tokens, int32_t stored_tokens,
                                        std::span<void* const> chunks, std::size_t chunk_bytes) {
     ++state_version_;
     kv_prefix_copy(tokens, stored_tokens, chunks, chunk_bytes, false);
+    // RAM tier: the mirror now holds this conversation's cold bytes; resident slots may still
+    // serve the previous conversation's pages -> mark every cold page host-only again.
+    if (state_->ram_mirror_device() != nullptr) state_->invalidate_cold_pages(stream_);
 }
 
 std::string ModelRuntime::summary() const {
