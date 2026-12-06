@@ -95,7 +95,7 @@ void Forward::dense(const __nv_bfloat16* x, int32_t T, const Fp8Weight& w,
     } else {
         static const int kA8PrefillMode = [] {
             const char* v = std::getenv("WEZGINE_A8_PREFILL");
-            return (v && *v) ? std::atoi(v) : 1;  // 0=off, 1=clean(512/2048/4096), 2=all(+GR 256/8192)
+            return (v && *v) ? std::atoi(v) : 2;  // 0=off, 1=clean(512/2048/4096), 2=all(+GR 256/8192)
         }();
         const bool fast_a8 = kA8PrefillMode > 0 && k::fast_prefill(T) && w.n != dims::kVocab &&
                              (w.k == 2048 || w.k == 4096 || w.k == 512 ||
