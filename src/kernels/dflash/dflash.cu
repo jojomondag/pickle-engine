@@ -884,16 +884,25 @@ __launch_bounds__(128) __global__
 // ---------------------------------------------------------------------------
 // 9. Lazy Sequential DFlash2 Candidate Selector Walk (1 CTA, 256 threads)
 
-// PICKLE_DFLASH_PARALLEL_SEL=<0|1>, default 1: the parallel 16-candidate selector (b218c2a). On the
-// desktop it wins GREEDY (svg 1275 vs 1205) but collapses sampling acceptance (46% -> 15%), halving
-// real decode. =0 runs Wezter's serial selector instead (the wezgine-boost behaviour): one candidate
-// per block_sum_256 pass, 16 serial passes per slot.
-inline bool dflash_parallel_sel() {
-    static const bool on = [] {
+// PICKLE_DFLASH_PARALLEL_SEL=<0|1|auto>, default auto: the parallel 16-candidate selector (b218c2a)
+// when GREEDY (temperature <= 0), Wezter's serial selector otherwise. On the desktop parallel wins
+// GREEDY (svg 1275 vs 1205) but collapses sampling acceptance (46% -> 15%), halving real decode; so
+// the mode decides at the call site from the SamplingConfig temperature. =0 forces serial, =1 forces
+// parallel. Serial path (wezgine-boost behaviour): one candidate per block_sum_256 pass, 16 serial
+// passes per slot.
+inline int dflash_parallel_sel_env() {
+    static const int v = [] {
         const char* e = std::getenv("PICKLE_DFLASH_PARALLEL_SEL");
-        return (e == nullptr || e[0] == '\0') ? true : std::strtol(e, nullptr, 10) != 0;
+        if (e == nullptr || e[0] == '\0') return -1;            // auto
+        if (e[0] == 'a') return -1;                              // auto
+        return std::strtol(e, nullptr, 10) != 0 ? 1 : 0;
     }();
-    return on;
+    return v;
+}
+// auto: parallel iff greedy; else honour =0/=1.
+inline bool dflash_parallel_sel() {
+    const int e = dflash_parallel_sel_env();
+    return e < 0 ? true : e == 1;
 }
 
 __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
