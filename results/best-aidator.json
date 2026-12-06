@@ -6,10 +6,10 @@
  "longcode": 1150,
  "chat": 692,
  "prose": 615,
- "prefill": 26016,
- "real": 732.5,
- "real_chat": 626.4,
+ "prefill": 25974,
+ "real": 732.4,
+ "real_chat": 626.3,
  "real_code": 729.2,
- "real_mixed": 860.5,
- "tag": "wezgine-boost-noinline + iter22 gamma125c (conf-gamma 1.25) + iter24-ys svg 1290 + iter24-ys-ond"
+ "real_mixed": 860.1,
+ "tag": "wezgine-boost-noinline + iter22 gamma125c (conf-gamma 1.25) + iter24-ys svg 1290 + iter24-ys-ond + iter24-ys-ond2"
 }

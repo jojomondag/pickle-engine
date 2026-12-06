@@ -905,7 +905,8 @@ void Engine::Impl::process(RequestState& rq) {
             for (int w = 1; w <= model::kStepMaxTokens; ++w) {
                 const WidthStats& ws = width_stats[std::size_t(w)];
                 if (ws.rounds == 0) continue;
-                line += " | w" + std::to_string(w) + " n=" + std::to_string(ws.rounds);
+                line += " | w" + std::to_string(w) + " n=" + std::to_string(ws.rounds) + " " +
+                        std::to_string(static_cast<int>(ws.seconds / double(ws.rounds) * 1e6)) + "us";
             }
             spdlog::info("width stats{}", line);
         }
