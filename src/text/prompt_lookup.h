@@ -24,6 +24,13 @@ public:
     // one that no longer extends the indexed tokens is indexed again from the start.
     std::uint32_t propose(std::span<const TokenId> context, std::span<TokenId> out);
 
+    // Proposal for the continuation of context ++ extra (extra: speculative tokens not committed),
+    // matched against the tokens already indexed by propose(context) (call that first, this
+    // round). Changes no state: no indexing, the last proposal and the estimates stay as they
+    // are. Writes up to out.size() tokens, returns how many; *log_p = per-token log-probability.
+    std::uint32_t propose_tail(std::span<const TokenId> context, std::span<const TokenId> extra,
+                               std::span<TokenId> out, float* log_p) const;
+
     // Scores the last proposal against the round's committed tokens.
     void observe(std::span<const TokenId> committed);
 
@@ -56,6 +63,14 @@ private:
 
     std::array<WindowTable, kWindows.size()> tables_;
     std::array<Estimate, kWindows.size()> estimates_;
+    // PICKLE_LOOKUP_CAL=1: per-token acceptance by match-length bucket (match < 4, < 8, < 16,
+    // < 32, >= 32 tokens), counted over every observed proposal and kept across requests and
+    // re-indexing (the per-window estimates above restart at a 0.25 prior with every request,
+    // which at depth, where a turn is ~20 rounds, keeps them far below the real acceptance).
+    static constexpr int kMatchBuckets = 5;
+    std::array<Estimate, kMatchBuckets> match_est_{};
+    static int match_bucket(std::size_t match) noexcept;
+    [[nodiscard]] double probability_for(int window, std::size_t match) const noexcept;
     std::size_t indexed_  = 0; // window end positions [0, indexed_) are in the tables
     TokenId indexed_last_ = 0;
     std::vector<TokenId> proposal_;

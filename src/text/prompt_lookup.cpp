@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <utility>
 
 namespace qwengine::text {
@@ -21,6 +22,20 @@ constexpr double kMaximum     = 0.97;
 constexpr std::size_t kMatchFloor = 8;
 constexpr std::size_t kMatchLimit = 128;
 constexpr double kMatchWeight     = 1.0;
+// PICKLE_LOOKUP_CAL: priors per match bucket (per-token acceptance measured on synthetic agent
+// turns at 70K depth: 0.66, 0.72, 0.87, 0.85; the last bucket assumed 0.9), worth kCalPrior
+// observed tokens; counts decay by kCalDecay per observation of their bucket.
+constexpr std::array<double, 5> kCalPriorP{0.65, 0.72, 0.85, 0.85, 0.90};
+constexpr double kCalPrior = 8.0;
+constexpr double kCalDecay = 0.995;
+
+bool lookup_cal_enabled() {
+    static const bool on = [] {
+        const char* v = std::getenv("PICKLE_LOOKUP_CAL");
+        return v != nullptr && v[0] == '1';
+    }();
+    return on;
+}
 
 std::uint64_t window_hash(const TokenId* tokens, std::uint32_t length) {
     std::uint64_t hash = 0x9e3779b97f4a7c15ULL ^ length;
@@ -130,27 +145,83 @@ std::uint32_t PromptLookup::propose(std::span<const TokenId> context, std::span<
     return 0;
 }
 
+int PromptLookup::match_bucket(std::size_t match) noexcept {
+    return match < 4 ? 0 : match < 8 ? 1 : match < 16 ? 2 : match < 32 ? 3 : 4;
+}
+
 void PromptLookup::observe(std::span<const TokenId> committed) {
     if (proposal_window_ < 0) { return; }
     const std::size_t limit = std::min(proposal_.size(), committed.size());
     std::size_t hits        = 0;
     while (hits < limit && proposal_[hits] == committed[hits]) { ++hits; }
+    if (lookup_cal_enabled()) {
+        // Censored geometric count: hits per accepted token, a miss only when one was seen.
+        Estimate& m = match_est_[std::size_t(match_bucket(proposal_match_))];
+        m.hits      = kCalDecay * m.hits + static_cast<double>(hits);
+        m.misses    = kCalDecay * m.misses + (hits < limit ? 1.0 : 0.0);
+    }
     Estimate& estimate = estimates_[static_cast<std::size_t>(proposal_window_)];
     estimate.hits      = kDecay * estimate.hits + static_cast<double>(hits);
     estimate.misses    = kDecay * estimate.misses + (hits < limit ? 1.0 : 0.0);
     proposal_window_   = -1;
 }
 
-float PromptLookup::log_probability() const noexcept {
-    if (proposal_window_ < 0) { return 0.0F; }
-    const Estimate& estimate = estimates_[static_cast<std::size_t>(proposal_window_)];
+double PromptLookup::probability_for(int window, std::size_t match) const noexcept {
+    if (lookup_cal_enabled()) {
+        const int b        = match_bucket(match);
+        const Estimate& m  = match_est_[std::size_t(b)];
+        const double prior = kCalPriorP[std::size_t(b)];
+        const double p     = (m.hits + kCalPrior * prior) /
+                         (m.hits + m.misses + kCalPrior * prior + kCalPrior * (1.0 - prior));
+        return std::clamp(p, kMinimum, kMaximum);
+    }
+    const Estimate& estimate = estimates_[static_cast<std::size_t>(window)];
     const double matched =
-        kMatchWeight *
-        static_cast<double>(proposal_match_ > kMatchFloor ? proposal_match_ - kMatchFloor : 0);
+        kMatchWeight * static_cast<double>(match > kMatchFloor ? match - kMatchFloor : 0);
     const double probability =
         (estimate.hits + kPriorHits + matched) /
         (estimate.hits + estimate.misses + kPriorHits + kPriorMisses + matched);
-    return static_cast<float>(std::log(std::clamp(probability, kMinimum, kMaximum)));
+    return std::clamp(probability, kMinimum, kMaximum);
+}
+
+float PromptLookup::log_probability() const noexcept {
+    if (proposal_window_ < 0) { return 0.0F; }
+    return static_cast<float>(std::log(probability_for(proposal_window_, proposal_match_)));
+}
+
+std::uint32_t PromptLookup::propose_tail(std::span<const TokenId> context,
+                                         std::span<const TokenId> extra, std::span<TokenId> out,
+                                         float* log_p) const {
+    if (log_p) *log_p = 0.0F;
+    const std::size_t n_ctx = context.size();
+    const std::size_t total = n_ctx + extra.size();
+    // Only valid on the index propose(context) left: windows ending before the context's last token.
+    if (out.empty() || total < 3 || indexed_ + 1 != n_ctx) { return 0; }
+    const auto at = [&](std::size_t i) { return i < n_ctx ? context[i] : extra[i - n_ctx]; };
+    TokenId suffix[8];
+    for (std::size_t window = 0; window < kWindows.size(); ++window) {
+        const std::uint32_t size = kWindows[window];
+        if (total < size + 1) { continue; }
+        for (std::uint32_t i = 0; i < size; ++i) suffix[i] = at(total - size + i);
+        const std::uint32_t end1 = tables_[window].find(window_hash(suffix, size));
+        if (end1 == 0) { continue; }
+        const std::size_t end = end1 - 1;  // < n_ctx - 1
+        bool same = true;
+        for (std::uint32_t i = 0; i < size && same; ++i) same = at(end + 1 - size + i) == suffix[i];
+        if (!same) { continue; }
+        std::size_t match = size;
+        while (match < kMatchLimit && match <= end && at(end - match) == at(total - 1 - match)) {
+            ++match;
+        }
+        const std::size_t period = total - 1 - end;
+        for (std::size_t j = 0; j < out.size(); ++j) {
+            const std::size_t source = end + 1 + j;
+            out[j]                   = source < total ? at(source) : out[j - period];
+        }
+        if (log_p) *log_p = static_cast<float>(std::log(probability_for(int(window), match)));
+        return static_cast<std::uint32_t>(out.size());
+    }
+    return 0;
 }
 
 bool PromptLookup::confident() const noexcept {

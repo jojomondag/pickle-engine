@@ -222,6 +222,7 @@ private:
     std::unique_ptr<engine::SessionStore> sessions_;
     std::unique_ptr<engine::ConversationCache> conversations_;  // null when disabled
     text::PromptLookup lookup_;
+    std::uint64_t splice_rounds_ = 0;  // PICKLE_SPLICE_SAMPLED rounds that spliced a lookup tail
     std::vector<std::int32_t> seq_;
     std::size_t last_prompt_len_ = 0;  // prompt that started seq_
     RuntimeStats local_;
@@ -789,7 +790,44 @@ void Engine::Impl::process(RequestState& rq) {
             }();
             std::array<TokenId, model::kStepMaxTokens> spliced_drafts{};
             std::span<const std::int32_t> drafts;
-            if (choice.source == engine::SpecSource::Mtp) {
+            int spliced_m = 0;  // PICKLE_SPLICE_SAMPLED: block drafts kept before a lookup tail
+            // PICKLE_SPLICE_SAMPLED=1: the splice also under sampling, and its probe matches the
+            // whole context (PromptLookup::propose_tail: seq_ ++ the kept block drafts, no
+            // re-indexing, the round's own lookup proposal and estimates untouched). Exact under
+            // sampling: a spliced round's drafts differ from the block, so StepRunner verifies them
+            // all one-hot (draft_kind 0), which is speculative sampling for drafts fixed before
+            // the verify's random numbers, whatever chose them.
+            static const bool kSpliceSampled = [] {
+                const char* v = std::getenv("PICKLE_SPLICE_SAMPLED");
+                return v != nullptr && v[0] == '1';
+            }();
+            if (choice.source == engine::SpecSource::Mtp && kSpliceSampled && kLookupSplice &&
+                lookup_enabled && rt_->has_dflash() && kmax >= 2 && choice.k >= 1) {
+                int split_m = -1;
+                for (int m = 1; m < std::min(choice.k + 1, kmax); ++m) {
+                    if (mtp_conf[std::size_t(m)] < kSpliceThresholds[0]) { split_m = m; break; }
+                }
+                if (split_m > 0) {
+                    std::array<TokenId, kMaxLookupDrafts> tail{};
+                    float tail_lp = 0.0F;
+                    const int tn  = static_cast<int>(lookup_.propose_tail(
+                        seq_, std::span<const TokenId>(mtp_drafts.data(), std::size_t(split_m)),
+                        std::span<TokenId>(tail.data(), std::size_t(kmax - split_m)), &tail_lp));
+                    if (tn > 0 && std::exp(tail_lp) > kSpliceThresholds[1]) {
+                        for (int i = 0; i < split_m; ++i)
+                            spliced_drafts[std::size_t(i)] = mtp_drafts[std::size_t(i)];
+                        for (int i = 0; i < tn; ++i)
+                            spliced_drafts[std::size_t(split_m + i)] = tail[std::size_t(i)];
+                        const int eff = until_stop(spliced_drafts.data(), split_m + tn);
+                        drafts = std::span<const std::int32_t>(spliced_drafts.data(), std::size_t(eff));
+                        spliced_m = std::min(split_m, eff);
+                        ++splice_rounds_;
+                    }
+                }
+                if (drafts.empty()) {
+                    drafts = std::span<const std::int32_t>(mtp_drafts.data(), std::size_t(choice.k));
+                }
+            } else if (choice.source == engine::SpecSource::Mtp) {
                 int eff_k = choice.k;
                 if (kLookupSplice && lookup_enabled && rt_->has_dflash() &&
                     rq.sampling.temperature <= 0.0f && kmax >= 2 && eff_k >= 1) {
@@ -831,7 +869,9 @@ void Engine::Impl::process(RequestState& rq) {
 
             const model::StepResult r =
                 runner_->step(anchor, drafts, choice.source == engine::SpecSource::Mtp);
-            const int width = 1 + choice.k;
+            // With PICKLE_SPLICE_SAMPLED the round's width is what was verified (a splice can
+            // verify more drafts than the block width chosen); otherwise the old accounting.
+            const int width = kSpliceSampled ? 1 + static_cast<int>(drafts.size()) : 1 + choice.k;
             ++local_.decode_steps;
             local_.committed_decode_tokens += static_cast<std::uint64_t>(r.count);
             timed = {width, r.seconds};
@@ -854,7 +894,8 @@ void Engine::Impl::process(RequestState& rq) {
                              choice.source == engine::SpecSource::Mtp      ? 'M'
                              : choice.source == engine::SpecSource::Lookup ? 'L'
                                                                            : 'N',
-                             choice.k, r.accepted);
+                             static_cast<int>(drafts.size()), r.accepted);
+                std::fprintf(round_trace, "\"sp\":%d,", spliced_m);
                 trace_ids(round_trace, "d", drafts.data(), drafts.size());
                 std::fprintf(round_trace, ",");
                 trace_ids(round_trace, "t", lic.data(), lic.size());
@@ -871,7 +912,12 @@ void Engine::Impl::process(RequestState& rq) {
             ++result.speculative.rounds;
             switch (choice.source) {
             case engine::SpecSource::Mtp:
-                controller_->record_mtp_outcome(choice.k, r.accepted);
+                if (spliced_m > 0) {
+                    // Only the kept block positions are block observations.
+                    controller_->record_mtp_outcome(spliced_m, std::min(r.accepted, spliced_m));
+                } else {
+                    controller_->record_mtp_outcome(choice.k, r.accepted);
+                }
                 ++result.speculative.mtp_rounds;
                 result.speculative.mtp_drafted += std::uint64_t(choice.k);
                 result.speculative.mtp_accepted += std::uint64_t(r.accepted);
@@ -893,7 +939,8 @@ void Engine::Impl::process(RequestState& rq) {
                 ++result.speculative.plain_steps;
                 break;
             }
-            result.speculative.drafted_tokens += std::uint64_t(choice.k);
+            result.speculative.drafted_tokens +=
+                std::uint64_t(kSpliceSampled ? static_cast<int>(drafts.size()) : choice.k);
             result.speculative.accepted_tokens += std::uint64_t(r.accepted);
             for (int i = 0; i < std::min(r.accepted, kMaxPositionStats); ++i) {
                 ++result.speculative.accepted_per_position[std::size_t(i)];
