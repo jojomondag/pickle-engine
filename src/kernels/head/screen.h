@@ -33,7 +33,7 @@ namespace qwengine::kernels {
 // Rows of the quantized activation plane: the decode width the screen is built for.
 inline constexpr std::int32_t kLmScreenRows = 16;
 // Largest candidate count per token lm_head_screen() accepts.
-inline constexpr std::int32_t kLmScreenMaxCap = 256;
+inline constexpr std::int32_t kLmScreenMaxCap = 512;
 
 // Device-resident NVFP4 proxy copy of the lm_head weights (~287 MB for 248320 x 2048).
 struct LmHeadProxy {

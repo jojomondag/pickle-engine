@@ -1,5 +1,6 @@
 #include "model/forward.h"
 
+#include "core/arena.h"
 #include "core/device.h"
 #include "core/model_dims.h"
 #include "kernels/dflash/dflash.h"
@@ -13,7 +14,12 @@
 #include "model/step_kernels.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
+#include <vector>
 
 namespace qwengine::model {
 namespace k = qwengine::kernels;
@@ -138,6 +144,55 @@ void Forward::lm_head(const __nv_bfloat16* mix, int32_t rows, float* logits, cud
         k::lm_head_screen(ctx_.weights->lm_screen_proxy(), ctx_.weights->lm_head(), mix, rows,
                           logits, const_cast<k::LmScreenWs*>(&ctx_.weights->lm_screen_ws()),
                           k::lm_screen_delta(), k::lm_screen_cap(), s);
+        // PICKLE_LM_DUMP=<path>: append per-row argmax / top-4 / deviation stats of the screened
+        // head vs the production FP8 head for the first 64 calls (debug builds and benches).
+        const char* dump = std::getenv("PICKLE_LM_DUMP");
+        if (dump != nullptr && dump[0] != '\0') {
+            static std::atomic<int> n{0};
+            if (n.fetch_add(1) < 64) {
+                std::vector<float> rl(size_t(rows) * dims::kVocab), ol(size_t(rows) * dims::kVocab);
+                DeviceBuffer rb(rl.size() * sizeof(float));
+                dense(mix, rows, ctx_.weights->lm_head(),
+                      k::linear_store_f32(static_cast<float*>(rb.p)), s);
+                cudaStreamSynchronize(s);
+                cudaMemcpy(rl.data(), rb.p, rl.size() * sizeof(float), cudaMemcpyDeviceToHost);
+                cudaMemcpy(ol.data(), logits, ol.size() * sizeof(float), cudaMemcpyDeviceToHost);
+                std::FILE* f = std::fopen(dump, "a");
+                for (int t = 0; t < rows; ++t) {
+                    const float* r = rl.data() + size_t(t) * dims::kVocab;
+                    const float* o = ol.data() + size_t(t) * dims::kVocab;
+                    int ram = 0, oam = 0;
+                    float rowmax = 0.0f;
+                    for (int i = 0; i < dims::kVocab; ++i) {
+                        if (r[i] > r[ram]) ram = i;
+                        if (o[i] > o[oam]) oam = i;
+                        rowmax = std::max(rowmax, std::fabs(r[i]));
+                    }
+                    int nbig = 0;
+                    for (int i = 0; i < dims::kVocab; ++i)
+                        if (std::fabs(o[i] - r[i]) > 0.05f * rowmax) ++nbig;
+                    auto top4 = [](const float* v) {
+                        std::vector<std::pair<float, int>> all(dims::kVocab);
+                        for (int i = 0; i < dims::kVocab; ++i) all[i] = {v[i], i};
+                        std::partial_sort(all.begin(), all.begin() + 4, all.end(),
+                                          [](auto& a, auto& b) {
+                                              return a.first != b.first ? a.first > b.first
+                                                                        : a.second < b.second;
+                                          });
+                        std::string s;
+                        for (int i = 0; i < 4; ++i)
+                            s += "(" + std::to_string(all[i].second) + "," +
+                                 std::to_string(all[i].first) + ")";
+                        return s;
+                    };
+                    if (f != nullptr)
+                        std::fprintf(f,
+                                     "call %d t %d: ref_am=%d out_am=%d nbig=%d | ref %s | out %s\n",
+                                     n.load(), t, ram, oam, nbig, top4(r).c_str(), top4(o).c_str());
+                }
+                if (f != nullptr) std::fclose(f);
+            }
+        }
         return;
     }
     dense(mix, rows, ctx_.weights->lm_head(), k::linear_store_f32(logits), s);

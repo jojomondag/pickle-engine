@@ -365,124 +365,106 @@ screen_proxy_gemm_kernel(const std::uint8_t* __restrict__ a_codes,
 // ------------------------------------------------------------------------------- 4) candidate screen
 
 constexpr int kScreenThreads = 512;  // 16 warps, one CTA per token
-constexpr int kScreenSlots   = kScreenThreads * 4;
-static_assert(kVocab % kScreenThreads == 0, "token row splits evenly over the screen CTA");
+constexpr int kHistBuckets   = 64;
 
-__device__ __forceinline__ bool screen_better(float value, int index, float best_value,
-                                              int best_index) {
-    return value > best_value || (value == best_value && index < best_index);
-}
-
-// One CTA per token: each lane keeps its top-4 of the strided segment it scanned, the union goes
-// to shared memory, and the candidates {v : logits[v] >= max - delta} are picked from it by proxy
-// value (ties to the lower id) until `cap` are found.
+// One CTA per token: (1) block maximum of the proxy row; (2) a 64-bucket histogram of the window
+// [max - delta, max] plus a top-down prefix, giving the bucket that holds the cap-th largest
+// value; (3) collect the top-`cap` rows by proxy value (the boundary bucket fills up to the cap,
+// arrival order inside it). Three row scans and O(1) reductions, so a wide delta costs the same
+// as a narrow one — and the cap always keeps the highest-valued rows, never an arbitrary prefix.
 __global__ void __launch_bounds__(kScreenThreads)
 screen_topk_kernel(const float* __restrict__ logits, std::int32_t rows, std::int32_t cap,
                    float delta, std::int32_t* __restrict__ cand) {
-    __shared__ float s_val[kScreenSlots];
-    __shared__ int s_idx[kScreenSlots];
     __shared__ float warp_val[kScreenThreads / 32];
-    __shared__ int warp_idx[kScreenThreads / 32];
+    __shared__ unsigned int s_hist[kHistBuckets];
+    __shared__ unsigned int s_n[2];
+    __shared__ float s_thr0;
+    __shared__ int s_bsel, s_above, s_fill;
 
     pdl_trigger();
-    const int t = static_cast<int>(blockIdx.x);
+    const int t   = static_cast<int>(blockIdx.x);
     const int tid = static_cast<int>(threadIdx.x);
-    const int lane = tid & 31, warp = tid >> 5;
     if (t >= rows) return;
     pdl_wait();  // the proxy GEMM writes the row
     const float* row = pdl_coherent(logits) + static_cast<std::int64_t>(t) * kVocab;
 
-    float bv[4];
-    int bi[4];
-#pragma unroll
-    for (int j = 0; j < 4; ++j) {
-        bv[j] = -CUDART_INF_F;
-        bi[j] = 0x7fffffff;
-    }
-    for (int i = tid; i < kVocab; i += kScreenThreads) {
-        const float x = row[i];
-        if (x > bv[3]) {
-            if (x > bv[0]) {
-                bv[3] = bv[2]; bi[3] = bi[2];
-                bv[2] = bv[1]; bi[2] = bi[1];
-                bv[1] = bv[0]; bi[1] = bi[0];
-                bv[0] = x;     bi[0] = i;
-            } else if (x > bv[1]) {
-                bv[3] = bv[2]; bi[3] = bi[2];
-                bv[2] = bv[1]; bi[2] = bi[1];
-                bv[1] = x;     bi[1] = i;
-            } else if (x > bv[2]) {
-                bv[3] = bv[2]; bi[3] = bi[2];
-                bv[2] = x;     bi[2] = i;
-            } else {
-                bv[3] = x;     bi[3] = i;
-            }
-        }
-    }
-#pragma unroll
-    for (int j = 0; j < 4; ++j) {
-        s_val[tid * 4 + j] = bv[j];
-        s_idx[tid * 4 + j] = bi[j];
+    // (1) block maximum of the proxy row (strided, coalesced).
+    float v = -CUDART_INF_F;
+    for (int i = tid; i < kVocab; i += kScreenThreads) v = fmaxf(v, row[i]);
+    v = warp_max(v);
+    if ((tid & 31) == 0) warp_val[tid >> 5] = v;
+    __syncthreads();
+    if (tid < 32) {
+        float w = (tid < kScreenThreads / 32) ? warp_val[tid] : -CUDART_INF_F;
+        w = warp_max(w);
+        if (tid == 0) s_thr0 = w - delta;
     }
     __syncthreads();
+    const float thr0   = s_thr0;
+    const float bscale = static_cast<float>(kHistBuckets) / (delta > 0.0f ? delta : 1e-6f);
 
-    // Block maximum over the union; every thread ends up with it.
-    const auto block_max = [&](float& best_value, int& best_index) {
-        float v = -CUDART_INF_F;
-        int i   = 0x7fffffff;
-#pragma unroll
-        for (int j = 0; j < 4; ++j) {
-            const int slot = tid * 4 + j;
-            if (screen_better(s_val[slot], s_idx[slot], v, i)) {
-                v = s_val[slot];
-                i = s_idx[slot];
-            }
+    // (2) histogram of the window; C(b) = rows in buckets >= b (non-increasing in b);
+    // b_sel = #{C(b) >= cap} - 1, so rows above bucket b_sel number < cap and filling bucket
+    // b_sel up to the cap completes the top-cap selection.
+    if (tid < kHistBuckets) s_hist[tid] = 0;
+    __syncthreads();
+    for (int i = tid; i < kVocab; i += kScreenThreads) {
+        const float x = row[i];
+        if (x >= thr0) {
+            int b = static_cast<int>((x - thr0) * bscale);
+            atomicAdd(&s_hist[b >= kHistBuckets ? kHistBuckets - 1 : b], 1);
         }
-#pragma unroll
-        for (int o = 16; o > 0; o >>= 1) {
-            const float ov = __shfl_xor_sync(kFullWarpMask, v, o);
-            const int oi   = __shfl_xor_sync(kFullWarpMask, i, o);
-            if (screen_better(ov, oi, v, i)) {
-                v = ov;
-                i = oi;
-            }
-        }
-        if (lane == 0) {
-            warp_val[warp] = v;
-            warp_idx[warp] = i;
-        }
-        __syncthreads();
-        v = -CUDART_INF_F;
-        i = 0x7fffffff;
-#pragma unroll
-        for (int w = 0; w < kScreenThreads / 32; ++w) {
-            if (screen_better(warp_val[w], warp_idx[w], v, i)) {
-                v = warp_val[w];
-                i = warp_idx[w];
-            }
-        }
-        best_value = v;
-        best_index = i;
-    };
-
-    std::int32_t count = 0;
-    float thr          = 0.0f;
-    for (int it = 0; it < cap; ++it) {
-        float best = -CUDART_INF_F;
-        int best_id = 0x7fffffff;
-        block_max(best, best_id);
-        if (it == 0) thr = best - delta;
-        if (!(best >= thr)) break;
-        if (tid == 0) cand[static_cast<std::int64_t>(t) * kStride + 1 + count] = best_id;
-        ++count;
-#pragma unroll
-        for (int j = 0; j < 4; ++j) {
-            const int slot = tid * 4 + j;
-            if (s_idx[slot] == best_id) s_val[slot] = -CUDART_INF_F;
-        }
-        __syncthreads();
     }
-    if (tid == 0) cand[static_cast<std::int64_t>(t) * kStride] = count;
+    __syncthreads();
+    if (tid < kHistBuckets) {
+        unsigned c = 0;
+        for (int b = kHistBuckets - 1; b >= tid; --b) c += s_hist[b];
+        unsigned n = (c >= static_cast<unsigned>(cap)) ? 1u : 0u;
+        n += __shfl_down_sync(0xffffffffu, n, 16);
+        n += __shfl_down_sync(0xffffffffu, n, 8);
+        n += __shfl_down_sync(0xffffffffu, n, 4);
+        n += __shfl_down_sync(0xffffffffu, n, 2);
+        n += __shfl_down_sync(0xffffffffu, n, 1);
+        if ((tid & 31) == 0) s_n[tid >> 5] = n;
+    }
+    __syncthreads();  // s_n[1] (written by tid 32) must be visible to tid 0
+    if (tid == 0) {
+        s_above = 0;
+        s_fill  = 0;
+        const unsigned total = s_n[0] + s_n[1];
+        s_bsel = static_cast<int>(total) - 1;
+    }
+    __syncthreads();
+    const int bsel = s_bsel;
+
+    // (3a) collect everything strictly above the boundary bucket.
+    std::int32_t* lst = cand + static_cast<std::int64_t>(t) * kStride;
+    for (int i = tid; i < kVocab; i += kScreenThreads) {
+        const float x = row[i];
+        if (x < thr0) continue;
+        int b = static_cast<int>((x - thr0) * bscale);
+        if (b >= kHistBuckets) b = kHistBuckets - 1;
+        if (b > bsel) lst[1 + atomicAdd(&s_above, 1)] = i;
+    }
+    __syncthreads();
+    const std::int32_t above = s_above;
+    // (3b) the boundary bucket, filling up to the cap.
+    for (int i = tid; i < kVocab; i += kScreenThreads) {
+        const float x = row[i];
+        if (x < thr0) continue;
+        int b = static_cast<int>((x - thr0) * bscale);
+        if (b >= kHistBuckets) b = kHistBuckets - 1;
+        if (b == bsel) {
+            const std::int32_t pos = atomicAdd(&s_fill, 1);
+            if (above + pos < cap) lst[1 + above + pos] = i;
+        }
+    }
+    __syncthreads();
+    if (tid == 0) {
+        // list[0] = number of VALID entries (<= cap), never the raw qualifier count.
+        const std::int32_t n = above + (s_fill < cap - above ? s_fill : cap - above);
+        lst[0] = n;
+    }
 }
 
 // ------------------------------------------------------------------------------- 5) exact rescore
@@ -530,6 +512,61 @@ screen_rescore_kernel(const __nv_bfloat16* mix, const std::uint8_t* __restrict__
     const float acc = warp_sum(a0 + a1 + a2 + a3);
     if (lane == 0) {
         logits[static_cast<std::int64_t>(t) * kVocab + v] = acc * __bfloat162float(scales[v]);
+    }
+}
+
+// ------------------------------------------------------------------------------- 6) clamp
+
+constexpr int kClampThreads = 512;
+
+// One CTA per token: bound = the minimum rescored candidate value, and every non-candidate column
+// is clamped to it, so a consumer top-k scan can only be defeated by proxy noise inside the
+// candidate set — never by an overestimated proxy value outside it. Membership comes from a
+// kVocab-bit shared-memory bitmap (30.3 KiB) built from the candidate list.
+__global__ void __launch_bounds__(kClampThreads)
+screen_clamp_kernel(const std::int32_t* __restrict__ cand, std::int32_t rows,
+                    float* __restrict__ logits) {
+    __shared__ unsigned int bitmap[kVocab / 32];
+    __shared__ float warp_min[kClampThreads / 32];
+    __shared__ float s_bound;
+
+    pdl_trigger();
+    const int t   = static_cast<int>(blockIdx.x);
+    const int tid = static_cast<int>(threadIdx.x);
+    if (t >= rows) return;
+    pdl_wait();  // rescore writes the candidate values; the screen writes the list
+    const std::int32_t* list = pdl_coherent(cand) + static_cast<std::int64_t>(t) * kStride;
+    float* row               = pdl_coherent(logits) + static_cast<std::int64_t>(t) * kVocab;
+
+    for (int i = tid; i < kVocab / 32; i += kClampThreads) bitmap[i] = 0;
+    __syncthreads();
+
+    // (1) minimum candidate value + membership bitmap.
+    float v = CUDART_INF_F;
+    const std::int32_t count = list[0];
+    for (int j = tid; j < count; j += kClampThreads) {
+        const std::int32_t id = list[1 + j];
+        v                     = fminf(v, row[id]);
+        atomicOr(&bitmap[id >> 5], 1u << (id & 31));
+    }
+    v = -warp_max(-v);
+    if ((tid & 31) == 0) warp_min[tid >> 5] = v;
+    __syncthreads();
+    if (tid < 32) {
+        float w = (tid < kClampThreads / 32) ? warp_min[tid] : CUDART_INF_F;
+        w       = -warp_max(-w);
+        // nextafterf, not w - 1e-6: above |32| the 1e-6 rounds back to w and the clamped
+        // non-candidates would tie the smallest candidate exactly (ties then break to the lowest
+        // id). One step toward -inf is strictly below every candidate for any magnitude.
+        if (tid == 0) s_bound = (count > 0) ? nextafterf(w, -CUDART_INF_F) : CUDART_INF_F;
+    }
+    __syncthreads();
+    const float bound = s_bound;
+
+    // (2) clamp the non-candidate columns below the candidate set.
+    for (int i = tid; i < kVocab; i += kClampThreads) {
+        if ((bitmap[i >> 5] >> (i & 31)) & 1u) continue;
+        row[i] = fminf(row[i], bound);
     }
 }
 
@@ -601,5 +638,10 @@ void lm_head_screen(const LmHeadProxy& p, const model::Fp8Weight& full, const __
     CUDA_CHECK(pdl_launch(screen_rescore_kernel, dim3(rescore_grid), dim3(kRescoreThreads), 0, s,
                           mix, full.codes, full.scales, rows, keep,
                           static_cast<const std::int32_t*>(ws->cand.p), logits));
+
+    // (5) clamp the non-candidate columns below the candidate set (top-k consumers then see only
+    //     exact candidate values unless the window misses the true top-k).
+    CUDA_CHECK(pdl_launch(screen_clamp_kernel, dim3(rows), dim3(kClampThreads), 0, s,
+                          static_cast<const std::int32_t*>(ws->cand.p), rows, logits));
 }
 }  // namespace qwengine::kernels

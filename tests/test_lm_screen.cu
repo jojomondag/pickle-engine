@@ -70,6 +70,7 @@ int run(int argc, char** argv) {
     // well-separated top group) and spike the mix rows at kStar.
     constexpr int kStar   = 512;
     constexpr float kSpike = 60.0f;
+    for (int v = 0; v < kVocab; ++v) codes[size_t(v) * kK + kStar] = 0;  // +0.0: no spike term
     for (int j = 0; j < 24; ++j) {
         const int v   = (13 + j * 3571 * 7) % kVocab;
         const float w = 0.25f + 0.008f * j;  // <= 448 * kScale
@@ -154,7 +155,8 @@ int run(int argc, char** argv) {
             const int32_t* cand = reinterpret_cast<const int32_t*>(cand_host.data());
             std::set<int> cand_ids;
             for (int t = 0; t < T; ++t) {
-                const int32_t count = cand[size_t(t) * (1 + kLmScreenMaxCap)];
+                const int32_t count =
+                    std::min(cand[size_t(t) * (1 + kLmScreenMaxCap)], (int32_t)kLmScreenMaxCap);
                 cand_ids.clear();
                 for (int j = 0; j < count; ++j)
                     cand_ids.insert(cand[size_t(t) * (1 + kLmScreenMaxCap) + 1 + j]);
@@ -191,7 +193,8 @@ int run(int argc, char** argv) {
             }
             // Rescored candidate rows must match the reference to FP32 rounding.
             for (int t = 0; t < T; ++t) {
-                const int32_t count = cand[size_t(t) * (1 + kLmScreenMaxCap)];
+                const int32_t count =
+                    std::min(cand[size_t(t) * (1 + kLmScreenMaxCap)], (int32_t)kLmScreenMaxCap);
                 cand_total += count;
                 for (int j = 0; j < count; ++j) {
                     const int v = cand[size_t(t) * (1 + kLmScreenMaxCap) + 1 + j];
