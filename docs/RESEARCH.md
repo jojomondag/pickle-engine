@@ -383,3 +383,30 @@ showed nothing):
 The spliced turn's context is the canonical conversation (the dropped reasoning stays in the KV), so it can
 phrase an answer differently from a literal-echo cold reference — same facts, different words. That is the
 design, not a bug: the engine's own tokens stay canonical across turns.
+
+## Lever #7 was stale, and a gate can silently re-point a test (iteration 18)
+The roadmap's last lever — "suffix lookup is OFF in DFlash mode (engine.cpp ~657)" — came from the
+competitor survey, which read `use_lookup = Auto || Lookup` as "off when the DFlash2 runtime is active".
+It is not: the bench AND Fast Friend's serve both run `--spec auto`, and under Auto the lookup source was
+already live and winning rounds (aidator probe, PICKLE_SPEC_STATS=2: 3 of 64 rounds on a quote task, 1 of
+16 on a repeat task, mostly narrow widths; PromptLookup's own hit/miss estimates + the long-match prior
+are the calibration). What was actually missing: explicit `--spec dflash` excluded lookup in both places
+(engine.cpp lookup_enabled, speculation.cpp use_lookup). Fix: both now include DFlash under
+PICKLE_DFLASH_LOOKUP (default on; =0 disables). Under Auto the change is a no-op by construction — the
+bench confirms it (real 825.3, best ever, everything else within noise).
+
+Lesson: when a roadmap item cites a line number, check WHICH config runs that code path — the survey and
+the roadmap both described a `--spec dflash` world nobody runs.
+
+## The failing test measured the wrong path (iteration 18)
+tests/test_nvfp4_moe failed (prefill rel RMSE 0.179 vs 6e-2) since 17a796f ("fast prefill only for long
+chunks"): the test's <=35-token chunks fall below PICKLE_FAST_PREFILL_MIN=2048, so moe_prefill ran the
+BF16 (exact-activation) path, while the oracle still picked its reference from `pre_ws.fp4` — a workspace
+CAPABILITY flag, not what ran. 0.179 was exactly the bf16-vs-fp4 reference gap (dec_vs_pre proved it).
+The FP4 path itself still agrees with the oracle (1.1-4.5%, the documented white-noise band) — forcing
+PICKLE_FAST_PREFILL_MIN=0 passed. Fix is test-side: `fp4_path = pre_ws.fp4 && fast_prefill(T)` drives the
+reference, tolerance and label, and a new T=2048 case covers the gate boundary + the TM=128 tile path
+(moe_tile_rows), which no unit test had covered. All 5 tests now pass on aidator.
+
+Lesson: a kernel that grows an env gate must check what its tests assert — the gate changed which path
+runs without changing any signature, so the break was silent (bench never ran ctest).

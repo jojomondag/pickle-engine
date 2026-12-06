@@ -60,6 +60,11 @@ svg 1206, codegen 1022, longcode 1056, chat 655, prose 592, prefill 20085, QA 20
    A/B passes cache-off/on x gate-off/on; bench neutral (real 824.1 = best, QA 20/20, code 5/5).**
 7. **Suffix-lookup in DFlash mode (cheap, only if the night has time).** Branch `iter15-lookup`,
    `PICKLE_DFLASH_LOOKUP`. Lookup is OFF in DFlash mode (engine.cpp ~657); allow it on long matches.
+   **DONE (iter18): the premise was stale — bench + serve run `--spec auto`, where lookup was already
+   live and wins rounds (probe: 3/64 quote rounds, 1/16 repeat rounds). The change completes explicit
+   `--spec dflash` (use_lookup excluded it there); PICKLE_DFLASH_LOOKUP=0 disables. Bench-neutral (no-op
+   under Auto, as constructed). Also fixed: tests/test_nvfp4_moe measured the wrong path since the
+   fast-prefill gate (17a796f) — it now derives the reference from the effective path and covers T=2048.**
 
 ## Deferred to a later night
 - RAM tier for old KV past 256K (only after lever 5 is kept) and the real-text quality check >256K.
