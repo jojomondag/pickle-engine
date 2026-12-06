@@ -891,15 +891,17 @@ __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
     const SamplingConfig* __restrict__ cfg_ptr, std::int32_t slots,
     std::int32_t* __restrict__ drafts_out, DraftDistribution* __restrict__ dists_out,
     float* __restrict__ conf_out) {
-    const int r = static_cast<int>(threadIdx.x);  // 0..255 (full selector rank = 256)
+    const int r    = static_cast<int>(threadIdx.x);  // 0..255
+    const int cand = r >> 4;                         // 0..15 (16 candidates in parallel!)
+    const int sub  = r & 15;                         // 0..15 (16 threads per candidate)
 
-    __shared__ float warp_smem[8];
+    __shared__ float s_pg[kDflashSelectorRank];
     __shared__ float scores[kDflashSelectorTopK];
     __shared__ std::int32_t s_pred;
     __shared__ std::int32_t s_cids[kDflashSelectorTopK];
 
-    const SamplingConfig cfg   = *cfg_ptr;
-    const bool greedy          = !(cfg.temperature > 0.0f);
+    const SamplingConfig cfg    = *cfg_ptr;
+    const bool greedy           = !(cfg.temperature > 0.0f);
     const std::int32_t frontier = *frontier_dev;
     const std::uint32_t seq     = seq_dev ? *seq_dev : 0u;
 
@@ -911,45 +913,43 @@ __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
         if (r < kDflashSelectorTopK) {
             s_cids[r] = topk_ids[i * kDflashSelectorTopK + r];
         }
+        s_pg[r] = __bfloat162float(
+                      pred_cb[static_cast<std::int64_t>(pred) * kDflashSelectorRank + r]) *
+                  g_proj[i * kDflashSelectorRank + r];
         __syncthreads();
 
-        const float p_g = __bfloat162float(
-                              pred_cb[static_cast<std::int64_t>(pred) * kDflashSelectorRank + r]) *
-                          g_proj[i * kDflashSelectorRank + r];
-
-        for (int c = 0; c < kDflashSelectorTopK; ++c) {
-            const std::int32_t cid = s_cids[c];
-            const float prod =
-                p_g * __bfloat162float(
-                          succ_cb[static_cast<std::int64_t>(cid) * kDflashSelectorRank + r]);
-            const float dot = block_sum_256(prod, warp_smem);
-            if (r == 0) {
-                scores[c] = topk_vals[i * kDflashSelectorTopK + c] + dot;
-            }
-            __syncthreads();
+        const std::int32_t cid = s_cids[cand];
+        const __nv_bfloat16* srow = succ_cb + static_cast<std::int64_t>(cid) * kDflashSelectorRank;
+        float dot = 0.0f;
+#pragma unroll
+        for (int k = 0; k < 16; ++k) {
+            const int d = sub + k * 16;
+            dot = fmaf(s_pg[d], __bfloat162float(srow[d]), dot);
         }
+#pragma unroll
+        for (int o = 8; o > 0; o >>= 1) {
+            dot += __shfl_down_sync(0xffffffffu, dot, o, 16);
+        }
+        if (sub == 0) {
+            scores[cand] = topk_vals[i * kDflashSelectorTopK + cand] + dot;
+        }
+        __syncthreads();
 
         if (r == 0) {
             int best = 0;
             float max_s = scores[0];
             for (int c = 1; c < kDflashSelectorTopK; ++c) {
-                if (scores[c] > max_s) max_s = scores[c];
+                if (scores[c] > max_s) {
+                    max_s = scores[c];
+                    best  = c;
+                }
             }
+            float conf = 1.0f;
             if (greedy) {
-                // First index of the max (the old running-max loop kept exactly that one).
-                for (int c = 1; c < kDflashSelectorTopK; ++c) {
-                    if (scores[c] == max_s) {
-                        best = c;
-                        break;
-                    }
-                }
+                float z = 0.0f;
+                for (int c = 0; c < kDflashSelectorTopK; ++c) z += expf(scores[c] - max_s);
+                conf = 1.0f / z;
                 if (dists_out) dists_out[i].n = 0;
-                if (conf_out) {
-                    // Top-1 probability of the truncated softmax at T=1 (best_s == max_s).
-                    float z = 0.0f;
-                    for (int c = 0; c < kDflashSelectorTopK; ++c) z += expf(scores[c] - max_s);
-                    conf_out[i] = 1.0f / z;
-                }
             } else {
                 const float inv_t = 1.0f / cfg.temperature;
                 float probs[kDflashSelectorTopK];
@@ -979,10 +979,11 @@ __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
                         break;
                     }
                 }
-                if (conf_out) conf_out[i] = probs[best];
+                conf = probs[best];
             }
             const std::int32_t chosen = s_cids[best];
             drafts_out[i]             = chosen;
+            if (conf_out) conf_out[i] = conf;
             s_pred                    = chosen;
         }
         __syncthreads();

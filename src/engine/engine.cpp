@@ -24,7 +24,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -55,13 +54,6 @@ double seconds_between(Clock::time_point a, Clock::time_point b) {
 std::uint64_t ns_between(Clock::time_point a, Clock::time_point b) {
     return static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count());
-}
-
-std::string trim_copy(std::string text) {
-    const auto not_space = [](unsigned char c) { return !std::isspace(c); };
-    text.erase(text.begin(), std::find_if(text.begin(), text.end(), not_space));
-    text.erase(std::find_if(text.rbegin(), text.rend(), not_space).base(), text.end());
-    return text;
 }
 
 constexpr int kMaxLookupDrafts  = engine::SpeculationController::kMaxLookupDrafts;
@@ -231,13 +223,6 @@ private:
     text::PromptLookup lookup_;
     std::vector<std::int32_t> seq_;
     std::size_t last_prompt_len_ = 0;  // prompt that started seq_
-    // Images of seq_ (token-identical prompts can hold different images).
-    struct VisionSpan {
-        std::int32_t offset = 0;
-        std::int32_t count  = 0;
-        std::uint64_t hash  = 0;
-    };
-    std::vector<VisionSpan> seq_vision_;
     RuntimeStats local_;
 };
 
@@ -334,10 +319,9 @@ void Engine::Impl::start_runtime() {
         ro.kv = kernels::QsaKvFormat::BF16;
         break;
     }
-    ro.dense_bf16    = options.dense_bf16;
-    ro.mtp           = mtp;
-    ro.enable_vision = options.enable_vision;
-    ro.read_threads  = options.read_threads;
+    ro.dense_bf16   = options.dense_bf16;
+    ro.mtp          = mtp;
+    ro.read_threads = options.read_threads;
 
     rt_     = std::make_unique<model::ModelRuntime>(ro);
     runner_ = std::make_unique<model::StepRunner>(*rt_, options.use_cuda_graph, mtp,
@@ -378,8 +362,7 @@ void Engine::Impl::start_runtime() {
     memory.device_total_bytes   = total;
     memory.device_free_at_start = free_before;
     memory.dense_weight_bytes   =
-        rt_->weights().dense_vram_bytes() + rt_->dflash_weights().vram_bytes() +
-        rt_->vision_vram_bytes();
+        rt_->weights().dense_vram_bytes() + rt_->dflash_weights().vram_bytes();
     memory.expert_weight_bytes  = rt_->weights().experts_vram_bytes();
     memory.state_bytes          = rt_->state().bytes();
     memory.workspace_bytes      = rt_->workspace_buffer().bytes();
@@ -521,161 +504,19 @@ void Engine::Impl::process(RequestState& rq) {
 
     // Session reuse.
     std::int32_t reused = 0;
-    // The splice resume (below): the tokens after the echoed answer, and the sequence built from
-    // the conversation's own answer tokens + the new suffix. Empty when the splice did not fire.
-    std::size_t splice_boundary  = 0;
-    std::vector<std::int32_t> spliced;
     try {
         const bool allow_reuse =
             rq.prompt.allow_prefix_reuse && rq.options.execution.allow_prefix_reuse;
-        // A sequence with images is neither parked nor matched against parked ones: the
-        // conversation cache compares tokens only, and two different images of one size are
-        // the same tokens. Such a request takes the plain SessionStore reuse below.
-        const auto& new_imgs      = rq.prompt.images;
-        const bool vision_involved = !new_imgs.empty() || !seq_vision_.empty();
         std::optional<std::int32_t> restored;
-        std::size_t resumed_prompt_len = 0;
-        if (conversations_ && !vision_involved) {
+        if (conversations_) {
             restored = conversations_->prepare(*rt_, *sessions_, seq_, prompt, allow_reuse,
-                                               last_prompt_len_, &resumed_prompt_len);
+                                               last_prompt_len_);
         }
         if (restored) {
             reused = *restored;
         } else if (allow_reuse) {
-            std::size_t lcp = engine::common_prefix(seq_, prompt);
-            // Vision: clamp the reuse length at the first image that differs (offset/count/hash)
-            // so a new or re-encoded image re-prefills from there.
-            const std::size_t min_i = std::min(seq_vision_.size(), new_imgs.size());
-            for (std::size_t i = 0; i < min_i; ++i) {
-                const auto& a        = seq_vision_[i];
-                const auto& b        = new_imgs[i];
-                const std::size_t sa = static_cast<std::size_t>(a.offset);
-                const std::size_t sb = static_cast<std::size_t>(b.token_offset);
-                if (sa >= lcp && sb >= lcp) break;
-                if (a.offset != b.token_offset || a.count != b.token_count ||
-                    a.hash != b.image.content_hash) {
-                    lcp = std::min(lcp, std::min(sa, sb));
-                    break;
-                }
-            }
-            if (seq_vision_.size() > min_i) {
-                lcp = std::min(lcp, static_cast<std::size_t>(seq_vision_[min_i].offset));
-            }
-            if (new_imgs.size() > min_i) {
-                lcp = std::min(lcp, static_cast<std::size_t>(new_imgs[min_i].token_offset));
-            }
-            // Splice resume: the client re-tokenised the previous answer differently, so the lcp
-            // breaks inside the answer region even though the conversation continues. The state at
-            // the generation end already holds the answer: keep it (the engine's own tokens stay
-            // canonical) and prefill only the tokens after the echoed answer, instead of
-            // re-prefilling the whole answer. Requires the prompt prefix to be intact, a closed
-            // assistant message to align with, and the answer text to still match (a
-            // re-tokenisation, not an edited answer).
-            const std::size_t floor_len =
-                resumed_prompt_len ? resumed_prompt_len : last_prompt_len_;
-            const auto newest = sessions_->newest_position();
-            spdlog::debug("splice check: lcp={} floor={} newest={} answer_end_token={} seq={} "
-                          "prompt={}",
-                          lcp, floor_len, static_cast<long>(newest.value_or(-1)),
-                          rq.prompt.answer_end_token.value_or(static_cast<std::size_t>(-1)),
-                          seq_.size(), prompt.size());
-            static const int splice_resume = [] {
-                const char* v = std::getenv("PICKLE_SPLICE_RESUME");
-                return v != nullptr ? std::atoi(v) : 1;
-            }();
-            if (splice_resume && newest && *newest > 0 && lcp >= floor_len &&
-                static_cast<std::size_t>(*newest) >= lcp && rq.prompt.answer_end_token &&
-                seq_.size() >= floor_len) {
-                const std::size_t boundary = *rq.prompt.answer_end_token;
-                if (boundary >= floor_len && boundary < prompt.size()) {
-                    const std::vector<std::int32_t> old_answer(
-                        seq_.begin() + static_cast<std::ptrdiff_t>(floor_len), seq_.end());
-                    const std::vector<std::int32_t> new_answer(
-                        prompt.begin() + static_cast<std::ptrdiff_t>(floor_len),
-                        prompt.begin() + static_cast<std::ptrdiff_t>(boundary));
-                    const std::string old_text = frontend.decode(old_answer, false);
-                    const std::string new_text = frontend.decode(new_answer, false);
-                    // Both regions start at the assistant header ("<|im_start|>assistant\n<think>");
-                    // compare the bodies. Two relations count as "the same answer": the body
-                    // re-tokenises to the same text (after trimming - the template trims the
-                    // answer), or the client dropped the reasoning (old body = reasoning +
-                    // </think> + content, new body = </think> + content; the reasoning simply
-                    // stays in the restored KV).
-                    const auto body_of = [](const std::string& t) {
-                        const std::size_t k = t.find("<think>");
-                        return k == std::string::npos ? t : t.substr(k + 7);
-                    };
-                    const std::string old_body = body_of(old_text);
-                    const std::string new_body = body_of(new_text);
-                    const auto trimmed = [](std::string s) { return trim_copy(std::move(s)); };
-                    // The old region runs to the end of the sequence, so it carries the committed
-                    // turn terminator (the "<|im_end|>" the model generated as the stop token);
-                    // the new region ends at answer_end_token, before the message's "<|im_end|>".
-                    // Strip it from the old side before comparing.
-                    constexpr std::string_view kImEnd = "<|im_end|>";
-                    const auto strip_im_end = [kImEnd](std::string& s) {
-                        while (s.size() >= kImEnd.size() &&
-                               s.compare(s.size() - kImEnd.size(), kImEnd.size(), kImEnd) == 0)
-                            s.erase(s.size() - kImEnd.size());
-                    };
-                    std::string old_cmp = trimmed(old_body);
-                    std::string new_cmp = trimmed(new_body);
-                    strip_im_end(old_cmp);
-                    bool same_text      = old_cmp == new_cmp;
-                    std::size_t reasoning_len = 0;
-                    if (!same_text) {
-                        const std::size_t close = old_body.find("</think>");
-                        if (close != std::string::npos) {
-                            reasoning_len = close;
-                            old_cmp       = trimmed(old_body.substr(close));
-                            strip_im_end(old_cmp);
-                            same_text     = old_cmp == new_cmp;
-                        }
-                    }
-                    const std::int32_t at =
-                        same_text ? sessions_->restore_at(*rt_, *newest) : 0;
-                    if (at > 0) {
-                        reused  = at;
-                        splice_boundary = boundary;
-                        spliced.assign(seq_.begin(),
-                                       seq_.begin() + static_cast<std::ptrdiff_t>(at));
-                        spliced.insert(spliced.end(),
-                                       prompt.begin() + static_cast<std::ptrdiff_t>(boundary),
-                                       prompt.end());
-                        spdlog::info("spliced resume: kept {} tokens of the conversation, "
-                                     "re-prefilling {} of {}{}",
-                                     static_cast<long>(at), prompt.size() - boundary,
-                                     prompt.size(),
-                                     reasoning_len > 0 ? " (the client dropped the reasoning)"
-                                                        : " (the answer re-tokenised differently)");
-                    } else if (!same_text) {
-                        std::string tail;
-                        for (std::size_t k = old_answer.size() > 4 ? old_answer.size() - 4 : 0;
-                             k < old_answer.size(); ++k)
-                            tail += frontend.decode(std::span<const std::int32_t>(
-                                        old_answer.data() + k, 1),
-                                        false) + "+";
-                        spdlog::debug("old_answer tail tokens: {} ({} tokens)", tail,
-                                      old_answer.size());
-                        std::size_t d = 0;
-                        while (d < std::min(old_cmp.size(), new_cmp.size()) &&
-                               old_cmp[d] == new_cmp[d])
-                            ++d;
-                        const auto ctx = [](const std::string& s, std::size_t k) {
-                            const std::size_t lo = k > 20 ? k - 20 : 0;
-                            return s.substr(lo, 60);
-                        };
-                        spdlog::debug("splice resume skipped: the answer text differs at {} "
-                                      "(old {} chars, new {} chars)\n  old: [{:.60}]\n  "
-                                      "new: [{:.60}]",
-                                      d, old_cmp.size(), new_cmp.size(), ctx(old_cmp, d),
-                                      ctx(new_cmp, d));
-                    }
-                }
-            }
-            if (spliced.empty()) {
-                reused = sessions_->restore_best(*rt_, lcp, prompt.size());
-            }
+            const std::size_t lcp = engine::common_prefix(seq_, prompt);
+            reused                = sessions_->restore_best(*rt_, lcp, prompt.size());
         }
         if (reused == 0) {
             rt_->reset_sequence();
@@ -683,54 +524,25 @@ void Engine::Impl::process(RequestState& rq) {
         } else {
             ++local_.snapshot_restores;
             sessions_->drop_above(reused);
-            const std::span<const std::int32_t> seed =
-                spliced.empty()
-                    ? std::span<const std::int32_t>(prompt).subspan(0, std::size_t(reused))
-                    : std::span<const std::int32_t>(spliced).subspan(0, std::size_t(reused));
-            rt_->reset_dflash_supplement(seed);
-            if (spliced.empty()) spdlog::info("reused {} tokens", reused);
+            rt_->reset_dflash_supplement(
+                std::span<const std::int32_t>(prompt).subspan(0, std::size_t(reused)));
+            spdlog::info("reused {} tokens", reused);
         }
     } catch (...) {
         seq_.clear();
-        seq_vision_.clear();
         sessions_->clear();
         throw;
     }
-    const bool do_splice = !spliced.empty();
-    if (do_splice) {
-        seq_ = std::move(spliced);
-    } else {
-        seq_.assign(prompt.begin(), prompt.end());
-    }
-    // Client-facing reuse count, in prompt space. Unspliced, `reused` already counts prompt
-    // tokens. Spliced, `reused` is a position of the OLD sequence (the generation end, past the
-    // answer the client re-sent); the new prompt is covered by the restored state only up to
-    // splice_boundary (the prefix plus the canonical answer region), the rest is re-prefilled.
-    const std::size_t cached_prompt =
-        do_splice ? splice_boundary : static_cast<std::size_t>(reused);
-    // The device position runs ahead of the prompt index by this much after a splice (the old
-    // sequence's answer region is longer than the re-sent one); progress is reported in prompt
-    // space, so it subtracts the offset back out.
-    const std::int32_t progress_offset =
-        do_splice
-            ? static_cast<std::int32_t>(reused) - static_cast<std::int32_t>(splice_boundary)
-            : 0;
-    const std::size_t prefill_offset =
-        do_splice ? splice_boundary : static_cast<std::size_t>(reused);
+    seq_.assign(prompt.begin(), prompt.end());
     last_prompt_len_            = prompt.size();
-    seq_vision_.clear();
-    seq_vision_.reserve(rq.prompt.images.size());
-    for (const auto& img : rq.prompt.images) {
-        seq_vision_.push_back(VisionSpan{img.token_offset, img.token_count, img.image.content_hash});
-    }
-    result.reused_prompt_tokens = static_cast<std::uint32_t>(cached_prompt);
+    result.reused_prompt_tokens = static_cast<std::uint32_t>(reused);
     ++local_.requests;
-    local_.reused_prompt_tokens += static_cast<std::uint64_t>(cached_prompt);
+    local_.reused_prompt_tokens += static_cast<std::uint64_t>(reused);
 
     if (rq.streaming()) {
         Event start;
         start.kind  = Event::Kind::Start;
-        start.start = GenerationStart{rq.summary, static_cast<std::uint32_t>(cached_prompt)};
+        start.start = GenerationStart{rq.summary, static_cast<std::uint32_t>(reused)};
         rq.push(std::move(start));
     }
     const auto push_progress = [&](std::int32_t position) {
@@ -738,12 +550,12 @@ void Engine::Impl::process(RequestState& rq) {
         Event e;
         e.kind     = Event::Kind::Progress;
         e.progress = PromptProgress{static_cast<std::uint32_t>(n),
-                                    static_cast<std::uint32_t>(cached_prompt),
-                                    position - progress_offset,
+                                    static_cast<std::uint32_t>(reused),
+                                    static_cast<std::uint32_t>(position),
                                     ns_between(t_begin, Clock::now())};
         rq.push(std::move(e));
     };
-    push_progress(static_cast<std::int32_t>(cached_prompt));
+    push_progress(reused);
 
     std::vector<TokenId> generated;
     const auto publish = [&](text::PublishedOutput output) {
@@ -792,43 +604,10 @@ void Engine::Impl::process(RequestState& rq) {
             if (rq.cancelled.load() && position < n) throw PrefillCancelled{position};
         };
         try {
-            model::EncodedVisionBatch encoded_vision;
-            model::VisionPrefillInput vis_prefill;
-            const model::VisionPrefillInput* vis_ptr = nullptr;
-            if (rq.prompt.has_vision()) {
-                std::vector<model::VisionImageInput> vis_inputs;
-                vis_inputs.reserve(rq.prompt.images.size());
-                for (const auto& pimg : rq.prompt.images) {
-                    vis_inputs.push_back(model::VisionImageInput{
-                        .grid_h       = pimg.image.grid_h,
-                        .grid_w       = pimg.image.grid_w,
-                        .patches      = pimg.image.patches_bf16.data(),
-                        .token_offset = pimg.token_offset,
-                        .token_count  = pimg.token_count,
-                    });
-                }
-                // min_token_pos = prefill_offset: the embeds must cover exactly the tokens the
-                // prefill below re-processes (splice-aware; equals `reused` unspliced).
-                encoded_vision                  = rt_->encode_vision(vis_inputs, static_cast<int32_t>(prefill_offset));
-                vis_prefill.mrope_t             = rq.prompt.mrope_t.data();
-                vis_prefill.mrope_h             = rq.prompt.mrope_h.data();
-                vis_prefill.mrope_w             = rq.prompt.mrope_w.data();
-                vis_prefill.prompt_len          = n;
-                vis_prefill.rope_delta          = rq.prompt.mrope_delta;
-                vis_prefill.vision_embeds       = encoded_vision.embeds;
-                vis_prefill.vision_token_pos    = encoded_vision.token_positions.data();
-                vis_prefill.total_vision_tokens =
-                    static_cast<std::int32_t>(encoded_vision.token_positions.size());
-                vis_ptr = &vis_prefill;
-            }
-            rt_->prefill(std::span<const std::int32_t>(prompt).subspan(prefill_offset),
-                         &hooks, std::nullopt, vis_ptr);
+            rt_->prefill(std::span<const std::int32_t>(prompt).subspan(std::size_t(reused)),
+                         &hooks);
         } catch (const PrefillCancelled& cancelled) {
             seq_.resize(std::size_t(cancelled.position) + 1);
-            seq_vision_.erase(
-                std::remove_if(seq_vision_.begin(), seq_vision_.end(),
-                               [&](const VisionSpan& s) { return s.offset > cancelled.position; }),
-                seq_vision_.end());
             sessions_->drop_above(cancelled.position);
             local_.computed_prefill_tokens += std::uint64_t(cancelled.position - reused);
             result.finish_reason           = FinishReason::Cancelled;
@@ -838,7 +617,7 @@ void Engine::Impl::process(RequestState& rq) {
             rq.finish(std::move(result));
             return;
         }
-        local_.computed_prefill_tokens += std::uint64_t(n - prefill_offset);
+        local_.computed_prefill_tokens += std::uint64_t(n - reused);
         // Prompt-end snapshot (a copy of about 75 MB to host). With MTP the first-token pass
         // appends to the MTP layer's state, so the snapshot has to come first. Otherwise that
         // pass only reads the sequence state, and the snapshot waits until the first token is
@@ -862,9 +641,9 @@ void Engine::Impl::process(RequestState& rq) {
         TokenId anchor = step.licensed[0];
         seq_.push_back(anchor);
         std::array<std::int32_t, model::kStepMaxTokens> mtp_drafts{};
+        std::array<float, model::kStepMaxTokens> mtp_conf{};
         std::copy(std::begin(step.mtp_drafts), std::end(step.mtp_drafts), mtp_drafts.begin());
-        std::array<float, model::kStepMaxTokens> block_conf{};
-        std::copy(std::begin(step.draft_conf), std::end(step.draft_conf), block_conf.begin());
+        std::copy(std::begin(step.mtp_conf), std::end(step.mtp_conf), mtp_conf.begin());
         int mtp_available = step.mtp_count;
         decision          = feed(std::span<const TokenId>(&anchor, 1));
         if (!snapshot_before_first_token) {
@@ -878,17 +657,8 @@ void Engine::Impl::process(RequestState& rq) {
             sessions_->take(*rt_);
         }
 
-        // Suffix lookup: on in Auto/Lookup mode; in DFlash mode alongside the block drafts when
-        // PICKLE_DFLASH_LOOKUP != 0 (default on, roadmap lever #7) — decide() then lets the two
-        // sources compete per round (PromptLookup's probability already weights long matches).
-        static const int dflash_lookup = [] {
-            const char* v = std::getenv("PICKLE_DFLASH_LOOKUP");
-            return v != nullptr ? std::atoi(v) : 1;
-        }();
         const bool lookup_enabled = options.speculative.backend == SpeculativeBackend::Auto ||
-                                    options.speculative.backend == SpeculativeBackend::Lookup ||
-                                    (options.speculative.backend == SpeculativeBackend::DFlash &&
-                                     dflash_lookup != 0);
+                                    options.speculative.backend == SpeculativeBackend::Lookup;
         // Drafts after a stop token are not offered. If the stop token is accepted the
         // generation ends there; tokens verified past it would be thrown away and would leave
         // the state, and the generation-end snapshot, beyond the point where the next prompt
@@ -979,8 +749,8 @@ void Engine::Impl::process(RequestState& rq) {
                 if (look_n > 0) look_p = std::exp(lookup_.log_probability());
             }
             const engine::SpecDecision choice = controller_->decide(
-                until_stop(mtp_drafts.data(), std::min(mtp_available, kmax)), look_n, look_p,
-                /*lookup_window=*/0, mtp_available > 0 ? block_conf.data() : nullptr);
+                until_stop(mtp_drafts.data(), std::min(mtp_available, kmax)), look_n, look_p, 0,
+                rt_->has_dflash() && mtp_available > 0 ? mtp_conf.data() : nullptr);
             record_timed();
             std::span<const std::int32_t> drafts;
             if (choice.source == engine::SpecSource::Mtp) {
@@ -1042,7 +812,7 @@ void Engine::Impl::process(RequestState& rq) {
             seq_.insert(seq_.end(), licensed.begin(), licensed.end());
             anchor = licensed.back();
             std::copy(std::begin(r.mtp_drafts), std::end(r.mtp_drafts), mtp_drafts.begin());
-            std::copy(std::begin(r.draft_conf), std::end(r.draft_conf), block_conf.begin());
+            std::copy(std::begin(r.mtp_conf), std::end(r.mtp_conf), mtp_conf.begin());
             mtp_available = r.mtp_count;
             decision      = feed(licensed);
             if (local_.decode_steps % 32 == 0) publish_stats();
@@ -1067,7 +837,6 @@ void Engine::Impl::process(RequestState& rq) {
         local_.decode_seconds += result.timings.decode_seconds;
     } catch (...) {
         seq_.clear();
-        seq_vision_.clear();
         sessions_->clear();
         throw;
     }

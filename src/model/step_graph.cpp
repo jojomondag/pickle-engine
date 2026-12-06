@@ -215,28 +215,21 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
     ModelState& st = rt_.state();
     step_copy(in_dev_, in_mapped_, sizeof(StepInDev), s);
     StepIo io;
-    io.T              = T;
-    io.tokens         = in_dev_->tokens;
-    io.positions      = in_dev_->positions;
-    io.pass           = T == 1 ? Pass::Decode : Pass::Verify;
-    io.rope_delta_dev = &in_dev_->rope_delta;
+    io.T         = T;
+    io.tokens    = in_dev_->tokens;
+    io.positions = in_dev_->positions;
+    io.pass      = T == 1 ? Pass::Decode : Pass::Verify;
     fwd.embed(io, s);
     for (int32_t l = 0; l < dims::kLayers; ++l) fwd.layer(l, io, s);
     fwd.final_mixer(rt_.weights().mixer(), ws.X, T, ws.mix, s);
     static const bool kScreenLmHead = []() {
-        const char* env = std::getenv("PICKLE_SCREEN_LM_HEAD");
+        const char* env = std::getenv("WEZGINE_SCREEN_LM_HEAD");
         return env == nullptr || env[0] != '0';
     }();
-    static const bool kScreenLmHeadSampled = []() {
-        const char* env = std::getenv("PICKLE_SCREEN_LM_HEAD_SAMPLED");
-        return env == nullptr || env[0] != '0';
-    }();
-    const bool screen_avail = kScreenLmHead && !logit_diagnostics_ &&
+    const bool use_screened = kScreenLmHead && raw_greedy_ && !logit_diagnostics_ &&
                               T <= dims::kMaxStepTokens && rt_.weights().has_lm_head_q2() &&
                               rt_.weights().lm_head().codes != nullptr;
-    const bool use_screened         = screen_avail && raw_greedy_;
-    const bool use_screened_sampled = screen_avail && !raw_greedy_ && kScreenLmHeadSampled;
-    if (!use_screened && !use_screened_sampled) {
+    if (!use_screened) {
         fwd.lm_head(ws.mix, T, ws.logits, s);
         if (logit_diagnostics_) step_logit_gaps(ws.logits, T, out_dev_, s);
     }
@@ -253,16 +246,6 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
             step_greedy_decode_1(ws.logits, dims::kVocab, in_dev_, out_dev_, scratch_, config_dev_,
                                  draft && mtp_, s);
             transition_done = draft && mtp_;
-        } else if (use_screened_sampled) {
-            const auto& q2 = rt_.weights().lm_head_q2();
-            const auto& lm = rt_.weights().lm_head();
-            step_screened_lm_head_sampled_partial(ws.mix, 1, q2.codes, q2.scales, lm.codes,
-                                                  lm.scales, dims::kVocab, in_dev_, scratch_,
-                                                  config_dev_, ws.sample_ws, ws.sample_ws_bytes, s);
-            k::sample_from_partial_tiles(kScreenSampledTiles, 1, dims::kVocab, config_dev_,
-                                         in_dev_->positions, k::kSamplePurposeDecode,
-                                         out_dev_->licensed, ws.sample_ws, ws.sample_ws_bytes, s);
-            step_finish_single(in_dev_, out_dev_, s);
         } else {
             k::sample(ws.logits, 1, dims::kVocab, config_dev_, in_dev_->positions,
                       k::kSamplePurposeDecode, out_dev_->licensed, ws.sample_ws,
@@ -282,20 +265,6 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
             step_greedy_verify_accept(ws.logits, T, dims::kVocab, in_dev_, out_dev_, scratch_,
                                       st.gdn_control(), config_dev_, draft && mtp_, s);
             transition_done = draft && mtp_;
-        } else if (use_screened_sampled) {
-            const auto& q2 = rt_.weights().lm_head_q2();
-            const auto& lm = rt_.weights().lm_head();
-            CUDA_CHECK(cudaMemcpyAsync(&out_dev_->length, &in_dev_->length, sizeof(int32_t),
-                                       cudaMemcpyDeviceToDevice, s));
-            step_screened_lm_head_sampled_partial(ws.mix, T, q2.codes, q2.scales, lm.codes,
-                                                  lm.scales, dims::kVocab, in_dev_, scratch_,
-                                                  config_dev_, ws.accept_ws, ws.accept_ws_bytes, s);
-            k::speculative_accept_from_partial_tiles(
-                kScreenSampledTiles, out_dev_->target, in_dev_->drafts, &in_dev_->k, T - 1,
-                dims::kVocab, config_dev_, &out_dev_->length, &out_dev_->anchor, out_dev_->licensed,
-                &out_dev_->licensed_count, &out_dev_->accepted, ws.accept_ws, ws.accept_ws_bytes, s,
-                dists_->next, &in_dev_->draft_kind);
-            step_set_gdn_commit(out_dev_, st.gdn_control(), s);
         } else {
             CUDA_CHECK(cudaMemcpyAsync(&out_dev_->length, &in_dev_->length, sizeof(int32_t),
                                        cudaMemcpyDeviceToDevice, s));
@@ -321,7 +290,7 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
             fwd.dflash_draft_block(&out_dev_->anchor, &in_dev_->positions[0],
                                    &out_dev_->licensed_count, &in_dev_->seq, config_dev_,
                                    out_dev_->mtp_drafts, dists_->next,
-                                   rt_.options().dflash_use_draft_head, s, out_dev_->draft_conf);
+                                   rt_.options().dflash_use_draft_head, s, out_dev_->mtp_conf);
         }
     } else if (draft && mtp_) {
         enqueue_mtp(T, ws.X, s, transition_done);
@@ -340,8 +309,10 @@ StepResult StepRunner::finish(double seconds, bool draft) {
     std::memcpy(r.licensed, out_host_->licensed, sizeof(int32_t) * std::size_t(r.count));
     const int32_t max_d = dflash_ ? k::kDflashDraftSlots : kMtpDrafts;
     r.mtp_count         = draft ? max_d : 0;
-    if (draft) std::memcpy(r.mtp_drafts, out_host_->mtp_drafts, sizeof(int32_t) * std::size_t(max_d));
-    if (draft) std::memcpy(r.draft_conf, out_host_->draft_conf, sizeof(float) * std::size_t(max_d));
+    if (draft) {
+        std::memcpy(r.mtp_drafts, out_host_->mtp_drafts, sizeof(int32_t) * std::size_t(max_d));
+        if (dflash_) std::memcpy(r.mtp_conf, out_host_->mtp_conf, sizeof(float) * std::size_t(max_d));
+    }
     if (logit_diagnostics_) {
         std::memcpy(r.target_gap, out_host_->target_gap, sizeof(float) * std::size_t(r.count));
     }
@@ -381,7 +352,7 @@ StepResult StepRunner::first_token(int32_t length) {
         rt_.sync_dflash_supplement(s);
         fwd.dflash_draft_block(&out_dev_->anchor, &in_dev_->length, nullptr, &in_dev_->seq,
                                config_dev_, out_dev_->mtp_drafts, dists_->next,
-                               rt_.options().dflash_use_draft_head, s, out_dev_->draft_conf);
+                               rt_.options().dflash_use_draft_head, s);
     } else if (draft_mtp) {
         CUDA_CHECK(cudaMemcpyAsync(x_ar_, x_last, sizeof(float) * dims::kStreamHidden,
                                    cudaMemcpyDeviceToDevice, s));
@@ -420,7 +391,6 @@ StepResult StepRunner::step(int32_t anchor, std::span<const int32_t> drafts, boo
     in_host_->seq        = seq;
     in_host_->draft_kind = mtp_drafts && k > 0 && k <= last_mtp_count_ &&
                            std::equal(drafts.begin(), drafts.end(), last_mtp_.begin());
-    in_host_->rope_delta = rt_.rope_delta();
 
     GraphSet& graphs = graphs_[raw_greedy_ ? 1 : 0];
     if (graph && !graphs[std::size_t(T)]) {

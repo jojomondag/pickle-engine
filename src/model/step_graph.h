@@ -24,6 +24,7 @@ struct StepResult {
   int32_t count = 0;     // licensed tokens (accepted + 1)
   int32_t accepted = 0;  // accepted drafts
   int32_t mtp_drafts[kStepMaxTokens] = {};
+    float mtp_conf[kStepMaxTokens]{};
   int32_t mtp_count = 0;  // valid drafts; zero when drafting would exceed the context
   float target_gap[kStepMaxTokens] = {};  // populated only with logit diagnostics enabled
   float draft_conf[kStepMaxTokens] = {};  // DFlash2: selected-token prob per draft slot (0 = none)

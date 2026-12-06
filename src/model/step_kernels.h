@@ -41,6 +41,7 @@ struct alignas(16) StepOutDev {
   int32_t anchor;                    // last licensed token (next step's anchor)
   int32_t length;
   int32_t mtp_drafts[kStepMaxTokens];  // next model drafts (3 for MTP, 7 for DFlash2)
+  float mtp_conf[kStepMaxTokens];      // per-slot draft top-1 softmax confidence
   int32_t target[kStepMaxTokens];    // per-column argmax of the verify logits (diagnostics)
   float target_gap[kStepMaxTokens];  // optional diagnostics: top-1 minus top-2 before MTP
   float draft_conf[kStepMaxTokens];  // DFlash2: selected-token prob per draft slot (0 = none)
