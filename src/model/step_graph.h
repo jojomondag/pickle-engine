@@ -45,6 +45,10 @@ class StepRunner {
   // Sampling parameters for the request; resets the generated-token counts (penalties).
   void set_sampling(const kernels::SamplingConfig& config);
 
+  // Per-column sequence-repeat penalties for the next step (column i = after drafts[0..i)); an
+  // empty span clears them. Only sampled finalize kernels read them (kernels/head/head.h).
+  void set_dry(std::span<const kernels::DryColumn> columns);
+
   // After a prefill: logits of the last prefilled row, sample the first generated token, and
   // (MTP) bridge + draft. `length` = committed tokens (= prompt length).
   StepResult first_token(int32_t length);
@@ -84,6 +88,8 @@ class StepRunner {
   StepDraftDists* dists_ = nullptr;
   kernels::SamplingConfig* config_dev_ = nullptr;
   int32_t* token_counts_ = nullptr;
+  kernels::DryColumn* dry_ = nullptr;
+  bool dry_live_ = false;
   float* x_ar_ = nullptr;
   StepInDev* in_host_ = nullptr;
   StepOutDev* out_host_ = nullptr;

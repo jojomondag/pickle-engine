@@ -11,6 +11,7 @@
 #include <cuda_runtime.h>
 
 #include "core/model_dims.h"
+#include "kernels/head/dry_column.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -48,6 +49,10 @@ enum SamplePurpose : std::int32_t {
 // Device-resident sampling parameters. token_counts is an optional device I32 [vocab]
 // occurrence-count array of the committed generated tokens, used by both penalties; the
 // sampling and acceptance kernels increment it for every token they emit.
+// `dry` (device, kDryMaxColumns entries, or null) holds per-column sequence-repeat penalties
+// (kernels/head/dry_column.h). Only the sampled (temperature > 0) finalize of sample() and
+// speculative_accept() reads it: it subtracts dry[col] from the matching top-20 candidates and
+// re-sorts them before top_k/min_p/top_p. Greedy paths and sample_drafts() never read it.
 struct SamplingConfig {
     float temperature          = 0.0f; // <= 0 => greedy argmax
     std::int32_t top_k         = 20;   // contract [1,20]; <=0 or >=20 keeps 20 candidates
@@ -57,6 +62,7 @@ struct SamplingConfig {
     float frequency_penalty    = 0.0f;
     unsigned long long seed    = 0;
     std::int32_t* token_counts = nullptr;
+    const DryColumn* dry       = nullptr;
 };
 
 // Workspace for sample() over at most `max_columns` (<= 16) columns.

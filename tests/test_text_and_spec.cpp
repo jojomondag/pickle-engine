@@ -1,5 +1,6 @@
 // Host unit tests for Qwen4 frontend (chat template, tokenizer, reasoning/tool-call output
 // session), speculation controller widths, and CLI option parsing.
+#include "engine/dry_penalty.h"
 #include "engine/speculation.h"
 #include "qwengine/types.h"
 #include "serve/cli_common.h"
@@ -673,6 +674,60 @@ void test_history_thinking() {
     std::cout << "  history thinking ok\n";
 }
 
+void test_dry_penalty() {
+    using engine::DryParams;
+    using engine::dry_column;
+    kernels::DryColumn col;
+    // Defaults: off, allowed 8, min_count 2, window 512; env strings parse.
+    const DryParams off = engine::parse_dry_params(nullptr, nullptr);
+    require(!off.enabled && off.allowed == 8 && off.min_count == 2 && off.window == 512,
+            "dry: defaults");
+    require(!engine::parse_dry_params("0", nullptr).enabled, "dry: 0 is off");
+    const DryParams on = engine::parse_dry_params("1", "4,1,100,1.0,2.0,5.0");
+    require(on.enabled && on.allowed == 4 && on.min_count == 1 && on.window == 100 &&
+                on.multiplier == 1.0f && on.base == 2.0f && on.cap == 5.0f,
+            "dry: overrides");
+
+    DryParams p;  // classic DRY for the exact checks
+    p.allowed   = 3;
+    p.min_count = 1;
+    p.multiplier = 1.0f;
+    p.base       = 2.0f;
+    p.cap        = 100.0f;
+    // ... 1 2 3 4 9 ... 1 2 3 -> the next 4 would repeat "1 2 3 4": match 3 -> 1*2^0 = 1.
+    const std::vector<std::int32_t> a{7, 1, 2, 3, 4, 9, 8, 1, 2, 3};
+    require(dry_column(a, {}, 0, p, col) == 1 && col.ids[0] == 4 && col.penalty[0] == 1.0f,
+            "dry: classic match of 3");
+    // A longer match grows the penalty: "5 1 2 3" repeated -> match 4 -> 2.
+    const std::vector<std::int32_t> b{5, 1, 2, 3, 4, 9, 5, 1, 2, 3};
+    require(dry_column(b, {}, 0, p, col) == 1 && col.penalty[0] == 2.0f, "dry: match of 4");
+    // Shorter than allowed: nothing.
+    const std::vector<std::int32_t> c{1, 2, 4, 9, 8, 1, 2};
+    require(dry_column(c, {}, 0, p, col) == 0, "dry: below allowed");
+    // The thinking span starts at `begin`: a repeat of the prompt is not penalized.
+    require(dry_column(a, {}, 5, p, col) == 0, "dry: matches only inside the span");
+    // The tail (drafts) continues the context: seq ++ tail == a gives the same answer.
+    const std::vector<std::int32_t> head(a.begin(), a.begin() + 8);
+    const std::vector<std::int32_t> tail(a.begin() + 8, a.end());
+    require(dry_column(head, tail, 0, p, col) == 1 && col.ids[0] == 4, "dry: tail context");
+    // min_count: a sequence seen once is not penalized, seen twice it is.
+    p.min_count = 2;
+    require(dry_column(a, {}, 0, p, col) == 0, "dry: min_count 2, one repeat");
+    const std::vector<std::int32_t> d{1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3};
+    // matches: i=6 (m=7 -> capped by span... ) and i=2 (m=3): count 2, longest 7 -> 2^(4+0)
+    require(dry_column(d, {}, 0, p, col) == 1 && col.ids[0] == 4 && col.penalty[0] == 16.0f,
+            "dry: min_count 2, two repeats");
+    // Window: the old occurrence falls out.
+    p.min_count = 1;
+    p.window    = 4;
+    require(dry_column(a, {}, 0, p, col) == 0, "dry: window");
+    // Cap.
+    p.window = 512;
+    p.cap    = 1.5f;
+    require(dry_column(b, {}, 0, p, col) == 1 && col.penalty[0] == 1.5f, "dry: cap");
+    std::cout << "  dry penalty OK\n";
+}
+
 int main() {
     std::cout << "[test_text_and_spec]\n";
     test_history_thinking();
@@ -682,6 +737,7 @@ int main() {
     test_conf_gamma();
     test_spec_yield();
     test_loop_guard_rules();
+    test_dry_penalty();
     test_loop_guard_session_if_present();
     test_qwen4_frontend_if_present();
     std::cout << "PASS\n";

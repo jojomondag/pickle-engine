@@ -162,6 +162,44 @@ __device__ __forceinline__ float sampling_adjusted_logit(float raw, int v, const
     return x;
 }
 
+// Sequence-repeat (DRY) penalties of column `col` (SamplingConfig::dry): subtracts them from the
+// matching candidates cand_val[0..n) (descending, lower id first on ties) and restores that order.
+// Call with the whole block; a no-op when cfg.dry is null or the column has no entries.
+__device__ inline void sampling_apply_dry(const SamplingConfig& cfg, int col, float* cand_val,
+                                          int* cand_idx, int n) {
+    if (cfg.dry == nullptr) { return; }
+    const DryColumn& d = cfg.dry[col];
+    const int entries  = d.n < kDryMaxEntries ? d.n : kDryMaxEntries;
+    if (entries <= 0) { return; }
+    if (threadIdx.x == 0) {
+        bool changed = false;
+        for (int j = 0; j < n; ++j) {
+            for (int e = 0; e < entries; ++e) {
+                if (d.ids[e] == cand_idx[j]) {
+                    cand_val[j] -= d.penalty[e];
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (changed) {
+            for (int j = 1; j < n; ++j) {  // insertion sort, n <= 20
+                const float v = cand_val[j];
+                const int id  = cand_idx[j];
+                int i         = j - 1;
+                while (i >= 0 && (cand_val[i] < v || (cand_val[i] == v && cand_idx[i] > id))) {
+                    cand_val[i + 1] = cand_val[i];
+                    cand_idx[i + 1] = cand_idx[i];
+                    --i;
+                }
+                cand_val[i + 1] = v;
+                cand_idx[i + 1] = id;
+            }
+        }
+    }
+    __syncthreads();
+}
+
 // Turns the sorted candidates cand_val[0..n) into the normalized truncated support prob[0..*n).
 __device__ inline void sampling_normalize_support(const SamplingConfig& cfg, float* cand_val,
                                                   int* cand_idx, float* prob, int* n_support,

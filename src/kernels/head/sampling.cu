@@ -158,6 +158,9 @@ __launch_bounds__(kSamplerGroupBlock) __global__ void sampling_finalize_sample_k
     }
     __syncthreads();
 
+    // Drafts (count_tokens == 0) are proposals: their rows are not verify columns, and the
+    // acceptance step corrects them against the penalized target anyway.
+    if (draft.count_tokens) { sampling_apply_dry(cfg, col, cand_val, cand_idx, cap); }
     sampling_normalize_support(cfg, cand_val, cand_idx, prob, &n_support, cap);
     if (tid == 0) {
         const int support = n_support;

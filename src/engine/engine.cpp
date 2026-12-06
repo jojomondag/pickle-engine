@@ -10,6 +10,7 @@
 
 #include "core/model_dims.h"
 #include "engine/conversation_cache.h"
+#include "engine/dry_penalty.h"
 #include "engine/session.h"
 #include "engine/speculation.h"
 #include "model/runtime.h"
@@ -535,6 +536,11 @@ void Engine::Impl::process(RequestState& rq) {
     }
     seq_.assign(prompt.begin(), prompt.end());
     last_prompt_len_            = prompt.size();
+    // Thinking DRY: only for sampling requests that start inside the thinking span.
+    const engine::DryParams& dry_cfg = engine::dry_params();
+    const bool dry_thinking =
+        dry_cfg.enabled && rq.sampling.temperature > 0.0f && session.in_reasoning();
+    const std::size_t think_begin = prompt.size();
     result.reused_prompt_tokens = static_cast<std::uint32_t>(reused);
     ++local_.requests;
     local_.reused_prompt_tokens += static_cast<std::uint64_t>(reused);
@@ -811,6 +817,19 @@ void Engine::Impl::process(RequestState& rq) {
                 drafts = std::span<const std::int32_t>(look.data(), std::size_t(choice.k));
             }
 
+            // Sequence-repeat penalty while thinking (engine/dry_penalty.h): column i of this
+            // step samples the token after seq_ ++ drafts[0..i).
+            if (dry_thinking && session.in_reasoning()) {
+                std::array<kernels::DryColumn, kernels::kDryMaxColumns> dry{};
+                const std::size_t cols =
+                    std::min<std::size_t>(drafts.size() + 1, kernels::kDryMaxColumns);
+                for (std::size_t c = 0; c < cols; ++c) {
+                    engine::dry_column(seq_, drafts.first(c), think_begin, dry_cfg, dry[c]);
+                }
+                runner_->set_dry(std::span<const kernels::DryColumn>(dry.data(), cols));
+            } else if (dry_thinking) {
+                runner_->set_dry({});
+            }
             const model::StepResult r =
                 runner_->step(anchor, drafts, choice.source == engine::SpecSource::Mtp);
             const int width = 1 + choice.k;

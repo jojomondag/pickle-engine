@@ -20,7 +20,7 @@ constexpr std::size_t kAlign = 256;
 constexpr std::size_t align_up(std::size_t v) { return (v + kAlign - 1) / kAlign * kAlign; }
 
 struct DevLayout {
-    std::size_t in, out, scratch, dists, config, counts, x_ar, total;
+    std::size_t in, out, scratch, dists, config, counts, dry, x_ar, total;
 };
 
 DevLayout dev_layout() {
@@ -32,6 +32,7 @@ DevLayout dev_layout() {
     l.dists   = off; off = align_up(off + sizeof(StepDraftDists));
     l.config  = off; off = align_up(off + sizeof(k::SamplingConfig));
     l.counts  = off; off = align_up(off + sizeof(int32_t) * dims::kVocab);
+    l.dry     = off; off = align_up(off + sizeof(k::DryColumn) * k::kDryMaxColumns);
     l.x_ar    = off; off = align_up(off + sizeof(float) * dims::kStreamHidden);
     l.total   = off;
     return l;
@@ -67,6 +68,7 @@ StepRunner::StepRunner(ModelRuntime& rt, bool use_graphs, bool mtp, bool logit_d
     dists_        = reinterpret_cast<StepDraftDists*>(b + l.dists);
     config_dev_   = reinterpret_cast<k::SamplingConfig*>(b + l.config);
     token_counts_ = reinterpret_cast<int32_t*>(b + l.counts);
+    dry_          = reinterpret_cast<k::DryColumn*>(b + l.dry);
     x_ar_         = reinterpret_cast<float*>(b + l.x_ar);
     host_         = MappedHostBuffer(align_up(sizeof(StepInDev)) + sizeof(StepOutDev));
     in_host_      = static_cast<StepInDev*>(host_.data());
@@ -85,11 +87,27 @@ void StepRunner::set_sampling(const k::SamplingConfig& config) {
     raw_greedy_         = next_raw_greedy;
     k::SamplingConfig c = config;
     c.token_counts      = token_counts_;
+    c.dry               = dry_;
+    dry_live_           = false;
     cudaStream_t s      = rt_.stream();
     CUDA_CHECK(cudaStreamSynchronize(s));
     CUDA_CHECK(cudaMemsetAsync(token_counts_, 0, sizeof(int32_t) * dims::kVocab, s));
+    CUDA_CHECK(cudaMemsetAsync(dry_, 0, sizeof(k::DryColumn) * k::kDryMaxColumns, s));
     CUDA_CHECK(cudaMemcpyAsync(config_dev_, &c, sizeof(c), cudaMemcpyHostToDevice, s));
     CUDA_CHECK(cudaStreamSynchronize(s));
+}
+
+void StepRunner::set_dry(std::span<const k::DryColumn> columns) {
+    const std::size_t n = std::min<std::size_t>(columns.size(), k::kDryMaxColumns);
+    bool any            = false;
+    for (std::size_t i = 0; i < n; ++i) any = any || columns[i].n > 0;
+    if (!any && !dry_live_) return;  // the device table is already empty
+    std::array<k::DryColumn, k::kDryMaxColumns> table{};
+    std::copy_n(columns.begin(), n, table.begin());
+    // The stream is idle between steps (step() synchronizes), so this lands before the next one.
+    CUDA_CHECK(cudaMemcpyAsync(dry_, table.data(), sizeof(table), cudaMemcpyHostToDevice,
+                               rt_.stream()));
+    dry_live_ = any;
 }
 
 void StepRunner::reset_graphs() {

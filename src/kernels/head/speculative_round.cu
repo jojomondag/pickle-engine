@@ -230,6 +230,7 @@ __launch_bounds__(kSamplerGroupBlock) __global__ void speculative_sampling_group
         return;
     }
 
+    sampling_apply_dry(cfg, col, cand_val, cand_idx, cap);
     sampling_normalize_support(cfg, cand_val, cand_idx, prob, &n_support, cap);
 
     if (tid == 0) {
