@@ -120,6 +120,7 @@ std::int32_t SessionStore::restore_entry(model::ModelRuntime& rt, Entry& entry) 
     }
     rt.restore_from(entry.buffer->data(), entry.position, entry.history, device_current);
     entry.state_version = rt.state_version();
+    rt.set_rope_delta(entry.rope_delta);
     return entry.position;
 }
 
@@ -194,6 +195,7 @@ bool SessionStore::take(model::ModelRuntime& rt) {
     }
     rt.snapshot_to(target->buffer->data());
     target->position      = position;
+    target->rope_delta    = rt.rope_delta();
     target->history       = rt.ngram_history();
     target->last_use      = ++clock_;
     target->state_version = rt.state_version();

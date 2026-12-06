@@ -9,6 +9,7 @@ set(QWENGINE_MODEL_SOURCES
   step_graph.cpp
   step_kernels.cu
   screened_lm_head.cu
+  vision_encoder.cpp
   weights.cpp
   workspace.cpp
 )

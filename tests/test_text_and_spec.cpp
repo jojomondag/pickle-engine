@@ -479,7 +479,9 @@ void test_qwen4_frontend_if_present() {
 
         PromptInput in_two;
         in_two.messages.push_back({ChatRole::User, "What is the answer?"});
-        in_two.messages.push_back({ChatRole::Assistant, "The answer is 42.", "Let me see."});
+        in_two.messages.push_back(ChatMessage{.role               = ChatRole::Assistant,
+                                              .content            = "The answer is 42.",
+                                              .reasoning_content  = "Let me see."});
         in_two.messages.push_back({ChatRole::User, "Thanks!"});
         auto p_two = fe.prepare(in_two);
         require(p_two.answer_end_token && *p_two.answer_end_token < p_two.token_ids.size(),
