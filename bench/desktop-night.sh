@@ -21,7 +21,10 @@ while [[ ! -f .ralph/stop ]]; do
     m=$(stat -c %Y "$SRVLOG" 2>/dev/null || echo 0)
     age=$(( $(date +%s) - m ))
   fi
-  if (( age < ACTIVE && skips < MAXSKIP )); then
+  FORCE=.ralph/force-desktop-bench
+  if [[ -f "$FORCE" ]]; then
+    rm -f "$FORCE"   # one-shot: force the next cycle to bench, then consume it
+  elif (( age < ACTIVE && skips < MAXSKIP )); then
     skips=$((skips + 1))
     echo "$(date '+%F %T') skipped ($skips/$MAXSKIP): local model served a request ${age}s ago" >> "$LOG"
     sleep 300

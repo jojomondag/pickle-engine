@@ -19,12 +19,14 @@ if [[ -n ${PICKLE_HOST:-} ]]; then
   rsync -a "$PICKLE_HOST:${PICKLE_REMOTE_DIR:-Work/pickle-engine}/results/" results/; exit $rc
 fi
 export PATH=/opt/cuda/bin:$PATH
-exec 9>"$HOME/.pickle-gpu.lock"; flock 9   # one GPU job at a time on this machine
-[[ -d build ]] || cmake --preset release -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc > results/build-$tag.log 2>&1
-if ! cmake --build build -j 16 >> results/build-$tag.log 2>&1; then echo "BUILD FAILED, last lines:"; grep -E "error|Error" results/build-$tag.log | head -n 20; exit 1; fi
+# stop Fast Friend + Little Friend FIRST: a running server can hold an inherited fd
+# on the GPU lock, and flocking before stopping it deadlocks the bench.
 had_ff=0; curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null && had_ff=1
 [[ $had_ff == 1 ]] && "$HOME/.local/bin/basalt-serve" stop >/dev/null 2>&1
 "$HOME/.local/bin/pi-qwen" --stop >/dev/null 2>&1
+exec 9>"$HOME/.pickle-gpu.lock"; flock 9   # one GPU job at a time on this machine
+[[ -d build ]] || cmake --preset release -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc > results/build-$tag.log 2>&1
+if ! cmake --build build -j 16 >> results/build-$tag.log 2>&1; then echo "BUILD FAILED, last lines:"; grep -E "error|Error" results/build-$tag.log | head -n 20; exit 1; fi
 python3 bench/bench.py "$PWD/build/apps/qwengine-serve" "$tag" 2>&1 | grep -E "QA|ERROR|Traceback|Error" ; rc=${PIPESTATUS[0]}
 # give the GPU back before the caller's next model request
 [[ $had_ff == 1 ]] && { "$HOME/.local/bin/basalt-serve" start >/dev/null 2>&1; for _ in $(seq 60); do curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null && break; sleep 1; done; }
