@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <vector>
 #include <stdexcept>
 
 namespace qwengine::model {
@@ -371,6 +373,18 @@ StepResult StepRunner::first_token(int32_t length) {
     const float* x_last = ws.X + std::size_t(rows - 1) * dims::kStreamHidden;
     fwd.final_mixer(rt_.weights().mixer(), x_last, 1, ws.mix, s);
     fwd.lm_head(ws.mix, 1, ws.logits, s);
+    static const bool hash_logits = [] {
+        const char* e = std::getenv("PICKLE_PREFILL_TIMING");
+        return e != nullptr && e[0] == '2';
+    }();
+    if (hash_logits) {
+        std::vector<uint32_t> row(std::size_t(dims::kVocab));
+        CUDA_CHECK(cudaMemcpyAsync(row.data(), ws.logits, row.size() * 4, cudaMemcpyDeviceToHost, s));
+        CUDA_CHECK(cudaStreamSynchronize(s));
+        uint64_t h = 1469598103934665603ULL;
+        for (uint32_t v : row) { h ^= v; h *= 1099511628211ULL; }
+        first_logits_hash_ = h;
+    }
     if (logit_diagnostics_) step_logit_gaps(ws.logits, 1, out_dev_, s);
     k::sample(ws.logits, 1, dims::kVocab, config_dev_, in_dev_->positions, k::kSamplePurposePrefill,
               out_dev_->licensed, ws.sample_ws, ws.sample_ws_bytes, s);

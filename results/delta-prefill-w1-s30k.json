@@ -1,0 +1,97 @@
+{
+ "cmd": [
+  "/home/jojomondag/scratch/w1/serve-base",
+  "--model-dir",
+  "/home/jojomondag/Work/basalt-test/ckpt/Qwen4-35B-A3B-OpenUncensored-NVFP4-qe",
+  "--dflash-dir",
+  "/home/jojomondag/Work/basalt-test/ckpt/Qwen4-35B-A3B-Dflash2",
+  "--ctx",
+  "262144",
+  "--prefill-chunk",
+  "4096",
+  "--kv",
+  "k8v8",
+  "--spec",
+  "auto",
+  "--default-thinking-budget",
+  "8192",
+  "--snapshots",
+  "16",
+  "--log-stats-interval-ms",
+  "0",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  "8097"
+ ],
+ "depth": 30000,
+ "deltas": [
+  100,
+  400,
+  1500
+ ],
+ "turns": [
+  {
+   "text": "**case_3072** (src/core/arena.cpp:32) at 931 ms",
+   "ttft_ms": 53.94,
+   "total_ms": 98.18,
+   "prompt_tokens": 42317,
+   "cached": 42122,
+   "prompt_ms": 35.895950000000006,
+   "target_delta": 100
+  },
+  {
+   "text": "**case_7045** (lib/util/strings.h:590) at 989",
+   "ttft_ms": 87.32,
+   "total_ms": 127.22,
+   "prompt_tokens": 43002,
+   "cached": 42340,
+   "prompt_ms": 69.31795699999999,
+   "target_delta": 400
+  },
+  {
+   "text": "**case_9852** (src/net/socket.cpp:665) at 972 ms",
+   "ttft_ms": 232.66,
+   "total_ms": 273.98,
+   "prompt_tokens": 45455,
+   "cached": 43025,
+   "prompt_ms": 214.57059,
+   "target_delta": 1500
+  },
+  {
+   "text": "**case_4053** (tests/test_cache.cpp:566) at 917 ms",
+   "ttft_ms": 51.43,
+   "total_ms": 88.52,
+   "prompt_tokens": 45674,
+   "cached": 45478,
+   "prompt_ms": 34.722344,
+   "target_delta": 100
+  },
+  {
+   "text": "**case_3668** (docs/notes.md:367) at 970 ms",
+   "ttft_ms": 85.9,
+   "total_ms": 118.67,
+   "prompt_tokens": 46361,
+   "cached": 45697,
+   "prompt_ms": 69.664454,
+   "target_delta": 400
+  },
+  {
+   "text": "**case_3996** (src/io/reader.cpp:547) at 991",
+   "ttft_ms": 135.24,
+   "total_ms": 171.58,
+   "prompt_tokens": 48820,
+   "cached": 46384,
+   "prompt_ms": 104.98233,
+   "target_delta": 1500
+  }
+ ],
+ "first": {
+  "text": "Entry 00042 was measured by station **Kiruna-73**, recording a **pressure** of",
+  "ttft_ms": 1766.18,
+  "total_ms": 1838.69,
+  "prompt_tokens": 42099,
+  "cached": 0,
+  "prompt_ms": 1762.211167
+ }
+}

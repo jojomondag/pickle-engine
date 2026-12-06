@@ -502,6 +502,17 @@ void Engine::Impl::process(RequestState& rq) {
     sampling.seed              = rq.sampling.seed;
     runner_->set_sampling(sampling);
 
+    // PICKLE_TURN_PROF=1: one log line per request with the wall time of every phase before the
+    // first token (queue, reuse/restore, prefill, first-token pass, prompt-end snapshot).
+    static const bool turn_prof = [] {
+        const char* e = std::getenv("PICKLE_TURN_PROF");
+        return e != nullptr && e[0] == '1';
+    }();
+    const auto ms_of = [](Clock::time_point a, Clock::time_point b) {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    Clock::time_point tp_reuse{}, tp_prefill{}, tp_snap{};
+
     // Session reuse.
     std::int32_t reused = 0;
     try {
@@ -533,6 +544,7 @@ void Engine::Impl::process(RequestState& rq) {
         sessions_->clear();
         throw;
     }
+    if (turn_prof) tp_reuse = Clock::now();
     seq_.assign(prompt.begin(), prompt.end());
     last_prompt_len_            = prompt.size();
     result.reused_prompt_tokens = static_cast<std::uint32_t>(reused);
@@ -618,6 +630,7 @@ void Engine::Impl::process(RequestState& rq) {
             return;
         }
         local_.computed_prefill_tokens += std::uint64_t(n - reused);
+        if (turn_prof) tp_prefill = Clock::now();
         // Prompt-end snapshot (a copy of about 75 MB to host). With MTP the first-token pass
         // appends to the MTP layer's state, so the snapshot has to come first. Otherwise that
         // pass only reads the sequence state, and the snapshot waits until the first token is
@@ -655,6 +668,20 @@ void Engine::Impl::process(RequestState& rq) {
                 }
             }
             sessions_->take(*rt_);
+        }
+        if (turn_prof) {
+            tp_snap = Clock::now();
+            spdlog::info("turnprof n={} reused={} delta={} prep={:.2f}ms queue={:.2f}ms "
+                         "reuse={:.2f}ms prefill={:.2f}ms first={:.2f}ms feed_snap={:.2f}ms "
+                         "ttft_engine={:.2f}ms",
+                         n, reused, n - reused, rq.preparation.seconds * 1e3,
+                         ms_of(rq.submitted, t_begin), ms_of(t_begin, tp_reuse),
+                         ms_of(tp_reuse, tp_prefill), ms_of(tp_prefill, t_first),
+                         ms_of(t_first, tp_snap), ms_of(t_begin, t_first));
+        }
+        if (const char* e = std::getenv("PICKLE_PREFILL_TIMING"); e != nullptr && e[0] == '2') {
+            spdlog::info("prefillhash n={} logits={:016x} anchor={}", n,
+                         runner_->first_logits_hash(), anchor);
         }
 
         const bool lookup_enabled = options.speculative.backend == SpeculativeBackend::Auto ||
