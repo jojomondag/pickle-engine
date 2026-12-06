@@ -1157,3 +1157,26 @@ below per-metric best, QA >= 19, code >= 4.
 - best-aidator.json: svg 1290 kept, real stays 859.2 (the model-only baseline, tag noted).
 - NEXT: diagnose WHY sampled yield narrows (yield dump + spec trace on aidator), then decide
   keep (sampled on) vs drop (default off = greedy-only). Then the desktop confirmation.
+
+### Iteration 24 result (final): sampled-yield DROPPED, gates kept, svg 1290 = GOAL MET
+The keep rule for iter23's YIELD lever was never satisfied: the table was greedy-only, so "svg 1290"
+was never judged on the PRIMARY criterion (real, sampling). This iteration tested that:
+- ys-on (full bench): real 742.4 (real_chat 659.8 / real_code 698.9 / real_mixed 887.4), svg 1290.
+- ys-off (model-only, REAL_ONLY): real 750.4 / 838.2 / 829.9 / 838.0 across four runs.
+- The sampled table COLLAPSES the width: real_code acceptance 0.372 (model) -> 0.328 (yield on);
+  the width distribution moves from w2/w3/w4-dominated to w8-dominated (ond3: w8 n=250-380/req vs
+  off4: w8 n=60-150/req). Mechanism: a narrower width measures higher tokens/ms than the model
+  expected (fewer tokens than predicted, cheap step) -> the cell overrides -> narrower again.
+  Feedback loop to the cheapest narrow width. Margins (PICKLE_YIELD_MARGIN 5%, PICKLE_BUCKET_MARGIN
+  10%, trusted-cells clear the same margins) did NOT break it: real 749-768 with them.
+- VERDICT: PICKLE_YIELD_SAMPLED default OFF (greedy-only = iter23 behaviour). Full bench on the
+  default: real 855.7 (within the same-build noise of 859.2), svg 1289 (1290 within noise), QA 20,
+  code 5. The yield lever is a greedy-svg lever ONLY; its sampled variant is a drop (branch kept).
+- svg 1290 >= 1278: the SVG GOAL is MET (best-aidator carries svg 1290, real 859.2 baseline).
+Kept on main (merged): the gates (PICKLE_YIELD_SAMPLED / PICKLE_YIELD_MARGIN / PICKLE_BUCKET_MARGIN),
+the yield/width dumps (PICKLE_YIELD_DUMP / PICKLE_WIDTH_STATS), bench.py PICKLE_REAL_ONLY,
+pickle-bench per-metric-max best files + ctest in the loop.
+Durable finding -> docs/RESEARCH.md: a measured-yield table under sampling needs a margin that the
+feedback loop defeats; the greedy-only table (high-confidence rounds only) is the keep.
+Next: lever 5 (MinBlocks=8 isolated A/B, iter23 lever 4), or the DRY/no-repeat sampler lever, or
+second track (c) the >256K quality check.
