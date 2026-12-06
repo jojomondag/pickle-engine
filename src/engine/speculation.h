@@ -181,6 +181,13 @@ class SpeculationController {
   static constexpr double kYieldTrust = 6.0;       // samples a cell needs to outrank the margin
   static constexpr double kYieldCellAlpha = 0.05;  // EMA once a cell has warmed up
   static constexpr int kYieldMinBucket = 3;        // only trust the yield table at high confidence
+  // The margin of the measured yield over the model's expected value that overrides a width
+  // (PICKLE_YIELD_MARGIN, default 0.05 = 5%). A cell only takes over when it promises clearly
+  // more; inside the margin the model decides. Protects against the feedback loop: a narrower
+  // width measures higher tokens/ms than the model expected (fewer tokens than the model
+  // predicted, cheap step), which pulls the width narrower again, until it collapses to the
+  // cheapest narrow width (iter24: real_code acceptance 0.372 -> 0.328).
+  static constexpr double kYieldMarginDefault = 0.05;
   static constexpr std::size_t kNoCell = std::size_t(-1);  // not a cell the table keeps
 
   explicit SpeculationController(SpeculationMode mode, int max_mtp = kMaxMtpDrafts,
@@ -226,6 +233,7 @@ class SpeculationController {
   uint64_t yield_samples(SpecSource source, int bucket, int width) const;
   int confidence_bucket() const { return bucket_; }
   bool yield_sampled() const { return yield_sampled_; }
+  double yield_margin() const { return yield_margin_; }
   bool yield_enabled() const { return yield_enabled_; }
 
   SpeculationMode mode() const { return mode_; }
@@ -283,6 +291,7 @@ class SpeculationController {
   std::array<uint32_t, 2 * kYieldBuckets * kMaxWidth> yield_n_{};
   bool yield_enabled_ = true;
   bool yield_sampled_ = true;  // PICKLE_YIELD_SAMPLED=0: the yield table steers greedy rounds only
+  double yield_margin_ = kYieldMarginDefault;  // PICKLE_YIELD_MARGIN: measured-over-model margin
   int bucket_ = kYieldBuckets - 1;
   SpecSource pending_source_ = SpecSource::None;
   int pending_width_ = 0;

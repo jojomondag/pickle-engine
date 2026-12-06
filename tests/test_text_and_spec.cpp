@@ -184,6 +184,13 @@ void test_spec_yield() {
     require(gs.yield_enabled() && !gs.yield_sampled(),
             "PICKLE_YIELD_SAMPLED=0 keeps the table greedy-only");
     unsetenv("PICKLE_YIELD_SAMPLED");
+    setenv("PICKLE_YIELD_MARGIN", "0.5", 1);
+    engine::SpeculationController m0(engine::SpeculationMode::Auto, 7, 7);
+    require(m0.yield_margin() == 0.5, "PICKLE_YIELD_MARGIN reads");
+    setenv("PICKLE_YIELD_MARGIN", "2", 1);
+    engine::SpeculationController m1(engine::SpeculationMode::Auto, 7, 7);
+    require(m1.yield_margin() == 1.0, "PICKLE_YIELD_MARGIN clamps to 1");
+    unsetenv("PICKLE_YIELD_MARGIN");
 
     engine::SpeculationController ctrl(engine::SpeculationMode::Auto, 7, 7);
     const auto shape = [](int width) {

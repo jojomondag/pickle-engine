@@ -822,6 +822,8 @@ void Engine::Impl::process(RequestState& rq) {
                 ++ws.rounds;
                 ws.seconds += r.seconds;
                 ++ws.accepted[std::size_t(std::clamp(r.accepted, 0, model::kStepMaxTokens))];
+            }
+            if (spec_stats && width <= model::kStepMaxTokens) {
                 if (spec_stats >= 2) {
                     spec_trace += static_cast<char>('0' + choice.k);
                     spec_trace += static_cast<char>('0' + r.accepted);

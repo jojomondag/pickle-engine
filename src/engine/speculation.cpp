@@ -77,6 +77,10 @@ SpeculationController::SpeculationController(SpeculationMode mode, int max_mtp, 
   if (const char* ys = std::getenv("PICKLE_YIELD_SAMPLED"); ys && *ys) {
     yield_sampled_ = std::atoi(ys) != 0;
   }
+  // The measured-over-model margin that overrides a width (default 5%).
+  if (const char* ym = std::getenv("PICKLE_YIELD_MARGIN"); ym && *ym) {
+    yield_margin_ = std::clamp(std::atof(ym), 0.0, 1.0);
+  }
   // Wezgine's calibrated confidence scaling (PICKLE_CONF_GAMMA, default 1.25 = wezgine 2333144;
   // 0 = off = the linear iter13 behaviour). Aidator A/B (iter22): gamma 1.25 real 859.2 vs 837.9
   // linear, real_mixed 1028.7 vs 986.2, acceptance chat 0.444 -> 0.457. Desktop confirms (790.1 vs
@@ -236,6 +240,7 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
     const double n = double(yield_n_[cell]);
     if (n <= 0.0) return model;
     const double measured = yield_[cell] * 1000.0;  // tokens per second
+    if (measured < model * (1.0 + yield_margin_)) return model;
     return (n * measured + kYieldPrior * model) / (n + kYieldPrior);
   };
   const auto yield_trusted = [&](SpecSource source, int k) {
