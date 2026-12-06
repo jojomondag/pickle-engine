@@ -4,11 +4,11 @@
  "svg": 1275,
  "codegen": 1047,
  "chat": 612,
- "prose": 540,
- "prefill": 23132,
- "real": 695.6,
- "real_chat": 587.5,
- "real_code": 652.0,
- "real_mixed": 878.8,
- "tag": "desktop-final (2026-12-06, wezgine+vision engine)"
+ "prose": 573,
+ "prefill": 24165,
+ "real": 819.5,
+ "real_chat": 709.4,
+ "real_code": 811.4,
+ "real_mixed": 956.0,
+ "tag": "desktop-final (2026-12-06, wezgine+vision engine) + desktop-1206-2225"
 }

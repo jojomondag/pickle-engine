@@ -68,11 +68,10 @@ for k in keys:
         continue
     if k not in best:
         merged[k] = v
-    elif v > best[k]:
-        merged[k] = v
-    elif r.get("qa", 20) >= 19 and r.get("code", 5) >= 4:
-        # a run that holds quality may LOWER a best metric: the guardrail is per-run
-        merged[k] = v
+    elif k in ("qa", "code"):
+        merged[k] = v              # quality is the latest run's, never a historical max
+    elif v > best[k] and r.get("qa", 20) >= 19 and r.get("code", 5) >= 4:
+        merged[k] = v              # speed: per-metric max, only from a run that holds quality
 merged["tag"] = (merged.get("tag", "") + " + " if best else "") + tag
 json.dump(merged, open(best_file, "w"), indent=1)
 print("metric   this    best(merged)   target(best engine)")

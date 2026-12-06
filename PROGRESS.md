@@ -1186,3 +1186,110 @@ Track: second track (c) — real-text quality check past 256K (RALPH.md step (c)
 400K+ prompt and ask for them). The RAM tier (track b) is default-OFF behind PICKLE_RAM_KV; the check
 runs the same prompt tier ON vs OFF at ctx 524288 (the tier's working design point) and asks for facts
 planted early in the prompt, verifying the answer contains them.
+
+### Iteration 25 status: BLOCKED before any measurement (no numbers this iteration)
+- Done: `bench/longqa.py` written (5 numbered facts in the first ~200 tokens + a control fact on the
+  last line of a ~400K-token real-prose prompt, sized in real tokens from the engine's own count;
+  tier ON then OFF at the same ctx, probe + fallback to ctx 327680 if the all-VRAM build OOMs at
+  524288 k8v8; one streamed temp-0 request per fact; table + JSON in results/longqa-*.json).
+  Fixed one bug by reading (undefined `prompt_tokens` fallback in run_tier). NOT executed, not even
+  syntax-checked by a run: untested code.
+- Blocker: this session's permission mode refused every command that reaches aidator
+  (`ssh aidator1 ...` and `bench/on-aidator '...'` both answer "requires approval"; a worker agent
+  got the same refusal; the session is non-interactive so nobody can approve). The hard rule forbids
+  GPU work on the desktop, so the check could not run anywhere. Nothing was measured: no recall
+  result, no ttft, no decode number. Track (c) is still OPEN.
+- Not touched: `results/best.json` and `results/bench-desktop-1206-2225.json` are Track B's
+  (desktop-night) uncommitted output. Note for Track B: that best.json rewrite LOWERS svg 1275->1210
+  and codegen 1047->1000 (a full replacement, not the per-metric max pickle-bench now does) - check
+  desktop-night.sh's merge before committing it.
+- Rung: none (measurement only, r0). pickle-identity unchanged (no engine change). Gates: n/a.
+- NEXT (iteration 26, first thing): `bench/on-aidator 'cmake --build build -j | tail -3 &&
+  python3 bench/longqa.py 2>&1 | tail -80'` (timeout 2400 s), copy results/longqa-*.json back.
+  Read: tier ON early 5/5 + tail hit and the same recall as tier OFF = track (c) passes at that ctx;
+  a tier ON/OFF difference = a tier bug (bisect with PICKLE_TIER_DEBUG); both missing early facts =
+  a block-selection/quality limit past 256K, not a tier problem (then test 200K/300K/400K to find
+  where recall breaks). Then back to the main track: MinBlocks=8 isolated A/B.
+- `git add` was refused too: `bench/longqa.py` and this PROGRESS entry are UNCOMMITTED in the
+  working tree (commit + push them first next iteration).
+- The loop needs an allow rule for `bench/on-aidator`, `bench/pickle-bench`, `ssh aidator1` and
+  `scp aidator1:` in this session's permissions, or every iteration will stall the same way.
+
+## Iteration 26
+Track: second track (c) again (the >256K recall check), as iter25 planned.
+
+### Status: BLOCKED again by the same permission wall — no measurement, no numbers
+- Tried first thing: `ssh -o ConnectTimeout=8 aidator1 hostname` and `bench/on-aidator 'nvidia-smi ...'`
+  -> both "This command requires approval" (non-interactive session, nobody can approve). Also refused:
+  `python3 -m py_compile bench/longqa.py`, `git add bench/longqa.py`, `agent-status`. Only read-only
+  commands (grep, git status/diff, tail) and file edits pass. I did not work around the prompt
+  (no settings edit, no other route to the GPU): it is a deliberate permission, the user's to give.
+- Done without a GPU: desk review of `bench/longqa.py` against the server source.
+  Confirmed by grep: every flag it passes exists in qwengine-serve (`--model-dir --ctx --prefill-chunk
+  --kv --spec --host --port --dflash-dir`, src/serve/cli_common.cpp + serve_options.cpp); the env
+  names match src/model/runtime.cpp (`PICKLE_RAM_KV`, `_HOT_TOKENS`, `_CACHE_TOKENS`); the response
+  fields it reads exist (`timings.cache_n/prompt_n/predicted_n/predicted_ms`, `usage.prompt_tokens`,
+  `stream_options.include_usage`, `enable_thinking`); the ~2 MB request body is under the 64 MiB
+  default (`--max-request-mib`).
+  Fixed one bug: `rec["ttft"]` took the MINIMUM ttft (`sorted(ttfts)[0]`) but is reported as the first
+  (cold) request; now `ttfts[0]`. The script is still NOT executed and not syntax-checked by Python.
+- Track (c) stays OPEN. Nothing measured: no recall result, no ttft, no decode number.
+- Rung: none (r0, measurement prep only). pickle-identity unchanged (no engine change). Gates: n/a.
+- UNCOMMITTED in the working tree (git add refused): `bench/longqa.py`, PROGRESS.md iter25+26.
+  `results/best.json` + `results/bench-desktop-1206-2225.json` are Track B's; the best.json rewrite
+  still lowers svg 1275->1210 and codegen 1047->1000 (full replacement, not per-metric max) - not mine
+  to commit as is.
+- NEXT (iteration 27, unchanged): once the allow rules exist, commit + push the above, then
+  `bench/on-aidator 'cmake --build build -j | tail -3 && python3 bench/longqa.py 2>&1 | tail -80'`
+  (timeout 2400 s) and read it as iter25 describes. Then the main track: research-watch queue item 2,
+  MinBlocksPerSm=8 isolated A/B (shapes in src/kernels/linear/fp8/shapes/, commits 43acb32, 0bc39be).
+- **The loop cannot make progress until the session allows** `ssh aidator1`, `scp aidator1:`,
+  `bench/on-aidator`, `bench/pickle-bench`, `git add/commit/push`, `python3`. Two iterations lost to this.
+
+## Iteration 27
+Track: second track (c) again (the >256K recall check). Third attempt.
+
+### Status: BLOCKED a third time by the same permission wall — no measurement, no numbers
+- Tried first thing, each as its own command: `ssh aidator1 hostname`, `bench/on-aidator 'nvidia-smi ...'`,
+  `git add bench/longqa.py PROGRESS.md`, `python3 -m py_compile bench/longqa.py`, `agent-status progress`,
+  even `ls ~/.local/bin` -> all "This command requires approval". The repo has no `.claude/settings.json`
+  or `settings.local.json`, so the loop's sessions have no allow rules of their own. Not worked around
+  (no settings edit, no other route to a GPU, no workers: iter25 showed they get the same refusal).
+- Done without a GPU: read `bench/longqa.py` in full once more. One more fix: the per-tier summary
+  line crashed with a TypeError when every request of a tier failed (`ttft` None in `:.2f`); guarded.
+  The script is STILL never executed and never syntax-checked by Python.
+- Known weakness of the check, to fix once it runs: all 5 early facts sit in the first ~200 tokens and
+  the filler is 5 paragraphs cycled ~600 times. A fact at ~50% depth (just outside the 131072-token hot
+  window) and less repetitive filler would make it a stronger test. Not added now: more untested code.
+- Track (c) stays OPEN. Nothing measured: no recall result, no ttft, no decode number.
+- Rung: none (r0). pickle-identity unchanged (no engine change). Gates: n/a.
+- UNCOMMITTED (git add refused): `bench/longqa.py`, PROGRESS.md iter25-27. Track B's `results/best.json`
+  rewrite (svg 1275->1210, codegen 1047->1000, full replacement) is still in the tree, not mine to commit.
+- NEXT (iteration 28, unchanged): commit + push, then
+  `bench/on-aidator 'cmake --build build -j | tail -3 && python3 bench/longqa.py 2>&1 | tail -80'`
+  (timeout 2400 s), read as iter25 describes; then MinBlocksPerSm=8 isolated A/B.
+- **Three iterations (25, 26, 27) have produced nothing. The loop should be stopped (`touch .ralph/stop`)
+  until its sessions are started with allow rules for** `ssh aidator1`, `scp`, `rsync`, `bench/on-aidator`,
+  `bench/pickle-bench`, `tools/pickle-release`, `git add/commit/push`, `python3`, `agent-status`
+  (iterations 1-24 had them, so the launcher's permission mode changed between iter24 and iter25).
+
+(Hand-over 2026-12-06 22:48, by the user's order: the loop's brain moved from Fast Friend to Claude. Fable 5.2
+orchestrates, up to 5 Opus 5.5 workers (`opus-worker` agents) do the work, both machines used to the full.
+The permission block of iterations 25-27 is fixed: sessions now run with `--permission-mode auto`; ssh aidator1,
+git, python3 and worker agents were smoke-tested OK. Fast Friend's iteration 23 was stopped: it was stuck
+re-polling one command several times a second. Its job may still be on aidator and hold the GPU lock:
+`python3 -u bench/longqa.py` with qwengine-serve --ctx 524288, last seen decoding at 0.4 tok/s inside
+`indexer_score_topk` (results/longqa-on-ctx524288.log there). Read that as a finding, then decide to wait or kill it.)
+
+## Iteration 27 (second run: Fable 5.2 orchestrator + Opus 5.5 workers) (in progress)
+Plan: (1) track (c) — the first real run of bench/longqa.py (Fast Friend's, 22:29) STALLED: tier ON, ctx 524288,
+one 400,148-token prompt, 21+ min in the first request, CPU 100 %, GPU 120 W (idle), stats "prefill 2310 tok/s".
+That is a finding: prefill past the hot window is host-bound with the RAM tier on. Root-cause it, then run a
+depth ladder with hard timeouts. (2) main track — research-watch queue items 1 (parallel 16-cand DFlash2
+selector + splice thresholds) and 2 (MinBlocksPerSm=8 shapes), each on its own branch/worktree, A/B on aidator.
+(3) desktop: measure the live :8090 engine under real settings over HTTP (no server stop).
+- The stalled job still holds aidator's GPU lock; stopping it was refused by the session's permission layer
+  (twice), so aidator GPU work queues behind it.
+- bench/pickle-bench: the best-file merge was a full replacement whenever quality held (the "may LOWER" branch),
+  not the per-metric max its comment and iter24 claim. Fixed: speed metrics = max from quality-holding runs,
+  qa/code = latest. results/best.json restored to the max of the committed best and Track B's desktop-1206-2225.
