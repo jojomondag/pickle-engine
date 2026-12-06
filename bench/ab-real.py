@@ -21,7 +21,12 @@ seed 1, then seed 2, ...). Per pair and side, speed = sum(tokens-1)/sum(decode s
 
 Statistic: the geomean of the per-pair B/A ratios with a 95% CI from a CLUSTER bootstrap: whole A-runs and
 whole B-runs are resampled (a path flip is per server and moves all of its requests, iter28 A/A on aidator),
-pairs stratified by prompt inside, widened for the small run count. When fewer than
+pairs stratified by prompt inside, widened for the small run count (a heuristic: if every run of a side
+happened to land in one flip state, no widening recovers that variance, so with < 4 runs per side or unequal
+flip counts per side the verdict line adds "run more rounds"). A and B runs are resampled independently, not
+as ABBA blocks: slow drift then inflates the run spread (a wider, conservative CI) while ABBA keeps the
+point estimate unbiased; the self-test checks a drifting A/A. Verdicts: WIN / LOSS / INCONCLUSIVE (the CI
+spans 0; the line says what |delta| the run could resolve) / INVALID (some request failed). When fewer than
 90% of the pairs sampled the same token path on both sides (the lever changes numerics or width
 choices, or the server is non-deterministic), the primary statistic switches to the tokens-weighted
 throughput ratio (sum tokens / sum time per side over all pairs, the same pair bootstrap): it weighs
@@ -33,7 +38,7 @@ Started under `flock ~/.pickle-gpu.lock ...` already (a parent holds the lock): 
 parent's lock instead of waiting for itself forever; --no-lock says the same explicitly.
 Writes results/ab-<tag>.json (+ results/ab-<tag>.<run>.server.log per run).
 """
-import argparse, atexit, fcntl, importlib.util, json, math, os, random, shutil, signal, subprocess, sys, time
+import argparse, atexit, statistics, fcntl, importlib.util, json, math, os, random, shutil, signal, subprocess, sys, time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,6 +47,7 @@ bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bench)          # bench.py runs nothing on import (argv parsing is under __main__)
 
 LIVE_PORT = 8090
+MIN_RUNS_PER_SIDE = 4                    # below this, or with unequal flip counts, the verdict says "run more rounds"
 _live = []                               # the currently running server (Popen), for the cleanup paths
 
 
@@ -89,7 +95,6 @@ def start_server(serve, env_extra, port, logpath, timeout, cmd_fn):
     if port_answers(port):
         raise RuntimeError(f"port {port} already answers before start (a stale server?)")
     logf = open(logpath, "w")
-    _first_server.append(1)
     p = subprocess.Popen(cmd_fn(serve, port), stdout=logf, stderr=logf, env=bench.server_env(env_extra),
                          start_new_session=True)
     _live.append(p)
@@ -100,6 +105,7 @@ def start_server(serve, env_extra, port, logpath, timeout, cmd_fn):
         try:
             d = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=3))
             if d.get("data"):
+                _first_server.append(1)          # loaded and answering: the first-server guard is satisfied
                 return p, time.time() - t0
         except Exception:
             pass
@@ -292,13 +298,14 @@ def _t975(df):
 
 
 def flipped_runs(records):
-    """Path flips are per server: for each (prompt, seed) the canonical path is the most common one over
-    ALL runs; a run is 'flipped' when more than half of its requests are off the canonical path.
+    """Path flips are per server: for each side and (prompt, seed) the canonical path is the most common one
+    over that side's runs (per side, so a lever that changes numerics is not counted as flips); a run is
+    'flipped' when more than half of its requests are off its side's canonical path.
     -> {"A": [run ids], "B": [...]}"""
     by = {}
     for r in records:
         if r.get("path"):
-            by.setdefault((r["prompt"], r["seed"]), []).append(r["path"])
+            by.setdefault((r["side"], r["prompt"], r["seed"]), []).append(r["path"])
     canon = {k: max(set(v), key=v.count) for k, v in by.items()}
     off, tot, side = {}, {}, {}
     for r in records:
@@ -306,7 +313,7 @@ def flipped_runs(records):
             continue
         side[r["run"]] = r["side"]
         tot[r["run"]] = tot.get(r["run"], 0) + 1
-        off[r["run"]] = off.get(r["run"], 0) + (r["path"] != canon[(r["prompt"], r["seed"])])
+        off[r["run"]] = off.get(r["run"], 0) + (r["path"] != canon[(r["side"], r["prompt"], r["seed"])])
     out = {"A": [], "B": []}
     for x in sorted(tot):
         if off[x] * 2 > tot[x]:
@@ -320,8 +327,9 @@ def verdict(point, lo, hi):
         v = "WIN"
     elif hi < 1.0:
         v = "LOSS"
-    else:
-        v = "NO DIFFERENCE (CI spans 0)"
+    else:   # a CI spanning 0 is not evidence of no difference: say what this run could have seen
+        res = max(pct(point) - pct(lo), pct(hi) - pct(point))
+        v = f"INCONCLUSIVE (CI spans 0; this run resolves only |delta| > ~{res:.1f}%)"
     return f"B vs A: {pct(point):+.1f}% [{pct(lo):+.1f}, {pct(hi):+.1f}] -> {v}", v.split()[0]
 
 
@@ -340,6 +348,22 @@ def summarize(records, prompts, seeds, n_boot=10000, same_path_needed=0.9):
     primary = "geomean_pair_ratio" if same >= same_path_needed else "tokens_weighted_ratio"
     point, lo, hi = g if primary == "geomean_pair_ratio" else t
     line, word = verdict(point, lo, hi)
+    failed = {}                                   # run -> failed requests; a short run shifts the prompt mix
+    for r in records:
+        if r["decode"] <= 0:
+            failed[r["run"]] = failed.get(r["run"], 0) + 1
+    runs_per_side = {sd: len({x["run"] for x in records if x["side"] == sd}) for sd in "AB"}
+    if failed:
+        word = "INVALID"
+        line += f"  => INVALID: {sum(failed.values())} failed requests in runs {sorted(failed)}; rerun"
+    else:
+        why = []
+        if min(runs_per_side.values()) < MIN_RUNS_PER_SIDE:
+            why.append(f"fewer than {MIN_RUNS_PER_SIDE} runs per side")
+        if len(flips["A"]) != len(flips["B"]):
+            why.append(f"path flips differ between sides (A {len(flips['A'])}, B {len(flips['B'])})")
+        if why:
+            line += f"  -- run more rounds: {'; '.join(why)} (the run-level spread is poorly estimated)"
     per_prompt = {}
     for k in prompts:
         pp = [p for p in pairs if p["prompt"] == k]
@@ -362,7 +386,7 @@ def summarize(records, prompts, seeds, n_boot=10000, same_path_needed=0.9):
         "tokens_weighted_ratio": {"point": t[0], "ci": [t[1], t[2]]},
         "ci_method": "cluster bootstrap over server runs (x pairs by prompt), small-n widened",
         "pairs_only_ci": {"geomean_pair_ratio": [g_pairs[1], g_pairs[2]], "tokens_weighted_ratio": [t_pairs[1], t_pairs[2]]},
-        "runs_per_side": {sd: sum(1 for r in {(x["side"], x["run"]) for x in records} if r[0] == sd) for sd in "AB"},
+        "runs_per_side": runs_per_side, "failed_requests_per_run": failed,
         "flipped_runs": flips,
         "primary": primary, "verdict": word, "verdict_line": line, "per_prompt": per_prompt,
         "pair_log_ratio_sd_pct": 100 * (sum(math.log(p["ratio"]) ** 2 for p in pairs) / len(pairs)
@@ -388,6 +412,8 @@ def print_report(s, runs, args):
         log(f"{r['index']:3d}  {r['side']:4s}  {r.get('load_s', 0):6.1f}  {r.get('tok_s', 0):11.1f}  {r.get('n', 0):8d}  {r.get('gpu', {})}")
     log(f"same token path A vs B: {100 * s['same_path_frac']:.0f}% of pairs   "
         f"(A runs self-consistent {100 * s['a_self_consistent']:.0f}%, B {100 * s['b_self_consistent']:.0f}%)")
+    if s["failed_requests_per_run"]:
+        log(f"FAILED requests per run: {s['failed_requests_per_run']}")
     fl, nr = s["flipped_runs"], s["runs_per_side"]
     log(f"runs flipped off the canonical token path: A {len(fl['A'])}/{nr['A']} {fl['A']}, "
         f"B {len(fl['B'])}/{nr['B']} {fl['B']}   (a flip moves every request of that server)")
@@ -413,40 +439,53 @@ def print_report(s, runs, args):
 
 # ---------------------------------------------------------------- main
 def lock_holder_ancestor(path):
-    """PID of an ancestor of this process that has `path` open (the `flock FILE cmd` wrapper keeps its
-    lock fd open in the flock process, our parent or grandparent), else None. Uses /proc/<pid>/fd, not
-    /proc/locks: on btrfs /proc/locks shows the superblock's device, not st_dev (aidator: 00:1e vs 0:35),
-    so a device match there silently fails (that hung an A/A on aidator for 17 min, iter28)."""
+    """Is the lock on `path` held by one of our ancestors (a `flock FILE cmd` wrapper)?
+    -> (pid, True)  an ancestor has the file open AND /proc/locks shows an active (not waiting) FLOCK on
+                    the file's inode owned by that same pid: proven, run under it;
+       (pid, False) an ancestor has the file open but is not the proven holder (in doubt: refuse);
+       (None, False) no ancestor has it open.
+    Matches the inode only: on btrfs /proc/locks shows the superblock device, not st_dev (aidator: 00:1e vs
+    0:35), which hung an A/A for 17 min (iter28). inode + the ancestor's pid + the open fd together pin it."""
     try:
         want = os.path.realpath(path)
+        ino = os.stat(path).st_ino
+        holders = set()
+        for line in open("/proc/locks"):
+            f = line.split()   # "N: FLOCK  ADVISORY  WRITE <pid> <maj:min:ino> 0 EOF"; waiters have "->" at f[1]
+            if len(f) >= 6 and f[1] == "FLOCK" and f[4].isdigit() and f[5].rsplit(":", 1)[-1] == str(ino):
+                holders.add(int(f[4]))
+        opener = None
         pid = os.getppid()
         while pid > 1:
             try:
                 for fd in os.listdir(f"/proc/{pid}/fd"):
                     try:
                         if os.readlink(f"/proc/{pid}/fd/{fd}") == want:
-                            return pid
+                            if pid in holders:
+                                return pid, True
+                            opener = opener or pid
+                            break
                     except OSError:
                         pass
             except OSError:
                 pass
             pid = int(open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[1])
+        return opener, False
     except Exception:
-        return None
-    return None
+        return None, False
 
 
 _first_server = []
 
 
 def first_server_guard(seconds):
-    """Once this process holds (or runs under) the GPU lock, the first server must be started within
-    `seconds`; else exit with an error instead of sitting on the lock and blocking the queue."""
+    """Once this process holds (or runs under) the GPU lock, the first server must be loaded and answering
+    /v1/models within `seconds`; else exit with an error instead of sitting on the lock and blocking the queue."""
     import threading
 
     def fire():
         if not _first_server:
-            print(f"ERROR: no server started within {seconds:.0f}s of taking the GPU lock; exiting so the "
+            print(f"ERROR: no server loaded within {seconds:.0f}s of taking the GPU lock; exiting so the "
                   f"lock queue moves on", file=sys.stderr, flush=True)
             kill_all()
             os._exit(3)
@@ -478,6 +517,12 @@ def main(argv=None):
     ap.add_argument("--seed-base", type=int, default=1, help="first seed (default 1 = bench.py's seeds 1-4 first)")
     ap.add_argument("--prompts", default=",".join(bench.REAL), help="comma list of bench.REAL keys")
     ap.add_argument("--max-tokens", type=int, default=0, help="override bench's max tokens (0 = bench's, 1500)")
+    ap.add_argument("--workload", choices=["real", "agent"], default="real",
+                    help="real = bench.REAL prompts; agent = bench.py real_agent sessions (pairs = (turn, seed))")
+    ap.add_argument("--agent-depth", type=int, default=150000, help="agent: stable prefix size in tokens")
+    ap.add_argument("--agent-turns", type=int, default=12, help="agent: scored short turns per session")
+    ap.add_argument("--agent-nothink", action="store_true",
+                    help="agent: thinking explicitly off (real_agent_nothink); default sends no thinking field")
     ap.add_argument("--warmup", type=int, default=1, help="unscored requests after each load (default 1)")
     ap.add_argument("--tag", default=time.strftime("%m%d-%H%M"))
     ap.add_argument("--port", type=int, default=bench.PORT)
@@ -497,6 +542,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     args.prompts = [k.strip() for k in args.prompts.split(",") if k.strip()]
     for k in args.prompts:
+        if args.workload == "agent":
+            break
         if k not in bench.REAL:
             raise SystemExit(f"unknown prompt {k!r}; choose from {list(bench.REAL)}")
     args.seed_list = list(range(args.seed_base, args.seed_base + args.seeds))
@@ -524,11 +571,15 @@ def main(argv=None):
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            holder = lock_holder_ancestor(args.lock_file)
-            if holder:
+            holder, proven = lock_holder_ancestor(args.lock_file)
+            if holder and proven:
                 log(f"the GPU lock {args.lock_file} is held by my parent process {holder} (flock wrapper): "
                     f"running under that lock (pass --no-lock to say so explicitly)")
                 os.close(lock_fd); lock_fd = None
+            elif holder:
+                raise SystemExit(f"ancestor {holder} has {args.lock_file} open but is not the proven lock holder; "
+                                 f"refusing to run unlocked or to wait on myself. If your wrapper holds the lock, "
+                                 f"pass --no-lock; else start without the wrapper.")
             else:
                 log(f"waiting for the GPU lock {args.lock_file} ...")
                 fcntl.flock(lock_fd, fcntl.LOCK_EX)
@@ -536,7 +587,11 @@ def main(argv=None):
 
     bench.PORT = args.port               # bench.post() reads the module global at call time
     stem = args.pack
-    cmd_fn = lambda serve, port: bench.server_cmd(serve, stem, port)
+    agent = args.workload == "agent"
+    if agent:
+        args.prompts = [f"t{i}" for i in range(1, args.agent_turns + 1)]
+        args.warmup = 0            # the session's first (full-prefix) turn is unscored and warms up
+    cmd_fn = lambda serve, port: bench.server_cmd(serve, stem, port, agent=agent)
     sides = {"A": (args.a, env_a), "B": (args.b, env_b)}
     order = run_order(args.rounds)
     plan = [(s, k) for s in args.seed_list for k in args.prompts]
@@ -571,7 +626,25 @@ def main(argv=None):
                                             timeout=args.request_timeout)
                 run["gpu"] = gpu_state(not args.no_gpu_tools)
                 mine = []
-                for seed, k in plan:
+                if agent:
+                    for seed in args.seed_list:
+                        try:
+                            first, recs = bench.agent_session(args.agent_depth, args.agent_turns, seed,
+                                                              timeout=args.request_timeout,
+                                                              nothink=args.agent_nothink)
+                        except Exception as e:
+                            if p.poll() is not None:
+                                raise RuntimeError(f"server died during run {idx} (log {logpath})")
+                            log(f"agent session seed {seed} failed: {type(e).__name__}: {e}")
+                            continue
+                        run.setdefault("first_prefill_s", []).append(round(first["ttft"], 2))
+                        for r in recs:
+                            r.update(side=side, run=idx, prompt=f"t{r['turn']}", seed=seed)
+                            records.append(r); mine.append(r)
+                    plan_iter = []
+                else:
+                    plan_iter = plan
+                for seed, k in plan_iter:
                     prompt, mt = bench.REAL[k]
                     t0 = time.time()
                     try:
@@ -587,6 +660,8 @@ def main(argv=None):
                 run["n"] = len(ok)
                 run["errors"] = len(mine) - len(ok)
                 run["tok_s"] = side_speed(ok) if ok else 0.0
+                if agent and ok:
+                    run["turn_wall_med"] = statistics.median(r["wall"] for r in ok)
                 run["gpu_after"] = gpu_state(not args.no_gpu_tools)
             finally:
                 stop_server(p, args.port)

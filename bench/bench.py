@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare Basalt packs on answer quality (exact-answer questions + executed code tasks) and speed
 (decode per workload, prefill). usage: bench_all.py '{"label": "pack-stem", ...}'"""
-import hashlib, shutil, json, os, re, signal, statistics, subprocess, sys, tempfile, time, urllib.request, math
+import hashlib, shutil, json, os, random, re, signal, statistics, subprocess, sys, tempfile, time, urllib.request, math
 from concurrent.futures import ThreadPoolExecutor
 
 B = os.path.expanduser("~/Work/basalt-test")
@@ -67,6 +67,7 @@ REAL_TEMP = float(os.environ.get("PICKLE_REAL_TEMP", "0.7"))
 REAL_TOP_P = float(os.environ.get("PICKLE_REAL_TOP_P", "0.95"))
 REAL_SEEDS = [1, 2, 3, 4]
 REAL_ONLY = os.environ.get("PICKLE_REAL_ONLY", "0") == "1"  # fast A/B: the real workloads only
+AGENT_ONLY = os.environ.get("PICKLE_REAL_AGENT", "0") == "1"  # only the real_agent workload (see below)
 REAL = {
     "real_chat": ("Explain, step by step and thinking it through carefully, why the sky is blue and why "
                   "sunsets are red, then say what would change if there were no atmosphere at all.", 1500),
@@ -160,6 +161,221 @@ def real_stream_speed(prompt, mt, seed, timeout=600):
             "path": h.hexdigest()[:16]}
 
 
+# ------------------------------------------------------------------------------------------- real_agent
+# Synthetic agent workload shaped like the user's real Fast Friend turns (PROGRESS.md, "where real turns
+# spend wall time"): a long STABLE prefix (system prompt + tool schemas + an accumulated history of tool
+# calls and tool results, ~100-150K tokens, 98 % of it served from the prefix cache), then short turns that
+# each add one small uncached tool result (~100-200 tokens) and ask for the next tool call (~120 tokens of
+# JSON). Sampling as pi sends it (T 0.7, top_p 0.8). Two variants: `real_agent` sends NO thinking field, exactly
+# like the user's client (the server then defaults to effort high with an open <think>, so the model decides per
+# turn whether to think: what the user feels today); `real_agent_nothink` turns thinking off explicitly
+# (enable_thinking false + reasoning_effort none: what they would feel with thinking off). All content is synthetic
+# (seeded PRNG), nothing private. Per turn: TTFT, the small prefill (prompt_n / prompt_ms), decode tok/s,
+# draft acceptance and the turn's wall time; headline = median turn wall time and decode tok/s at depth.
+AGENT_TEMP, AGENT_TOP_P = 0.7, 0.8
+AGENT_CTX = int(os.environ.get("PICKLE_AGENT_CTX", "262144"))
+AGENT_DEPTHS = [int(x) for x in os.environ.get("PICKLE_AGENT_DEPTHS", "100000,150000").split(",") if x]
+AGENT_TURNS = int(os.environ.get("PICKLE_AGENT_TURNS", "16"))
+AGENT_MAX_TOKENS = int(os.environ.get("PICKLE_AGENT_MAX_TOKENS", "1500"))   # p90 real output is ~1.6K
+AGENT_VARIANTS = [v for v in os.environ.get("PICKLE_AGENT_VARIANTS", "think,nothink").split(",") if v]
+AGENT_CHARS_PER_TOKEN = 3.1   # measured on this history (prompt_tokens vs chars), used only to size it
+_W = ("alpha beta gamma delta cache index token buffer stream parser config router engine kernel block layer "
+      "shard queue worker session snapshot prefix decode verify draft accept graph launch tensor weight scale "
+      "server client request response handler module loader writer reader socket thread lock event table").split()
+AGENT_TOOLS = [
+    {"type": "function", "function": {"name": n, "description": d, "parameters": {"type": "object",
+     "properties": props, "required": list(props)[:1]}}}
+    for n, d, props in [
+        ("read", "Read a file from the workspace. Returns the content with line numbers.",
+         {"path": {"type": "string", "description": "Path relative to the workspace root"},
+          "offset": {"type": "integer"}, "limit": {"type": "integer"}}),
+        ("bash", "Run a shell command in the workspace and return stdout and stderr.",
+         {"command": {"type": "string"}, "timeout": {"type": "integer", "description": "seconds"}}),
+        ("edit", "Replace an exact string in a file with a new string.",
+         {"path": {"type": "string"}, "old_string": {"type": "string"}, "new_string": {"type": "string"}}),
+        ("write", "Write a whole file.", {"path": {"type": "string"}, "content": {"type": "string"}}),
+        ("grep", "Search files with a regular expression.",
+         {"pattern": {"type": "string"}, "path": {"type": "string"}, "glob": {"type": "string"}}),
+        ("ls", "List a directory.", {"path": {"type": "string"}}),
+    ]]
+AGENT_SYSTEM = ("You are a coding agent working in a software repository. You act only through the tools you are "
+                "given. Every reply is exactly one tool call unless the task is finished. Keep explanations out of "
+                "your replies; the user reads the tool results. Prefer small, verifiable steps: read before you "
+                "edit, run the tests after you edit, and never guess file contents.\n\n"
+                + "\n".join(f"- Rule {i}: when working on the {a} {b}, check the {c} first and keep the {d} intact."
+                            for i, (a, b, c, d) in enumerate(zip(_W * 3, _W[7:] * 3 + _W[:7], _W[3:] * 3 + _W[:3],
+                                                                   _W[11:] * 3 + _W[:11])))
+                )
+
+
+def _agent_code(rng, lines):
+    out = []
+    for i in range(lines):
+        a, b, c = rng.choice(_W), rng.choice(_W), rng.choice(_W)
+        k = rng.random()
+        if k < 0.15:
+            out.append(f"def {a}_{b}({c}, {rng.choice(_W)}_count={rng.randint(1, 64)}):")
+        elif k < 0.3:
+            out.append(f'    """Return the {a} {b} for the given {c}."""')
+        elif k < 0.6:
+            out.append(f"    {a}_{c} = {b}.get_{c}({rng.randint(0, 4096)}) + {rng.choice(_W)}_{rng.randint(1, 9)}")
+        elif k < 0.75:
+            out.append(f"    if {a}_{b} > {rng.randint(1, 512)}:\n        raise ValueError('bad {c}: %d' % {a}_{b})")
+        else:
+            out.append(f"    return {{'{a}': {b}_{c}, '{c}': {rng.random():.4f}}}")
+    return "\n".join(f"{i + 1:5d}\t{l}" for i, l in enumerate(out))
+
+
+def _agent_tool_result(rng, name, size_chars):
+    if name == "read":
+        body = _agent_code(rng, max(4, size_chars // 52))
+    elif name == "bash":
+        rows = []
+        while sum(len(r) + 1 for r in rows) < size_chars:
+            k = rng.random()
+            if k < 0.4:
+                rows.append(f"tests/test_{rng.choice(_W)}.py::test_{rng.choice(_W)}_{rng.choice(_W)} "
+                            f"{'PASSED' if rng.random() < 0.9 else 'FAILED'} [{rng.randint(1, 99):3d}%]")
+            elif k < 0.7:
+                rows.append(f"[{rng.randint(1, 200)}/{rng.randint(200, 400)}] Building CUDA object src/{rng.choice(_W)}/"
+                            f"{rng.choice(_W)}_{rng.choice(_W)}.cu.o")
+            else:
+                rows.append(f"{rng.choice(['-rw-r--r--', 'drwxr-xr-x'])} 1 dev dev {rng.randint(100, 99999):6d} "
+                            f"Dec  {rng.randint(1, 9)} {rng.randint(10, 23)}:{rng.randint(10, 59)} {rng.choice(_W)}_{rng.choice(_W)}.py")
+        body = "\n".join(rows)
+    elif name == "grep":
+        body = "\n".join(f"src/{rng.choice(_W)}/{rng.choice(_W)}.py:{rng.randint(1, 900)}:    "
+                         f"{rng.choice(_W)}_{rng.choice(_W)} = {rng.choice(_W)}({rng.randint(0, 99)})"
+                         for _ in range(max(2, size_chars // 60)))
+    else:
+        body = f"OK: {rng.randint(1, 40)} lines changed in src/{rng.choice(_W)}/{rng.choice(_W)}.py"
+    return body[:max(size_chars, 40)]
+
+
+def _agent_call(rng, i):
+    name = rng.choice(["read", "read", "bash", "grep", "edit", "ls"])
+    path = f"src/{rng.choice(_W)}/{rng.choice(_W)}_{rng.choice(_W)}.py"
+    args = {"read": {"path": path}, "bash": {"command": f"pytest -q tests/test_{rng.choice(_W)}.py"},
+            "grep": {"pattern": f"{rng.choice(_W)}_{rng.choice(_W)}", "path": "src"}, "ls": {"path": path.rsplit('/', 1)[0]},
+            "edit": {"path": path, "old_string": f"{rng.choice(_W)}_count=8", "new_string": f"{rng.choice(_W)}_count=16"}}[name]
+    return name, {"role": "assistant", "content": "", "tool_calls": [{"id": f"call_{i}", "type": "function",
+                  "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+
+def agent_history(depth_tokens, seed=7):
+    """messages = system + one task + a chain of (assistant tool call, tool result) of ~depth_tokens."""
+    rng = random.Random(seed * 1000003 + depth_tokens)
+    msgs = [{"role": "system", "content": AGENT_SYSTEM},
+            {"role": "user", "content": "The decode path regressed after the last refactor. Find the cause in this "
+                                        "repository, fix it, and keep the test suite green."}]
+    target = depth_tokens * AGENT_CHARS_PER_TOKEN
+    chars, i = sum(len(m["content"]) for m in msgs), 0
+    while chars < target:
+        name, call = _agent_call(rng, i)
+        size = rng.choice([600, 1500, 3000, 6000, 12000])     # mix of short outputs and whole-file reads
+        res = {"role": "tool", "tool_call_id": f"call_{i}", "content": _agent_tool_result(rng, name, size)}
+        msgs += [call, res]
+        chars += len(res["content"]) + len(call["tool_calls"][0]["function"]["arguments"]) + 40
+        i += 1
+    return msgs, i
+
+
+def agent_turn(messages, seed, max_tokens=None, timeout=300, nothink=False):
+    """One streamed agent turn. Returns the timing record and the assistant message to append."""
+    body = {"model": "qwen4-35b-a3b", "messages": messages, "tools": AGENT_TOOLS, "max_tokens": max_tokens or AGENT_MAX_TOKENS,
+            "temperature": AGENT_TEMP, "top_p": AGENT_TOP_P, "seed": seed,
+            "stream": True, "stream_options": {"include_usage": True}}
+    if nothink:
+        body.update(enable_thinking=False, reasoning_effort="none")
+    t0 = time.time(); first = None; usage = {}; tm = {}; h = hashlib.sha1()
+    content, reasoning, calls = "", "", {}
+    for line in post(body, timeout=min(timeout, 600)):
+        if time.time() - t0 > timeout:
+            raise TimeoutError(f"turn exceeded {timeout}s")
+        line = line.decode().strip()
+        if not line.startswith("data:") or line.endswith("[DONE]"):
+            continue
+        d = json.loads(line[5:])
+        if d.get("usage"):
+            usage = d["usage"]
+        if isinstance(d.get("timings"), dict):
+            tm = d["timings"]
+        for ch in d.get("choices") or []:
+            delta = ch.get("delta") or {}
+            got = False
+            if delta.get("content"):
+                content += delta["content"]; got = True
+            if delta.get("reasoning_content"):
+                reasoning += delta["reasoning_content"]; got = True
+            for tc in delta.get("tool_calls") or []:
+                c = calls.setdefault(tc.get("index", 0), {"id": tc.get("id") or "", "name": "", "arguments": ""})
+                f = tc.get("function") or {}
+                c["id"] = tc.get("id") or c["id"]
+                c["name"] += f.get("name") or ""
+                c["arguments"] += f.get("arguments") or ""
+                got = True
+            if got and first is None:
+                first = time.time()
+            h.update(json.dumps(delta, sort_keys=True).encode())
+    t1 = time.time()
+    ct = usage.get("completion_tokens", 0)
+    rec = {"wall": t1 - t0, "ttft": (first or t1) - t0, "tokens": ct,
+           "reasoning": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens", 0),
+           "prompt_tokens": usage.get("prompt_tokens", 0), "prompt_n": tm.get("prompt_n", 0), "cache_n": tm.get("cache_n", 0),
+           "prompt_ms": tm.get("prompt_ms", 0.0), "predicted_ms": tm.get("predicted_ms", 0.0),
+           "draft_n": tm.get("draft_n", 0), "draft_acc": tm.get("draft_n_accepted", 0),
+           "tool_call": bool(calls), "path": h.hexdigest()[:16]}
+    # A tool call is streamed as one burst at the end (the parser holds it back), so client-side TTFT ~ wall and
+    # client decode timing is meaningless: decode speed comes from the server's predicted_ms, and the per-turn
+    # fixed cost is the wall time spent neither prefilling nor decoding (HTTP, template, tokenize, cache lookup).
+    rec["decode"] = (ct - 1) / (rec["predicted_ms"] / 1000) if rec["predicted_ms"] > 0 and ct > 1 else 0
+    rec["fixed_ms"] = max(0.0, rec["wall"] * 1000 - rec["prompt_ms"] - rec["predicted_ms"])
+    msg = {"role": "assistant", "content": content}
+    if reasoning:
+        msg["reasoning_content"] = reasoning
+    if calls:
+        msg["tool_calls"] = [{"id": c["id"] or f"call_x{k}", "type": "function",
+                              "function": {"name": c["name"], "arguments": c["arguments"]}} for k, c in sorted(calls.items())]
+    return rec, msg
+
+
+def agent_session(depth, turns=None, seed=1, history_seed=7, timeout=300, nothink=False):
+    """Turn 0 prefills the whole prefix (reported apart); turns 1..N each add one ~100-200-token tool result."""
+    msgs, _ = agent_history(depth, history_seed)
+    rng = random.Random(seed)
+    first, msg = agent_turn(msgs, seed, timeout=timeout, nothink=nothink)
+    out = []
+    for t in range(turns or AGENT_TURNS):
+        msgs = msgs + [msg]
+        if msg.get("tool_calls"):
+            tc = msg["tool_calls"][0]
+            name = tc["function"]["name"] if tc["function"]["name"] in {"read", "bash", "grep", "edit", "ls", "write"} else "bash"
+            msgs.append({"role": "tool", "tool_call_id": tc["id"],
+                         "content": _agent_tool_result(rng, name, rng.choice([300, 450, 600]))})
+        else:
+            msgs.append({"role": "user", "content": "Continue with the next step. " +
+                         _agent_tool_result(rng, "bash", rng.choice([300, 450, 600]))})
+        rec, msg = agent_turn(msgs, seed * 1000 + t + 1, timeout=timeout, nothink=nothink)
+        rec["turn"] = t + 1
+        out.append(rec)
+    return first, out
+
+
+def agent_summary(first, recs):
+    med = lambda k: round(statistics.median(r[k] for r in recs), 4) if recs else 0
+    dn = sum(r["draft_n"] for r in recs); da = sum(r["draft_acc"] for r in recs)
+    tok = sum(max(0, r["tokens"] - 1) for r in recs); dec_s = sum(r["predicted_ms"] for r in recs) / 1000
+    return {"depth_tokens": first["prompt_tokens"], "first_prefill_s": round(first["ttft"], 2),
+            "first_prefill_tok_s": round(first["prompt_n"] / (first["prompt_ms"] / 1000), 0) if first["prompt_ms"] else 0,
+            "turns": len(recs), "wall_med_s": med("wall"), "ttft_med_s": med("ttft"), "prompt_n_med": med("prompt_n"),
+            "prompt_ms_med": med("prompt_ms"), "decode_ms_med": med("predicted_ms"), "fixed_ms_med": med("fixed_ms"),
+            "tokens_med": med("tokens"),
+            "decode_med": med("decode"), "decode_tokw": round(tok / dec_s, 1) if dec_s else 0,
+            "accept": round(da / dn, 3) if dn else 0.0, "tool_call_frac": round(sum(r["tool_call"] for r in recs) / max(1, len(recs)), 2),
+            "think_frac": round(sum(1 for r in recs if r["reasoning"] > 0) / max(1, len(recs)), 2),
+            "cache_miss_turns": sum(1 for r in recs if r["prompt_n"] > 4096)}
+
+
 def wait_loaded(p):
     for _ in range(200):
         if p.poll() is not None:
@@ -174,10 +390,13 @@ def wait_loaded(p):
     return False
 
 
-def server_cmd(serve, stem, port):
-    """The exact server command line of the bench (ab-real.py starts its servers with it too)."""
-    return [serve, "--model-dir", f"{B}/ckpt/{stem}", "--dflash-dir", f"{B}/ckpt/Qwen4-35B-A3B-Dflash2", "--ctx", "32768",
-            "--prefill-chunk", CHUNK, "--kv", "k8v8", "--spec", "auto", "--host", "127.0.0.1", "--port", str(port)]
+def server_cmd(serve, stem, port, agent=False):
+    """The exact server command line of the bench (ab-real.py starts its servers with it too). agent=True: the
+    live Fast Friend server's context and snapshot flags (basalt-serve), for the real_agent workload."""
+    ctx = str(AGENT_CTX) if agent else "32768"
+    extra = ["--snapshots", "16"] if agent else []
+    return [serve, "--model-dir", f"{B}/ckpt/{stem}", "--dflash-dir", f"{B}/ckpt/Qwen4-35B-A3B-Dflash2", "--ctx", ctx,
+            "--prefill-chunk", CHUNK, "--kv", "k8v8", "--spec", "auto", *extra, "--host", "127.0.0.1", "--port", str(port)]
 
 
 def server_env(extra=None):
@@ -190,7 +409,8 @@ def server_env(extra=None):
 def bench(label, stem):
     env = server_env()
     log = open(OUT + ".server.log", "w")
-    p = subprocess.Popen(server_cmd(SERVE, stem, PORT), stdout=log, stderr=log, env=env, start_new_session=True)
+    p = subprocess.Popen(server_cmd(SERVE, stem, PORT, agent=AGENT_ONLY), stdout=log, stderr=log, env=env,
+                         start_new_session=True)
     res = {"pack": stem}
     try:
         if not wait_loaded(p):
@@ -199,6 +419,26 @@ def bench(label, stem):
         if shutil.which("lact"):   # memory overclock profile, only on the main desktop
             subprocess.run(["lact", "cli", "profile", "set", PROFILE], capture_output=True)
         time.sleep(2)
+        if AGENT_ONLY:
+            # PICKLE_REAL_AGENT=1: only the real_agent workload, one session per depth (headline per depth).
+            for variant, depth in [(v, d) for v in AGENT_VARIANTS for d in AGENT_DEPTHS]:
+                nothink = variant == "nothink"
+                first, recs = agent_session(depth, nothink=nothink)
+                sm = agent_summary(first, recs)
+                key = f"real_agent{'_nothink' if nothink else ''}_{depth // 1000}k"
+                res[key] = sm
+                res[key + "_turns"] = [first] + recs
+                print(f"{key}: depth {sm['depth_tokens']} first prefill {sm['first_prefill_s']}s | turn wall med "
+                      f"{sm['wall_med_s']}s ttft {sm['ttft_med_s']}s (prefill {sm['prompt_n_med']} tok in "
+                      f"{sm['prompt_ms_med']} ms, decode {sm['decode_ms_med']} ms, fixed {sm['fixed_ms_med']} ms) | decode med {sm['decode_med']:.0f} "
+                      f"tokw {sm['decode_tokw']} tok/s, accept {sm['accept']}, tokens med {sm['tokens_med']}, "
+                      f"tool calls {sm['tool_call_frac']}, think {sm['think_frac']}, misses {sm['cache_miss_turns']}",
+                      flush=True)
+            for v in AGENT_VARIANTS:
+                pre = "real_agent" + ("_nothink" if v == "nothink" else "")
+                res[pre + "_wall_med"] = round(statistics.median(res[f"{pre}_{d // 1000}k"]["wall_med_s"]
+                                                                 for d in AGENT_DEPTHS), 4)
+            return res
         if REAL_ONLY:
             # Fast A/B (the real keep criterion): skip QA, code, greedy and prefill.
             real_vals = {}
@@ -261,6 +501,9 @@ if __name__ == "__main__":
       json.dump(results, open(OUT, "w"), indent=1)
       if "error" in r:
           print(f"{label:16s} ERROR {r['error']}", flush=True)
+      elif AGENT_ONLY:
+          print(f"{label:16s} real_agent turn wall median {r.get('real_agent_wall_med')} s, "
+                f"real_agent_nothink {r.get('real_agent_nothink_wall_med')} s", flush=True)
       elif REAL_ONLY:
           print(f"{label:16s} QA - code -  (real only)  prefill {r['prefill']} tok/s"
                 f"  | REAL chat {r.get('real_chat')} code {r.get('real_code')} mixed {r.get('real_mixed')}"
