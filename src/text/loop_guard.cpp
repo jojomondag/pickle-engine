@@ -17,6 +17,25 @@ std::uint64_t unit_hash(std::string_view text) noexcept {
 
 bool is_blank(char c) noexcept { return c == ' ' || c == '\t' || c == '\r'; }
 
+// Prose: long enough and with enough words to be a sentence, not "OK.", "}" or a code fence.
+// A word is two or more letters in a row; bytes of a multi-byte character count as letters.
+bool is_prose(std::string_view text) noexcept {
+    if (text.size() < RepeatTracker::kProseBytes) { return false; }
+    std::uint32_t words = 0;
+    std::uint32_t run   = 0;
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        if ((byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') || byte >= 0x80) {
+            ++run;
+        } else {
+            words += run >= 2 ? 1U : 0U;
+            run = 0;
+        }
+    }
+    words += run >= 2 ? 1U : 0U;
+    return words >= RepeatTracker::kProseWords;
+}
+
 } // namespace
 
 bool RepeatTracker::seen_before(std::uint64_t hash) {
@@ -53,10 +72,18 @@ void RepeatTracker::end_unit() {
     ++units_;
     if (rule_ == RepeatRule::Thinking) {
         repeat_bits_ = (repeat_bits_ << 1) | (seen_before(hash) ? 1U : 0U);
-        static_assert(kThinkingWindow == 64, "repeat_bits_ holds exactly one window");
+        static_assert(kThinkingWindow < 64, "repeat_bits_ holds at least one window");
         ++window_units_;
+        // (a) most of the window repeats earlier units.
         if (window_units_ >= kThinkingWindow &&
-            static_cast<std::uint32_t>(std::popcount(repeat_bits_)) >= kThinkingRepeats) {
+            static_cast<std::uint32_t>(std::popcount(recent_repeats())) >= kThinkingRepeats) {
+            looping_ = true;
+        }
+        // (b) this prose unit stands kSameUnitRepeats times in the window.
+        const bool prose = is_prose(text);
+        recent_prose_[static_cast<std::size_t>((units_ - 1) % kThinkingWindow)] = prose ? hash : 0;
+        if (prose && static_cast<std::uint32_t>(std::count(recent_prose_.begin(), recent_prose_.end(),
+                                                           hash)) >= kSameUnitRepeats) {
             looping_ = true;
         }
     } else {
@@ -119,8 +146,10 @@ std::size_t loop_cut(RepeatTracker& tracker, std::string_view text) {
         const std::uint64_t unit = tracker.units() - base; // 1-based within this text
         unit_end[unit % unit_end.size()] = offset + 1;
         if (!tracker.looping()) { continue; }
-        // The window is the last 64 units. Its first repeated unit starts where the unit before
-        // that one ended; a window that reaches back before this text is cut at the start.
+        // The window is the last kThinkingWindow units. Its first repeated unit starts where the
+        // unit before that one ended; a window that reaches back before this text is cut at the
+        // start. Rule (b) can be met before the window holds a repeat bit only if it holds none
+        // at all, which cannot be: the unit that met it was seen before.
         const auto back = static_cast<std::uint64_t>(63 - std::countl_zero(tracker.recent_repeats()));
         std::size_t cut = unit > back + 1 ? unit_end[(unit - back - 1) % unit_end.size()] : 0;
         while (cut > 0 && (text[cut - 1] == '\n' || is_blank(text[cut - 1]))) { --cut; }

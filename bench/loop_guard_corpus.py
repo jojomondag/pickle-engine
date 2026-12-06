@@ -15,7 +15,8 @@ import glob, json, os, sys
 from collections import Counter
 
 UNIT_CAP = 240
-THINKING_WINDOW, THINKING_REPEATS = 64, 48
+THINKING_WINDOW, THINKING_REPEATS = 32, 24
+SAME_UNIT_REPEATS, PROSE_BYTES, PROSE_WORDS = 5, 12, 3
 ANSWER_WINDOW, ANSWER_DISTINCT, ANSWER_MEAN_BYTES = 192, 16, 8
 
 
@@ -40,9 +41,24 @@ def units(text):
             esc = False
 
 
+def is_prose(unit):
+    """3 words or more (a word: two or more letters in a row, non-ASCII bytes count) in 12 bytes or more."""
+    raw = unit.encode()
+    if len(raw) < PROSE_BYTES:
+        return False
+    words = run = 0
+    for byte in raw:
+        if 65 <= byte <= 90 or 97 <= byte <= 122 or byte >= 128:
+            run += 1
+        else:
+            words += run >= 2
+            run = 0
+    return words + (run >= 2) >= PROSE_WORDS
+
+
 def thinking_trip(text):
     """Index of the character at which the Thinking rule is met, or None."""
-    seen, repeats, total = set(), [], 0
+    seen, repeats, total, recent = set(), [], 0, []
     for unit, end in units(text):
         repeats.append(unit in seen)
         seen.add(unit)
@@ -50,6 +66,11 @@ def thinking_trip(text):
         if len(repeats) > THINKING_WINDOW:
             total -= repeats[-THINKING_WINDOW - 1]
         if len(repeats) >= THINKING_WINDOW and total >= THINKING_REPEATS:
+            return end
+        prose = is_prose(unit)
+        recent.append(unit if prose else None)
+        del recent[:-THINKING_WINDOW]
+        if prose and recent.count(unit) >= SAME_UNIT_REPEATS:
             return end
     return None
 

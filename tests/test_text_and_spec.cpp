@@ -176,7 +176,18 @@ void test_loop_guard_rules() {
     require(!loops(RepeatRule::Thinking, healthy_thinking(600)), "healthy thinking must pass");
     require(loops(RepeatRule::Thinking, action_loop(40)), "action loop must trip");
     require(loops(RepeatRule::Thinking, rumination(60)), "rumination must trip");
-    require(!loops(RepeatRule::Thinking, action_loop(8)), "a few repeats are not a loop");
+    require(!loops(RepeatRule::Thinking, action_loop(4)), "a few repeats are not a loop");
+    require(loops(RepeatRule::Thinking, action_loop(8)), "the same sentence 5 times in a window is");
+    // The 2026-12-06 loop: one sentence again and again between lines that each differ a little.
+    {
+        std::string text = healthy_thinking(40);
+        for (int i = 0; i < 6; ++i) {
+            text += "Hmm - let me scroll to form " + std::to_string(i) + " and inspect it.\n";
+            text += "Let me reconsider - let do it.\n";
+            text += "So the button in section " + std::to_string(i * 3) + " may open a form.\n";
+        }
+        require(loops(RepeatRule::Thinking, text), "one repeated sentence among new ones must trip");
+    }
     // A loop on one long line: sentence ends cut it into units.
     std::string one_line;
     for (int i = 0; i < 80; ++i) { one_line += "Let me run it. OK. Invoking bash. "; }
@@ -190,7 +201,7 @@ void test_loop_guard_rules() {
         std::size_t fed = 0;
         while (!tracker.looping() && fed < loop.size()) { tracker.feed(loop.substr(fed++, 1)); }
         require(tracker.looping(), "loop after healthy thinking must trip");
-        require(tracker.units() - before <= 70, "loop must trip within 70 units of its start");
+        require(tracker.units() - before <= 24, "loop must trip within 24 units of its start");
     }
     // The split of the byte stream does not matter.
     {
