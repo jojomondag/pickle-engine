@@ -66,6 +66,10 @@ SpeculationController::SpeculationController(SpeculationMode mode, int max_mtp, 
   if (const char* dl = std::getenv("PICKLE_DFLASH_LOOKUP"); dl && std::atoi(dl) == 0) {
     dflash_lookup_ = false;
   }
+  // Wezgine's calibrated confidence scaling (PICKLE_CONF_GAMMA, default 0 = off = linear).
+  if (const char* g = std::getenv("PICKLE_CONF_GAMMA"); g && *g) {
+    conf_gamma_ = std::atof(g);
+  }
 }
 
 int SpeculationController::window_index(int window) {
@@ -134,8 +138,17 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
       if (!(c > 0.0f)) continue;
       const double ema = conf_ema_[size_t(i)];
       if (conf_seen_[size_t(i)] >= kConfWarmup && ema > 1e-6) {
-        round_a[size_t(i)] = std::clamp(mtp_accept_[size_t(i)] * double(c) / ema,
-                                        kConfFloor, kConfCeil);
+        double ratio = double(c) / ema;
+        if (conf_gamma_ > 0.0) {
+          // Wezgine's calibration: the ratio raised to gamma, clamped to [kConfRatioFloor,
+          // kConfRatioCeil]; the result is clamped to [kConfGammaFloor, kConfGammaCeil].
+          ratio = std::pow(std::clamp(ratio, kConfRatioFloor, kConfRatioCeil), conf_gamma_);
+          round_a[size_t(i)] = std::clamp(mtp_accept_[size_t(i)] * ratio,
+                                          kConfGammaFloor, kConfGammaCeil);
+        } else {
+          round_a[size_t(i)] = std::clamp(mtp_accept_[size_t(i)] * ratio,
+                                          kConfFloor, kConfCeil);
+        }
       }
       conf_ema_[size_t(i)] =
           conf_seen_[size_t(i)] == 0 ? double(c)

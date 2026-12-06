@@ -756,6 +756,18 @@ void Engine::Impl::process(RequestState& rq) {
                 const char* v = std::getenv("WEZGINE_LOOKUP_SPLICE");
                 return v == nullptr || v[0] != '0';
             }();
+            // Wezgine's splice thresholds (1f141da): split at the first slot whose confidence is
+            // below kSpliceConfSplit, splice a lookup tail when its probability exceeds
+            // kSpliceConfJoin. PICKLE_SPLICE_CONF overrides them ("split,join").
+            static const std::array<float, 2> kSpliceThresholds = [] {
+                std::array<float, 2> t{0.40f, 0.72f};
+                const char* v = std::getenv("PICKLE_SPLICE_CONF");
+                if (v && *v) {
+                    float s = 0.40f, j = 0.72f;
+                    if (std::sscanf(v, "%f,%f", &s, &j) == 2) { t = {s, j}; }
+                }
+                return t;
+            }();
             std::array<TokenId, model::kStepMaxTokens> spliced_drafts{};
             std::span<const std::int32_t> drafts;
             if (choice.source == engine::SpecSource::Mtp) {
@@ -765,7 +777,7 @@ void Engine::Impl::process(RequestState& rq) {
                     // Find first low-confidence DFlash2 slot m >= 1 and probe suffix lookup.
                     int split_m = -1;
                     for (int m = 1; m < std::min(eff_k + 1, kmax); ++m) {
-                        if (mtp_conf[std::size_t(m)] < 0.40f) { split_m = m; break; }
+                        if (mtp_conf[std::size_t(m)] < kSpliceThresholds[0]) { split_m = m; break; }
                     }
                     if (split_m > 0) {
                         std::array<TokenId, 24> probe_ctx{};
@@ -781,7 +793,7 @@ void Engine::Impl::process(RequestState& rq) {
                         const int tn = static_cast<int>(lookup_.propose(
                             std::span<const TokenId>(probe_ctx.data(), std::size_t(pn)),
                             std::span<TokenId>(tail.data(), std::size_t(rem_slots))));
-                        if (tn > 0 && std::exp(lookup_.log_probability()) > 0.72f) {
+                        if (tn > 0 && std::exp(lookup_.log_probability()) > kSpliceThresholds[1]) {
                             for (int i = 0; i < split_m; ++i)
                                 spliced_drafts[std::size_t(i)] = mtp_drafts[std::size_t(i)];
                             for (int i = 0; i < tn; ++i)

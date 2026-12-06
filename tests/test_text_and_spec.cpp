@@ -120,6 +120,50 @@ void test_round_conf() {
     std::cout << "  round_conf ok\n";
 }
 
+// Wezgine's calibrated confidence (PICKLE_CONF_GAMMA): the same per-round confidence scaling,
+// ratio^gamma clamped to [0.15, 2.5] then the result to [0.02, 0.99]. Default 0 = the linear
+// iter13 behaviour. The test checks the gate reads, the clamp floors bite on an unconfident
+// trailing slot, and warm confidences keep a wide width.
+void test_conf_gamma() {
+    setenv("PICKLE_ROUND_CONF", "1", 1);
+    setenv("PICKLE_CONF_GAMMA", "1.25", 1);
+    engine::SpeculationController ctrl(engine::SpeculationMode::Auto, 7, 7);
+    require(ctrl.block_drafts() && ctrl.conf_gamma() == 1.25, "PICKLE_CONF_GAMMA reads");
+    const auto step_seconds = [](const engine::SpecDecision& c) {
+        return 0.0047 * engine::SpeculationController::kBlockStepShape
+                                     [static_cast<std::size_t>(c.width() - 1)];
+    };
+    std::array<float, 7> flat{};
+    flat.fill(0.7f);
+    for (int i = 0; i < 60; ++i) {  // warm the confidences with every draft accepted
+        const auto c = ctrl.decide(7, 0, 0.0f, 0, flat.data());
+        require(c.source == engine::SpecSource::Mtp && c.k >= 1, "a block draft is always verified");
+        ctrl.record_step(c.width(), step_seconds(c), 0.0);
+        ctrl.record_mtp_outcome(c.k, c.k);
+    }
+    const int full = ctrl.decide(7, 0, 0.0f, 0, flat.data()).k;
+    require(full >= 6, "flat confident drafts keep a wide width under gamma");
+    std::array<float, 7> tail = flat;
+    tail[4] = 0.05f;  // ratio 0.05/0.7 = 0.071 -> clamped to 0.15, ^1.25 = 0.088
+    tail[5] = 0.05f;
+    tail[6] = 0.05f;
+    const int narrow = ctrl.decide(7, 0, 0.0f, 0, tail.data()).k;
+    require(narrow < full, "unconfident trailing drafts narrow the width under gamma");
+    // Gamma off: the linear scaling, still valid.
+    unsetenv("PICKLE_CONF_GAMMA");
+    engine::SpeculationController lin(engine::SpeculationMode::Auto, 7, 7);
+    require(lin.conf_gamma() == 0.0, "default gamma is off");
+    for (int i = 0; i < 60; ++i) {
+        const auto c = lin.decide(7, 0, 0.0f, 0, flat.data());
+        lin.record_step(c.width(), step_seconds(c), 0.0);
+        lin.record_mtp_outcome(c.k, c.k);
+    }
+    require(lin.decide(7, 0, 0.0f, 0, tail.data()).k < lin.decide(7, 0, 0.0f, 0, flat.data()).k,
+            "linear scaling still narrows on an unconfident tail");
+    unsetenv("PICKLE_ROUND_CONF");
+    std::cout << "  conf_gamma ok\n";
+}
+
 // QWENGINE_TEST_TOKENIZER_DIR names a tokenizer-compat directory for the tests that need one.
 std::filesystem::path tokenizer_dir() {
     const char* dir = std::getenv("QWENGINE_TEST_TOKENIZER_DIR");
@@ -568,6 +612,7 @@ int main() {
     test_reasoning_effort_and_cli();
     test_speculation_controller();
     test_round_conf();
+    test_conf_gamma();
     test_loop_guard_rules();
     test_loop_guard_session_if_present();
     test_qwen4_frontend_if_present();

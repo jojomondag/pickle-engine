@@ -150,6 +150,11 @@ class SpeculationController {
   static constexpr double kConfEmaAlpha = 0.05;
   static constexpr int kConfWarmup = 4;
   static constexpr double kConfFloor = 0.02, kConfCeil = 0.98;
+  // Wezgine's calibrated variant (PICKLE_CONF_GAMMA, default 0 = off): the same
+  // conf_i / conf_ema_i ratio but raised to the power gamma and clamped to [0.15, 2.5]
+  // before it scales the acceptance estimate (wezgine 2333144 used gamma = 1.25).
+  static constexpr double kConfRatioFloor = 0.15, kConfRatioCeil = 2.5;
+  static constexpr double kConfGammaFloor = 0.02, kConfGammaCeil = 0.99;
 
   explicit SpeculationController(SpeculationMode mode, int max_mtp = kMaxMtpDrafts,
                                  int max_lookup = kMaxLookupDrafts);
@@ -188,6 +193,7 @@ class SpeculationController {
   double expected_value(SpecSource source, int k, double lookup_token_prob = 0.0) const;
 
   SpeculationMode mode() const { return mode_; }
+  double conf_gamma() const { return conf_gamma_; }
   const SpecSourceStats& stats(SpecSource s) const { return stats_[size_t(s)]; }
   uint64_t probes() const { return probes_; }
   // Committed tokens per round over all recorded rounds.
@@ -226,6 +232,8 @@ class SpeculationController {
   bool round_conf_ = true;   // PICKLE_ROUND_CONF=0 disables: per-round draft confidence in the width
   bool dflash_lookup_ = true;  // PICKLE_DFLASH_LOOKUP=0 disables: suffix lookup competing with
                                // the DFlash2 block drafts (roadmap lever #7)
+  double conf_gamma_ = 0.0;    // PICKLE_CONF_GAMMA: wezgine's power calibration of the
+                               // confidence ratio (0 = linear = the iter13 behaviour)
   std::array<double, kMaxModelDrafts> conf_ema_{};
   std::array<uint32_t, kMaxModelDrafts> conf_seen_{};
   int since_probe_ = 0;
