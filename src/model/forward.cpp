@@ -102,8 +102,8 @@ void Forward::dense(const __nv_bfloat16* x, int32_t T, const Fp8Weight& w,
             return (v && *v) ? std::atoi(v) : 2;  // 0=off, 1=clean(512/2048/4096), 2=all(+GR 256/8192)
         }();
         const bool fast_a8 = kA8PrefillMode > 0 && k::fast_prefill(T) && w.n != dims::kVocab &&
-                             (w.k == 2048 || w.k == 4096 || w.k == 512 || w.k == 256 ||
-                              (kA8PrefillMode >= 2 && w.k == 8192));
+                             (w.k == 2048 || w.k == 4096 || w.k == 512 ||
+                              (kA8PrefillMode >= 2 && (w.k == 256 || w.k == 8192)));
         const k::Fp8LinearPath path =
             fast_a8 ? k::Fp8LinearPath::A8
                     : (w.n == dims::kVocab ? k::Fp8LinearPath::Auto : ctx_.fp8_path);
