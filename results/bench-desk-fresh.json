@@ -1,0 +1,26 @@
+{
+ "pickle": {
+  "pack": "Qwen4-35B-A3B-OpenUncensored-NVFP4-qe",
+  "qa": 20,
+  "code": 5,
+  "svg": 1125,
+  "codegen": 1046,
+  "chat": 635,
+  "prose": 572,
+  "longcode": 1061,
+  "real_chat": 630.4,
+  "real_chat_reasoning": 1500,
+  "real_chat_accept": 0.446,
+  "real_code": 748.2,
+  "real_code_reasoning": 1500,
+  "real_code_accept": 0.536,
+  "real_mixed": 936.0,
+  "real_mixed_reasoning": 549,
+  "real_mixed_accept": 0.634,
+  "real": 761.5,
+  "mem_clock": "14801 MHz",
+  "profile_after": "serve",
+  "prefill": 24212,
+  "prefill_tokens": 16034
+ }
+}
