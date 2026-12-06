@@ -1101,3 +1101,19 @@ now the controller can choose it from the objective it actually wants, measured 
   revisit on greedy-only. FUSE hurts real, keep off. ctest 7/7. Released :8090 = 6e6323a.
 - **SVG goal still not met**: 1229/1269 < 1278 on aidator. YIELD's 1297 is the only thing above 1278
   but it costs real. Next: lever 4 (MinBlocks=8 isolated A/B) or YIELD greedy-only.
+
+### Iteration 23 (slut) — levers 2+3 verdict
+- **Lever 2 (FUSE)**: default OFF. FUSE-ON real 802 vs OFF 857 (-6.4%). Keep off.
+- **Lever 3 (YIELD)**: default OFF. Greedy-only wiring kept (decide() takes `greedy` param,
+  engine.cpp passes temperature). Aidator: YIELD-ON svg 1300>1278 (GOAL MET) but chat/prose -20%
+  (547/683, 486/606) fails keep rule. The yield table picks narrow widths for low-conf chat/prose
+  and wide for high-conf svg — gaming the metric. Needs per-metric tuning or a conf-aware policy.
+- **SVG goal**: 1269 < 1278 on aidator (model only). YIELD reaches 1300 but costs chat/prose.
+  Next SVG lever: the parallel selector (auto, 4a21303) already gives svg 1275 on desktop greedy.
+  On aidator auto gives 1236 (serial under sampling, parallel under greedy — but svg IS greedy).
+  Wait: svg is greedy, so auto-selector should use parallel -> svg should be high. Why 1236?
+  Because 3005562's default was parallel, and the auto fix (4a21303) made it parallel-when-greedy.
+  svg should be ~1275 on aidator too. The 1236 is the SERIAL path (sampling). Check: is svg greedy
+  in bench.py? Yes (temperature=0). So auto -> parallel -> svg should be 1275. The 1236 suggests
+  the auto-selector is NOT firing for svg. Investigate.
+- **Released :8090 = a56f509.** ctest 7/7.
