@@ -61,6 +61,11 @@ SpeculationController::SpeculationController(SpeculationMode mode, int max_mtp, 
   if (const char* rc = std::getenv("PICKLE_ROUND_CONF"); rc && std::atoi(rc) == 0) {
     round_conf_ = false;
   }
+  // Suffix lookup competes with the block drafts in DFlash mode (default on;
+  // PICKLE_DFLASH_LOOKUP=0 disables). The engine proposes lookup drafts only under the same gate.
+  if (const char* dl = std::getenv("PICKLE_DFLASH_LOOKUP"); dl && std::atoi(dl) == 0) {
+    dflash_lookup_ = false;
+  }
 }
 
 int SpeculationController::window_index(int window) {
@@ -111,7 +116,8 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
                                            const float* block_conf) {
   const bool use_mtp = mode_ == SpeculationMode::Auto || mode_ == SpeculationMode::Mtp ||
                        mode_ == SpeculationMode::DFlash;
-  const bool use_lookup = mode_ == SpeculationMode::Auto || mode_ == SpeculationMode::Lookup;
+  const bool use_lookup = mode_ == SpeculationMode::Auto || mode_ == SpeculationMode::Lookup ||
+                          (mode_ == SpeculationMode::DFlash && dflash_lookup_);
   const int kmtp = use_mtp ? std::clamp(mtp_drafts_available, 0, max_mtp_) : 0;
   const int klook = use_lookup ? std::clamp(lookup_drafts_available, 0, max_lookup_) : 0;
   const double p = lookup_prob(lookup_token_prob, lookup_window);

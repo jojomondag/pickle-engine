@@ -803,8 +803,17 @@ void Engine::Impl::process(RequestState& rq) {
             sessions_->take(*rt_);
         }
 
+        // Suffix lookup: on in Auto/Lookup mode; in DFlash mode alongside the block drafts when
+        // PICKLE_DFLASH_LOOKUP != 0 (default on, roadmap lever #7) — decide() then lets the two
+        // sources compete per round (PromptLookup's probability already weights long matches).
+        static const int dflash_lookup = [] {
+            const char* v = std::getenv("PICKLE_DFLASH_LOOKUP");
+            return v != nullptr ? std::atoi(v) : 1;
+        }();
         const bool lookup_enabled = options.speculative.backend == SpeculativeBackend::Auto ||
-                                    options.speculative.backend == SpeculativeBackend::Lookup;
+                                    options.speculative.backend == SpeculativeBackend::Lookup ||
+                                    (options.speculative.backend == SpeculativeBackend::DFlash &&
+                                     dflash_lookup != 0);
         // Drafts after a stop token are not offered. If the stop token is accepted the
         // generation ends there; tokens verified past it would be thrown away and would leave
         // the state, and the generation-end snapshot, beyond the point where the next prompt

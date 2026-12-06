@@ -224,6 +224,8 @@ class SpeculationController {
   std::array<SpecSourceStats, 3> stats_{};
   int forced_k_ = -1;  // PICKLE_SPEC_K: always offer this many model drafts (measurements only)
   bool round_conf_ = true;   // PICKLE_ROUND_CONF=0 disables: per-round draft confidence in the width
+  bool dflash_lookup_ = true;  // PICKLE_DFLASH_LOOKUP=0 disables: suffix lookup competing with
+                               // the DFlash2 block drafts (roadmap lever #7)
   std::array<double, kMaxModelDrafts> conf_ema_{};
   std::array<uint32_t, kMaxModelDrafts> conf_seen_{};
   int since_probe_ = 0;
