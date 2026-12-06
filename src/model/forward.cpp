@@ -94,7 +94,7 @@ void Forward::dense(const __nv_bfloat16* x, int32_t T, const Fp8Weight& w,
         k::linear_bf16(x, T, {w.bf16, w.n, w.k}, ep, ctx_.cublas, ws.linear_ws, ws.linear_ws_bytes, s);
     } else {
         static const int kA8PrefillMode = [] {
-            const char* v = std::getenv("WEZGINE_A8_PREFILL");
+            const char* v = std::getenv("PICKLE_A8_PREFILL");
             return (v && *v) ? std::atoi(v) : 2;  // 0=off, 1=clean(512/2048/4096), 2=all(+GR 256/8192)
         }();
         const bool fast_a8 = kA8PrefillMode > 0 && k::fast_prefill(T) && w.n != dims::kVocab &&
@@ -343,7 +343,8 @@ void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* 
             const std::int32_t hot = st.kv.tier.hot_pages;
             for (std::int32_t t = 0; t < T && bad.empty(); ++t) {
                 for (std::int32_t i = 0; i < counts[t] && bad.empty(); ++i) {
-                    const std::int32_t q = selected[std::size_t(t) * dims::kIndexerTopBlocks + i] >> 6;
+                    const std::int32_t q = (selected[std::size_t(t) * dims::kIndexerTopBlocks + i]
+                                            << 2) >> 6;  // block -> position -> page
                     if (q >= hot && q < cap_pages && table[q] < 0)
                         bad = "selected page " + std::to_string(q) + " of query " + std::to_string(t) +
                               " is not resident";

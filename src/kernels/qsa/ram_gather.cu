@@ -53,6 +53,11 @@ struct ItemGeometry {
     int nblocks, q0, nitems;
 };
 
+// A selected block id covers positions [b*4, b*4+4); the KV page is 64 tokens, so a block never
+// crosses a page boundary and its page is (b << 2) >> 6 == b >> 4 (16 blocks per page). Attention
+// resolves it exactly that way (sel[i>>2] * kBlock + (i&3) >> 6).
+__device__ __forceinline__ int block_page(int block) { return (block << 2) >> kPagedKVPageShift; }
+
 __device__ __forceinline__ ItemGeometry gather_items(const std::int32_t* counts, int t, int part,
                                                      int p) {
     const int nb    = (p + 1) / 4;
@@ -81,8 +86,8 @@ __global__ __launch_bounds__(kGatherThreads) void qsa_ram_gather_mark_kernel(
     const ItemGeometry g = gather_items(counts, t, part, p);
     for (int i = static_cast<int>(threadIdx.x); i < g.nitems; i += kGatherThreads) {
         const int q = i < g.nblocks
-                          ? (selected[static_cast<std::int64_t>(t) * dims::kIndexerTopBlocks +
-                                     part + kGatherParts * i] >> kPagedKVPageShift)
+                          ? block_page(selected[static_cast<std::int64_t>(t) * dims::kIndexerTopBlocks +
+                                                part + kGatherParts * i])
                           : g.q0 + (i - g.nblocks);
         if (q >= tier.hot_pages) atomicOr(&tier.touched[q >> 5], 1u << (q & 31));
     }
@@ -123,8 +128,8 @@ __global__ __launch_bounds__(kGatherThreads) void qsa_ram_gather_kernel(
 
     auto page_of = [&](int i) {
         return i < g.nblocks
-                   ? (selected[static_cast<std::int64_t>(t) * dims::kIndexerTopBlocks +
-                              part + kGatherParts * i] >> kPagedKVPageShift)
+                   ? block_page(selected[static_cast<std::int64_t>(t) * dims::kIndexerTopBlocks +
+                                 part + kGatherParts * i])
                    : g.q0 + (i - g.nblocks);
     };
     // Re-derive the miss list: mark left table/owner untouched by this CTA, so any eviction a

@@ -772,7 +772,7 @@ void launch(const QsaKvCache& cache, const __nv_bfloat16* q, const __nv_bfloat16
                               static_cast<const float*>(part_ml), splits, qkv, out));
     } else {
         static const bool kFastQsaPrefill = [] {
-            const char* e = std::getenv("WEZGINE_FAST_QSA_PREFILL");
+            const char* e = std::getenv("PICKLE_FAST_QSA_PREFILL");
             return e == nullptr || e[0] != '0';
         }();
         if (kFastQsaPrefill && fast_prefill(tokens)) {

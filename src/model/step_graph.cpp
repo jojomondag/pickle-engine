@@ -223,11 +223,11 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
     for (int32_t l = 0; l < dims::kLayers; ++l) fwd.layer(l, io, s);
     fwd.final_mixer(rt_.weights().mixer(), ws.X, T, ws.mix, s);
     static const bool kScreenLmHead = []() {
-        const char* env = std::getenv("WEZGINE_SCREEN_LM_HEAD");
+        const char* env = std::getenv("PICKLE_SCREEN_LM_HEAD");
         return env == nullptr || env[0] != '0';
     }();
     static const bool kScreenLmHeadSampled = []() {
-        const char* env = std::getenv("WEZGINE_SCREEN_LM_HEAD_SAMPLED");
+        const char* env = std::getenv("PICKLE_SCREEN_LM_HEAD_SAMPLED");
         return env == nullptr || env[0] != '0';
     }();
     const bool screen_avail = kScreenLmHead && !logit_diagnostics_ &&
