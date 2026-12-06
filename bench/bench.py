@@ -241,6 +241,10 @@ for label, stem in PACKS.items():
     json.dump(results, open(OUT, "w"), indent=1)
     if "error" in r:
         print(f"{label:16s} ERROR {r['error']}", flush=True)
+    elif REAL_ONLY:
+        print(f"{label:16s} QA - code -  (real only)  prefill {r['prefill']} tok/s"
+              f"  | REAL chat {r.get('real_chat')} code {r.get('real_code')} mixed {r.get('real_mixed')}"
+              f"  real {r.get('real')} tok/s  mem {r['mem_clock']} profile {r['profile_after']}", flush=True)
     else:
         print(f"{label:16s} QA {r['qa']}/{len(QA)}  code {r['code']}/{len(CODE)}  svg {r['svg']}  code-gen {r["codegen"]}"
               f"  longcode {r.get("longcode")}  chat {r["chat"]}  prose {r['prose']}  prefill {r['prefill']} tok/s"

@@ -675,7 +675,7 @@ void Engine::Impl::process(RequestState& rq) {
             return count;
         };
         result.speculative.accepted_per_position.assign(kMaxPositionStats, 0);
-        // PICKLE_SPEC_STATS=1: per request, the rounds and mean step time of every width and how
+        // PICKLE_SPEC_STATS=2: per request, the rounds and mean step time of every width and how
         // many drafts each round accepted (measurements for the speculation controller).
         static const int spec_stats = [] {
             const char* v = std::getenv("PICKLE_SPEC_STATS");
