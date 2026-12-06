@@ -894,3 +894,16 @@ Note (post-wezgine): the WIP fix swept into 2804c40 is a block->page mapping fix
 `selected >> 6` treated the block id as a token position; a selected block b covers [4b,4b+4), so its page
 is (b<<2)>>6 = b>>4 (16 blocks per page). Mark AND gather used the wrong page -> the right page was never
 gathered -> NaN attention on the crossing chunk. Needs verification on aidator (the stress run was killed).
+
+### Iteration 21 verification + eviction perf (in progress)
+NaN repro PASSED: tier ON + CACHE_TOKENS=16384, pos 148000 (crossing chunk) -> finite fingerprint
+(sum=9.55e2 argmax=32868), whole run 29 s. The block_page fix is the NaN fix.
+Bit-exact at 250K (default cache, no eviction): tier OFF vs ON fingerprints AND the 8-token trace
+BIT-IDENTICAL (sum=-1.4528338228e+04 / -3.6713737827e+03, argmax 32868 both). T=1 decode
+3061-3067 us (OFF) vs 3144 us (ON) = +2.6% at 250K (the tier gathers cold pages every step there).
+EVICTING pathology found: tier ON + CACHE_TOKENS=16384 at pos 250000 -> prefill alone > 29 min
+(25 s when not evicting; the same run at pos 148000 = 29 s because only 9 cold pages exist there).
+Cause: 1602 cold pages vs a 256-page cache -> every prefill chunk thrashes; the per-token gather
+(32768 CTAs/layer-chunk, each re-deriving misses, O(nwork^2) array shift per pop, chains to the 4608
+cap) makes each CTA ~74 ms. Fix being implemented: bitmap-driven gather (the mark kernel's touched
+bitmap IS the needed set; fixed 128-CTA grid, O(1) ring worklist, cursor reset per launch).
