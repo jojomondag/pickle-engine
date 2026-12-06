@@ -48,21 +48,27 @@ first; tools are in tools/ramkv/. Work it in this order, one hypothesis per iter
 the all-VRAM path at 250K and costs < 2% per step. (c) then a real-text quality check past 256K (plant facts
 early in a 400K+ prompt and ask for them). Alternate with the main track; do not drop the main track for this.
 
-Hard rule: this computer's GPU runs YOUR OWN model server (port 8090). Never stop it, never run qwengine-serve,
-profilers or other GPU programs here. EVERY GPU program runs on aidator, also tiny test kernels and
-layout dumps: `bench/on-aidator '<cmd>'` (syncs the repo there and runs it; `--file x.cu` copies a scratch file to
-~/scratch/ first), e.g. `bench/on-aidator --file /tmp/t.cu 'nvcc -arch=sm_120a ~/scratch/t.cu -o ~/scratch/t && ~/scratch/t'`.
-Builds for benchmarks: bench/pickle-bench (also on aidator). Never run nvcc output, servers or profilers locally.
-
-**Two machines, used independently (docs/RESOURCES.md).** The engine has two RTX 5090s and uses both as
-independent improvement tracks: **Track A** = this Ralph loop, which A/B-benches candidates on aidator (the clean
-lab) and keeps `results/best-aidator.json`; **Track B** = `bench/desktop-night.sh`, which benches the DESKTOP's 5090
-under real settings on a quiet window and keeps `results/best.json` current. Run Track B alongside Track A
-(`tmux new-session -d -s desktop-night bench/desktop-night.sh` + its watchdog) so the desktop evolves too. SYNC: a
-lever Track A keeps is merged to `main` and Track B / the live server pick it up; a Track B confirmation (> 5 %, same
-sign as aidator) cements it. Compare numbers only within one machine. The engine is ALWAYS EVOLVING against the
-user's metrics (SVG ≥ 1278, codegen ≥ 1034, chat ≥ 501, prose ≥ 413, prefill ≥ 17447; QA ≥ 19/20, code ≥ 4/5; primary
-= real-settings decode) — find a win, confirm it on real hardware, merge, serve, measure, repeat.
+**Two machines, both full test machines (changed 2026-12-06 by the user).** The loop's brain is now Claude
+(Fable 5.2 orchestrator + up to 5 Opus 5.5 `opus-worker` agents), so it no longer lives on this computer's GPU.
+Both RTX 5090s are yours for tests, all the time, in parallel:
+- **aidator** (`ssh aidator1`): the clean lab. `bench/pickle-bench <tag>` builds and benchmarks there and compares
+  with `results/best-aidator.json`; `bench/on-aidator '<cmd>'` runs any GPU program there (`--file x.cu` copies a
+  scratch file to ~/scratch/ first).
+- **desktop** (this computer, LACT-overclocked, shares the card with quickshell): a second lab AND the real-hardware
+  validator. `PICKLE_HOST= bench/pickle-bench <tag>` benchmarks here and compares with `results/best.json`; it stops
+  the live server on :8090, takes the GPU lock and restarts the server itself. For other GPU programs here (A/B of a
+  second candidate, profilers, test kernels) stop the server with `PICKLE_BENCH=1 basalt-serve stop`, run under
+  `flock $HOME/.pickle-gpu.lock`, and start it again with `basalt-serve start` when the job ends.
+Rules: one GPU job per machine at a time (the lock); keep BOTH GPUs busy, e.g. two different candidates at once, or
+the same candidate on both to confirm it. Compare numbers only within one machine. A lever is kept when it wins on
+aidator and the desktop confirms it (> 5 %, same sign); then merge to `main`, update that machine's best file
+(per-metric best, never a whole-file replacement that lowers a metric), commit, push, `tools/pickle-release`.
+The server on :8090 is still the brain of Fast Friend and the user's local agents by day: it must be up, on the
+released build, whenever no desktop job is running, at the end of every iteration, and from 06:30.
+`bench/desktop-night.sh` (the old Track B) is stopped; the orchestrator schedules the desktop itself. The engine is
+ALWAYS EVOLVING against the user's metrics (SVG ≥ 1278, codegen ≥ 1034, chat ≥ 501, prose ≥ 413, prefill ≥ 17447;
+QA ≥ 19/20, code ≥ 4/5; primary = real-settings decode) — find a win, confirm it on real hardware, merge, serve,
+measure, repeat.
 
 Context is limited: early in the iteration append '## Iteration N (in progress)' with your hypothesis to PROGRESS.md,
 and update it after each milestone (commit hashes, numbers), so nothing is lost if the session ends. Read big files in
