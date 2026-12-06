@@ -46,6 +46,7 @@ ModelRuntime::ModelRuntime(const RuntimeOptions& options) : options_(options) {
     CUDA_CHECK(cudaStreamCreateWithPriority(&bg_stream_, cudaStreamNonBlocking, least_prio));
     const int aux_prio = std::min(least_prio, greatest_prio + 1);
     CUDA_CHECK(cudaStreamCreateWithPriority(&aux_stream_, cudaStreamNonBlocking, aux_prio));
+    CUDA_CHECK(cudaEventCreateWithFlags(&ple_done_evt_, cudaEventDisableTiming));
 
     const bool has_dflash = !options_.dflash_dir.empty();
     if (has_dflash) options_.mtp = false;
@@ -205,6 +206,7 @@ ModelRuntime::~ModelRuntime() {
             cudaStreamSynchronize(aux_stream_);
             cudaStreamDestroy(aux_stream_);
         }
+        if (ple_done_evt_) cudaEventDestroy(ple_done_evt_);
         cudaStreamDestroy(stream_);
     }
 }
@@ -333,25 +335,50 @@ void ModelRuntime::prefill(std::span<const int32_t> tokens, const PrefillHooks* 
         throw std::length_error("prompt exceeds the context capacity");
     }
     note_dflash_tokens(tokens);
-    std::size_t done = 0;
+    std::size_t done    = 0;
+    bool ple_prefetched = false;  // exp-wz19: the next chunk's PLE rows were gathered already
     static const bool tier_debug = std::getenv("PICKLE_TIER_DEBUG") != nullptr;
+    // PICKLE_PREFILL_OVERLAP=0 restores the fully synchronous chunk loop (A/B switch).
+    static const bool overlap_on = [] {
+        const char* v = std::getenv("PICKLE_PREFILL_OVERLAP");
+        return !(v && v[0] == '0');
+    }();
+    const int32_t window =
+        dflash_weights_.loaded() ? dflash_weights_.config().sliding_window : 0;
+    const auto chunk_len = [&](std::size_t from, int32_t pos) {
+        int32_t t =
+            int32_t(std::min<std::size_t>(std::size_t(options_.prefill_chunk), tokens.size() - from));
+        if (hooks && hooks->after_chunk && hooks->chunk_boundary > 0) {
+            const int32_t b = hooks->chunk_boundary;
+            t = std::min(t, b - pos % b);
+        }
+        return t;
+    };
     while (done < tokens.size()) {
-        int32_t T =
-            int32_t(std::min<std::size_t>(std::size_t(options_.prefill_chunk), tokens.size() - done));
         // Snapshot hooks see exact chunk_boundary positions even with nondivisor chunk sizes.
         // (Cutting only where the hook needs it: every extra cut costs a whole chunk pass,
         // ~17-20 ms of fixed cost at any depth, and can push a 2048+ token warm delta into two
         // exact-path chunks.)
-        if (hooks && hooks->after_chunk && hooks->chunk_boundary > 0) {
-            const int32_t b = hooks->chunk_boundary;
-            T = std::min(T, b - position_ % b);
-        }
-        const bool last     = done + std::size_t(T) == tokens.size();
-        const bool has_next = !last || next_token.has_value();
-        const int32_t next  = last ? next_token.value_or(0) : tokens[done + std::size_t(T)];
+        const int32_t T = chunk_len(done, position_);
+        const std::size_t next_done = done + std::size_t(T);
+        const std::size_t remaining = tokens.size() - next_done;
+        const bool last             = remaining == 0;
+        const bool has_next         = !last || next_token.has_value();
+        const int32_t next          = last ? next_token.value_or(0) : tokens[next_done];
+        const int32_t next_T =
+            (remaining > 0 && overlap_on && !tier_debug) ? chunk_len(next_done, position_ + T) : 0;
+        // exp-wz19: the DFlash2 context ring keeps the last `window` positions only, so a chunk
+        // that ends `window` or more tokens before the prompt end is overwritten before anyone
+        // reads it. Still written when the chunk ends on a snapshot boundary (the ring is part of
+        // the snapshot, so a restored prefix keeps exactly main's draft context).
+        const bool at_boundary = hooks && hooks->after_chunk && hooks->chunk_boundary > 0 &&
+                                 (position_ + T) % hooks->chunk_boundary == 0;
+        const bool need_dflash_ctx =
+            window > 0 && (!overlap_on || remaining < std::size_t(window) || at_boundary);
         if (tier_debug) std::fprintf(stderr, "[tier] chunk at token %zu (T=%d)\n", done, T);
-        prefill_chunk(tokens.data() + done, T, has_next, next, hooks, vision);
-        done += std::size_t(T);
+        prefill_chunk(tokens.data() + done, T, has_next, next, hooks, vision, need_dflash_ctx,
+                      ple_prefetched, next_T > 0 ? tokens.data() + next_done : nullptr, next_T);
+        done = next_done;
         if (tier_debug) {
             const std::string v = state_->debug_tier_violation();
             if (!v.empty()) {
@@ -366,7 +393,9 @@ void ModelRuntime::prefill(std::span<const int32_t> tokens, const PrefillHooks* 
 }
 
 void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next, int32_t next,
-                                 const PrefillHooks* hooks, const VisionPrefillInput* vision) {
+                                 const PrefillHooks* hooks, const VisionPrefillInput* vision,
+                                 bool need_dflash_ctx, bool& ple_prefetched,
+                                 const int32_t* next_tokens, int32_t next_T) {
     Workspace& w     = ws();
     const int32_t p0 = position_;
     ++state_version_;
@@ -380,7 +409,9 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
     }();
     using TClock   = std::chrono::steady_clock;
     const auto tc0 = chunk_timing ? TClock::now() : TClock::time_point{};
-    CUDA_CHECK(cudaStreamSynchronize(stream_));
+    // After an overlapped previous chunk the host already waited for its layer kPleLayer (the
+    // last reader of the staging buffers); the rest of that chunk is stream-ordered before ours.
+    if (!ple_prefetched) CUDA_CHECK(cudaStreamSynchronize(stream_));
     const auto tc1 = chunk_timing ? TClock::now() : TClock::time_point{};
     auto& prof = PrefillProfiler::get();
     if (prof.on()) {
@@ -396,9 +427,11 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
     CUDA_CHECK(cudaMemcpyAsync(w.positions, pos, sizeof(int32_t) * std::size_t(T),
                                cudaMemcpyHostToDevice, stream_));
 
-    // Gather FP8 PLE rows from host RAM/mmap into host-mapped pinned staging before layer 1.
+    // Gather FP8 PLE rows from host RAM/mmap into host-mapped pinned staging before layer 1
+    // (skipped if already done during the previous chunk's layers kPleLayer+1..).
     const auto tg0 = std::chrono::steady_clock::now();
-    ple_store_->gather_tokens(tokens, T, history_, ple_staging_host());
+    if (!ple_prefetched) ple_store_->gather_tokens(tokens, T, history_, ple_staging_host());
+    ple_prefetched = false;
     const auto tg1 = std::chrono::steady_clock::now();
     if (prof.on()) {
         prof.add_us("ple_gather_host", PrefillProfiler::us_between<std::chrono::steady_clock>(tg0, tg1));
@@ -463,10 +496,15 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
         CUDA_CHECK(cudaStreamSynchronize(stream_));
         hooks->after_layer(-1, p0, T);
     }
+    const bool can_overlap_next = next_tokens != nullptr && next_T > 0 &&
+                                  !(hooks && hooks->after_layer) && !(hooks && hooks->on_logits);
     if (prof.on()) prof.mark(stream_, "layers");
     for (int32_t l = 0; l < dims::kLayers; ++l) {
         if (tier_debug) std::fprintf(stderr, "[tier] entering layer %d\n", l);
         forward_->layer(l, io, stream_);
+        if (can_overlap_next && l == dims::kPleLayer) {
+            CUDA_CHECK(cudaEventRecord(ple_done_evt_, stream_));
+        }
         if (tier_debug) {
             CUDA_CHECK(cudaStreamSynchronize(stream_));
             const std::string v = state_->debug_tier_violation();
@@ -500,21 +538,35 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
             forward_->mtp_layer_prefill(w.X, mio, stream_);
         }
     }
-    if (dflash_weights_.loaded()) {
+    if (need_dflash_ctx) {
         forward_->dflash_context_materialize(T, nullptr, nullptr, p0, stream_);
     }
     if (prof.on()) prof.mark_end(stream_, "mtp_dflash");
+
+    const int32_t eos =
+        config_.eos_token_ids.empty() ? dims::kEosToken : config_.eos_token_ids.front();
+    history_ = history_.advanced(tokens, T, eos);
+
+    // exp-wz19: gather the next chunk's PLE rows on the host while the GPU runs this chunk's
+    // layers kPleLayer+1.. (the event marks the last read of the staging buffers).
+    if (can_overlap_next) {
+        CUDA_CHECK(cudaEventSynchronize(ple_done_evt_));
+        const auto tn0 = std::chrono::steady_clock::now();
+        ple_store_->gather_tokens(next_tokens, next_T, history_, ple_staging_host());
+        const auto tn1 = std::chrono::steady_clock::now();
+        if (prof.on()) {
+            prof.add_us("ple_gather_host", PrefillProfiler::us_between<std::chrono::steady_clock>(tn0, tn1));
+        }
+        ple_prefetched = true;
+    }
     const auto tc2 = chunk_timing ? TClock::now() : TClock::time_point{};
-    CUDA_CHECK(cudaStreamSynchronize(stream_));
+    const bool need_sync = !can_overlap_next || (hooks && hooks->after_chunk) || prof.on();
+    if (need_sync) CUDA_CHECK(cudaStreamSynchronize(stream_));
     const auto tc3 = chunk_timing ? TClock::now() : TClock::time_point{};
     if (prof.on()) {
         prof.mark_end(stream_, "chunk_total");
         prof.flush();
     }
-
-    const int32_t eos =
-        config_.eos_token_ids.empty() ? dims::kEosToken : config_.eos_token_ids.front();
-    history_   = history_.advanced(tokens, T, eos);
     position_ += T;
     last_rows_ = T;
     if (hooks && hooks->after_chunk) {
