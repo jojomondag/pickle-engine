@@ -970,3 +970,40 @@ FIRST TASK of the next iteration: find which one (build each in a worktree on ai
 revert it on main, then release. Speed numbers are NOT a correctness check: a lever is only kept when real replies are right.
 tools/pickle-release now asks three questions after every restart, rolls back by itself when an answer is wrong, and refuses a
 main commit it has rejected (results/release-rejected.txt). Do not delete that file or bypass the check.
+
+## Wezgine real-decode wins ported to main (2026-12-06 ~17:05, FastFriend Copilot)
+
+The user asked to take what makes wezgine-boost better and implement it into main. The desktop A/B
+(results/NOTE-2026-12-06-perf-retest.md) had shown: main 35ffd4f real 350.6 vs wezgine-boost 802.8.
+Two mechanisms, both ported as gates:
+
+1. **Serial DFlash2 selector under sampling** (wezgine's `dflash_select_candidates_kernel`, the
+   pre-b218c2a form). The parallel 16-cand selector (b218c2a) wins GREEDY (svg 1275) but collapses
+   sampling acceptance on the desktop (46% -> 15%), halving real decode. `PICKLE_DFLASH_PARALLEL_SEL`
+   (default 0 = serial = wezgine behaviour; =1 restores the parallel selector for greedy work).
+2. **NVFP4 screened lm_head default OFF** (iter12 already proved it hurts sampled decode: real -45%,
+   code 0/5 — drafter and verifier share its degenerate argmax). `PICKLE_LM_SCREEN` default 0; =1
+   restores it. The proxy is now built at load only when enabled.
+3. **Sampled-screen path wired** (wezgine's `use_screened_sampled` branch: `step_screened_lm_head_sampled_partial`
+   + `sample_from_partial_tiles` / `speculative_accept_from_partial_tiles`). Main had the kernels but
+   never called them. Bench-neutral (real 783.9 vs 784.8); kept as `PICKLE_SCREEN_LM_HEAD_SAMPLED`
+   (default on) so the screen machinery is reachable under sampling.
+
+Desktop numbers (this computer, same GPU, same hour):
+| | old main | new main | wezgine-boost |
+|---|---|---|---|
+| real | 350.6 | **784.8** | 802.8 |
+| real_chat | 345.3 | 659.7 | 674.1 |
+| real_code | 343.3 | 800.9 | 769.9 |
+| real_mixed | 363.5 | 914.8 | 996.8 |
+| svg | 1275 | 1197 | 1205 |
+| codegen | 1047 | 1049 | 1035 |
+| longcode | 1051 | 1090 | 1108 |
+| chat | 650 | 671 | 667 |
+| prose | 565 | 596 | 592 |
+| prefill | 24485 | 24408 | 25154 |
+| QA / code | 20/20, 5/5 | 20/20, 5/5 | 20/20, 5/5 |
+
+Real decode +124% over old main, within ~2% of wezgine-boost. Greedy cost: svg 1275 -> 1197 (-6.1%),
+the known price of the serial selector (it is the greedy-fast path that loses under sampling). ctest 7/7.
+CLI greedy parity: "17*23" -> 391 with both gate settings. Commit 3005562.
