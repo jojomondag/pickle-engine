@@ -12,7 +12,7 @@ Each iteration:
    (the engine's map of its TWO computers — how to use each independently), then docs/RESEARCH-WATCH.md
    (the research frontier: pending advances the loop tests and tries to implement), then
    docs/LIVING-ARCHITECTURE.md (the living-engine convention: state identity, action ladder r0–r6, gates),
-   then docs/RESEARCH.md, PROGRESS.md and results/best.json. Follow the roadmap's order, one lever per iteration.
+   then docs/RESEARCH.md, PROGRESS.md and results/best.json. Follow the roadmap's order.
    **Research-watch rule:** a pending-queue item in RESEARCH-WATCH.md is always a candidate lever; when that
    queue is empty, do a research scan first (web-search the sources listed there for a new inference-engine
    advance), append it to the ledger with a verdict, and add its lever. Pick ONE concrete
@@ -20,10 +20,10 @@ Each iteration:
    (the greedy bench is essentially met - aidator SVG 1273/1278, codegen over target; the desktop misses are
    mostly quickshell noise. Aim at decode under sampling+thinking, the way Fast Friend actually runs; the greedy
    bench is the guardrail). Research it: read the relevant code in this repo and in the reference engines
-   (Basalt ~/Work/basalt-test/src, Strata and llama.cpp checkouts in ~/Work/engine-refs), use FREE DeepSeek help
-   first and generously: several deepseek_agent calls in parallel (they read files and run commands) and deepseek_swarm
-   for many text tasks (accounts ["personal","teacher"]). Claude/Fable cost the user money: at most ONE claude_agent or
-   fable_plan call per iteration, only for hard CUDA design or verification that DeepSeek agents could not do.
+   (Basalt ~/Work/basalt-test/src, Strata and llama.cpp checkouts in ~/Work/engine-refs), then hand the
+   work to your Opus 5.5 workers (`opus-worker` agents, up to 5 in parallel). The user has plenty of Claude tokens
+   and wants them used (2026-12-06): no limit on worker calls, and several levers may be worked on at once,
+   one per worker and branch, as long as each is measured and judged on its own.
 2. Implement it on a git branch. Keep changes small and correct.
 3. Measure with `bench/pickle-bench <short-tag>` (bash timeout 2400 s). It builds and benchmarks on aidator, the second
    RTX 5090 (ssh aidator1), and compares with results/best-aidator.json; if aidator is unreachable it runs here and
@@ -64,7 +64,7 @@ the same candidate on both to confirm it. Compare numbers only within one machin
 aidator and the desktop confirms it (> 5 %, same sign); then merge to `main`, update that machine's best file
 (per-metric best, never a whole-file replacement that lowers a metric), commit, push, `tools/pickle-release`.
 The server on :8090 is still the brain of Fast Friend and the user's local agents by day: it must be up, on the
-released build, whenever no desktop job is running, at the end of every iteration, and from 06:30.
+released build, whenever no desktop job is running, at the end of every iteration, and from 08:00 (the user gave the loop both machines until 08:00).
 `bench/desktop-night.sh` (the old Track B) is stopped; the orchestrator schedules the desktop itself. The engine is
 ALWAYS EVOLVING against the user's metrics (SVG ≥ 1278, codegen ≥ 1034, chat ≥ 501, prose ≥ 413, prefill ≥ 17447;
 QA ≥ 19/20, code ≥ 4/5; primary = real-settings decode) — find a win, confirm it on real hardware, merge, serve,
