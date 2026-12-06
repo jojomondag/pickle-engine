@@ -13,6 +13,7 @@
 #include "core/host_memory.h"
 #include "core/model_dims.h"
 #include "core/safetensors.h"
+#include "kernels/head/screen.h"
 #include "kernels/moe/moe.h"
 
 #include <cuda_bf16.h>
@@ -152,6 +153,10 @@ public:
     [[nodiscard]] const Fp8Weight& lm_head() const noexcept { return lm_head_; }
     [[nodiscard]] const Q2ProxyWeight& lm_head_q2() const noexcept { return lm_head_q2_; }
     [[nodiscard]] bool has_lm_head_q2() const noexcept { return lm_head_q2_.codes != nullptr; }
+    [[nodiscard]] const kernels::LmHeadProxy& lm_screen_proxy() const noexcept {
+        return lm_screen_proxy_;
+    }
+    [[nodiscard]] const kernels::LmScreenWs& lm_screen_ws() const noexcept { return lm_screen_ws_; }
     [[nodiscard]] const MixerWeights& mixer() const noexcept { return mixer_; }
     [[nodiscard]] const PleWeights& ple() const noexcept { return ple_; }
     [[nodiscard]] const MtpWeights& mtp() const noexcept { return mtp_; }
@@ -160,6 +165,7 @@ public:
     [[nodiscard]] bool has_mtp() const noexcept { return mtp_.experts.w13 != nullptr; }
 
     void build_draft_head(const std::vector<std::int32_t>& vocab, cudaStream_t stream);
+    void build_lm_head_proxy(cudaStream_t stream);
     [[nodiscard]] const Fp8Weight& draft_head() const noexcept { return draft_head_; }
     [[nodiscard]] const std::int32_t* draft_vocab() const noexcept { return draft_vocab_; }
 
@@ -183,6 +189,8 @@ private:
     Fp8Weight lm_head_;
     DeviceBuffer lm_head_q2_buf_;
     Q2ProxyWeight lm_head_q2_;
+    kernels::LmHeadProxy lm_screen_proxy_;
+    kernels::LmScreenWs lm_screen_ws_;
     MixerWeights mixer_;
     PleWeights ple_;
     MtpWeights mtp_;

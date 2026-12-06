@@ -3,6 +3,7 @@ add_library(qwengine_kernels_head STATIC
   embed_gather.cu
   mtp_round.cu
   sampling.cu
+  screen.cu
   speculative_round.cu
 )
 qwengine_cuda_target(qwengine_kernels_head)
