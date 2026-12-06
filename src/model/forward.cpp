@@ -181,8 +181,9 @@ void Forward::gdn(int32_t l, const StepIo& io, cudaStream_t s) {
     const int32_t T     = io.T;
     auto& prof        = PrefillProfiler::get();
     const bool prof_on = prof.on() && io.pass == Pass::Prefill;
-    const cudaStream_t aux = fork_aux(io, s);
     const bool fused_ab = T <= dims::kMaxStepTokens && io.pass != Pass::Prefill;
+    // At T=1 and T>=7, gdn_qkvz saturates SMs or aux event barriers cost more than overlap (-20us at T=8).
+    const cudaStream_t aux = (fused_ab && (T == 1 || T >= 7)) ? nullptr : fork_aux(io, s);
     if (aux) {
         if (fused_ab) {
             k::gdn_ab_gating_decode(ws.mix, w.ab.data, w.A_log.data, w.dt_bias.data, ws.g, ws.beta, T, aux);

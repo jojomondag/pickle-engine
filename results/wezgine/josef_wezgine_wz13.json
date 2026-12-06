@@ -1,0 +1,49 @@
+{
+  "tag": "wezgine-wz13-hybrid-ab",
+  "model": "qwen4-35b-a3b",
+  "runs": 3,
+  "presence_penalty": 0.0,
+  "qa": 20,
+  "qa_total": 20,
+  "code": 5,
+  "code_total": 5,
+  "svg": 1256.2,
+  "svg_tokens": 1500,
+  "svg_all": [
+    1258.5,
+    1256.2,
+    1255.8
+  ],
+  "codegen": 1084.2,
+  "codegen_tokens": 1200,
+  "codegen_all": [
+    1086.5,
+    1083.8,
+    1084.2
+  ],
+  "chat": 630.9,
+  "chat_tokens": 359,
+  "chat_all": [
+    631.5,
+    630.9,
+    630.7
+  ],
+  "prose": 569.4,
+  "prose_tokens": 902,
+  "prose_all": [
+    571.0,
+    569.1,
+    569.4
+  ],
+  "longcode": 1038.8,
+  "longcode_tokens": 1200,
+  "longcode_all": [
+    1038.8,
+    1054.5,
+    1018.3
+  ],
+  "prefill": 24489,
+  "prefill_tokens": 16048,
+  "prefill_ttft_s": 0.655,
+  "mem_clock": "13801 MHz"
+}
