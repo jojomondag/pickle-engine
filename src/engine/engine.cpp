@@ -752,9 +752,48 @@ void Engine::Impl::process(RequestState& rq) {
                 until_stop(mtp_drafts.data(), std::min(mtp_available, kmax)), look_n, look_p, 0,
                 rt_->has_dflash() && mtp_available > 0 ? mtp_conf.data() : nullptr);
             record_timed();
+            static const bool kLookupSplice = [] {
+                const char* v = std::getenv("WEZGINE_LOOKUP_SPLICE");
+                return v == nullptr || v[0] != '0';
+            }();
+            std::array<TokenId, model::kStepMaxTokens> spliced_drafts{};
             std::span<const std::int32_t> drafts;
             if (choice.source == engine::SpecSource::Mtp) {
-                drafts = std::span<const std::int32_t>(mtp_drafts.data(), std::size_t(choice.k));
+                int eff_k = choice.k;
+                if (kLookupSplice && lookup_enabled && rt_->has_dflash() &&
+                    rq.sampling.temperature <= 0.0f && kmax >= 2 && eff_k >= 1) {
+                    // Find first low-confidence DFlash2 slot m >= 1 and probe suffix lookup.
+                    int split_m = -1;
+                    for (int m = 1; m < std::min(eff_k + 1, kmax); ++m) {
+                        if (mtp_conf[std::size_t(m)] < 0.40f) { split_m = m; break; }
+                    }
+                    if (split_m > 0) {
+                        std::array<TokenId, 24> probe_ctx{};
+                        int pn = 0;
+                        const int take = static_cast<int>(std::min<std::size_t>(seq_.size(), 15));
+                        for (int i = 0; i < take; ++i)
+                            probe_ctx[std::size_t(pn++)] = seq_[seq_.size() - std::size_t(take) + std::size_t(i)];
+                        probe_ctx[std::size_t(pn++)] = anchor;
+                        for (int i = 0; i < split_m; ++i)
+                            probe_ctx[std::size_t(pn++)] = mtp_drafts[std::size_t(i)];
+                        std::array<TokenId, kMaxLookupDrafts> tail{};
+                        const int rem_slots = kmax - split_m;
+                        const int tn = static_cast<int>(lookup_.propose(
+                            std::span<const TokenId>(probe_ctx.data(), std::size_t(pn)),
+                            std::span<TokenId>(tail.data(), std::size_t(rem_slots))));
+                        if (tn > 0 && std::exp(lookup_.log_probability()) > 0.72f) {
+                            for (int i = 0; i < split_m; ++i)
+                                spliced_drafts[std::size_t(i)] = mtp_drafts[std::size_t(i)];
+                            for (int i = 0; i < tn; ++i)
+                                spliced_drafts[std::size_t(split_m + i)] = tail[std::size_t(i)];
+                            eff_k = until_stop(spliced_drafts.data(), split_m + tn);
+                            drafts = std::span<const std::int32_t>(spliced_drafts.data(), std::size_t(eff_k));
+                        }
+                    }
+                }
+                if (drafts.empty() && eff_k > 0) {
+                    drafts = std::span<const std::int32_t>(mtp_drafts.data(), std::size_t(eff_k));
+                }
             } else if (choice.source == engine::SpecSource::Lookup) {
                 drafts = std::span<const std::int32_t>(look.data(), std::size_t(choice.k));
             }
