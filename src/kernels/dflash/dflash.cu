@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace qwengine::kernels {
@@ -883,6 +884,18 @@ __launch_bounds__(128) __global__
 // ---------------------------------------------------------------------------
 // 9. Lazy Sequential DFlash2 Candidate Selector Walk (1 CTA, 256 threads)
 
+// PICKLE_DFLASH_PARALLEL_SEL=<0|1>, default 1: the parallel 16-candidate selector (b218c2a). On the
+// desktop it wins GREEDY (svg 1275 vs 1205) but collapses sampling acceptance (46% -> 15%), halving
+// real decode. =0 runs Wezter's serial selector instead (the wezgine-boost behaviour): one candidate
+// per block_sum_256 pass, 16 serial passes per slot.
+inline bool dflash_parallel_sel() {
+    static const bool on = [] {
+        const char* e = std::getenv("PICKLE_DFLASH_PARALLEL_SEL");
+        return (e == nullptr || e[0] == '\0') ? true : std::strtol(e, nullptr, 10) != 0;
+    }();
+    return on;
+}
+
 __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
     const float* __restrict__ topk_vals, const std::int32_t* __restrict__ topk_ids,
     const float* __restrict__ g_proj, const __nv_bfloat16* __restrict__ pred_cb,
@@ -890,12 +903,13 @@ __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
     const std::int32_t* __restrict__ frontier_dev, const std::uint32_t* __restrict__ seq_dev,
     const SamplingConfig* __restrict__ cfg_ptr, std::int32_t slots,
     std::int32_t* __restrict__ drafts_out, DraftDistribution* __restrict__ dists_out,
-    float* __restrict__ conf_out) {
+    float* __restrict__ conf_out, int parallel_sel) {
     const int r    = static_cast<int>(threadIdx.x);  // 0..255
     const int cand = r >> 4;                         // 0..15 (16 candidates in parallel!)
     const int sub  = r & 15;                         // 0..15 (16 threads per candidate)
 
     __shared__ float s_pg[kDflashSelectorRank];
+    __shared__ float warp_smem[8];
     __shared__ float scores[kDflashSelectorTopK];
     __shared__ std::int32_t s_pred;
     __shared__ std::int32_t s_cids[kDflashSelectorTopK];
@@ -913,27 +927,48 @@ __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
         if (r < kDflashSelectorTopK) {
             s_cids[r] = topk_ids[i * kDflashSelectorTopK + r];
         }
-        s_pg[r] = __bfloat162float(
-                      pred_cb[static_cast<std::int64_t>(pred) * kDflashSelectorRank + r]) *
-                  g_proj[i * kDflashSelectorRank + r];
-        __syncthreads();
+        if (parallel_sel) {
+            s_pg[r] = __bfloat162float(
+                          pred_cb[static_cast<std::int64_t>(pred) * kDflashSelectorRank + r]) *
+                      g_proj[i * kDflashSelectorRank + r];
+            __syncthreads();
 
-        const std::int32_t cid = s_cids[cand];
-        const __nv_bfloat16* srow = succ_cb + static_cast<std::int64_t>(cid) * kDflashSelectorRank;
-        float dot = 0.0f;
+            const std::int32_t cid = s_cids[cand];
+            const __nv_bfloat16* srow =
+                succ_cb + static_cast<std::int64_t>(cid) * kDflashSelectorRank;
+            float dot = 0.0f;
 #pragma unroll
-        for (int k = 0; k < 16; ++k) {
-            const int d = sub + k * 16;
-            dot = fmaf(s_pg[d], __bfloat162float(srow[d]), dot);
-        }
+            for (int k = 0; k < 16; ++k) {
+                const int d = sub + k * 16;
+                dot = fmaf(s_pg[d], __bfloat162float(srow[d]), dot);
+            }
 #pragma unroll
-        for (int o = 8; o > 0; o >>= 1) {
-            dot += __shfl_down_sync(0xffffffffu, dot, o, 16);
+            for (int o = 8; o > 0; o >>= 1) {
+                dot += __shfl_down_sync(0xffffffffu, dot, o, 16);
+            }
+            if (sub == 0) {
+                scores[cand] = topk_vals[i * kDflashSelectorTopK + cand] + dot;
+            }
+            __syncthreads();
+        } else {
+            // Wezter's serial selector: every thread holds one selector-rank element; the 16
+            // candidates are scored in 16 block_sum_256 passes. Slower, but the sampling
+            // acceptance it produces is what the desktop real decode needs.
+            const float p_g = __bfloat162float(
+                                  pred_cb[static_cast<std::int64_t>(pred) * kDflashSelectorRank + r]) *
+                              g_proj[i * kDflashSelectorRank + r];
+            for (int c = 0; c < kDflashSelectorTopK; ++c) {
+                const std::int32_t cid = s_cids[c];
+                const float prod =
+                    p_g * __bfloat162float(
+                              succ_cb[static_cast<std::int64_t>(cid) * kDflashSelectorRank + r]);
+                const float dot = block_sum_256(prod, warp_smem);
+                if (r == 0) {
+                    scores[c] = topk_vals[i * kDflashSelectorTopK + c] + dot;
+                }
+                __syncthreads();
+            }
         }
-        if (sub == 0) {
-            scores[cand] = topk_vals[i * kDflashSelectorTopK + cand] + dot;
-        }
-        __syncthreads();
 
         if (r == 0) {
             int best = 0;
@@ -1127,7 +1162,7 @@ void dflash_select_candidates(const float* topk_vals, const std::int32_t* topk_i
                               cudaStream_t stream, float* conf_out) {
     dflash_select_candidates_kernel<<<1, 256, 0, stream>>>(
         topk_vals, topk_ids, g_proj, pred_cb, succ_cb, anchor_dev, frontier_dev, seq_dev, config,
-        slots, drafts_out, dists_out, conf_out);
+        slots, drafts_out, dists_out, conf_out, dflash_parallel_sel() ? 1 : 0);
     CUDA_CHECK(cudaGetLastError());
 }
 

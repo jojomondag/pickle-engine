@@ -76,11 +76,15 @@ void lm_head_screen(const LmHeadProxy& p, const model::Fp8Weight& full, const __
                     std::int32_t rows, float* logits, LmScreenWs* ws, float delta, std::int32_t cap,
                     cudaStream_t s);
 
-// PICKLE_LM_SCREEN=<0|1>, default 1: the screened proxy lm_head for rows <= kLmScreenRows.
+// PICKLE_LM_SCREEN=<0|1>, default 0: the screened proxy lm_head for rows <= kLmScreenRows. It is
+// built at load only when enabled. Under SAMPLING it hurts real decode (iter12: real -45%, code 0/5):
+// the drafter and the verifier both land on the screen's degenerate argmax, so spec acceptance
+// collapses (46% -> 15% on the desktop) and the extra launches are pure cost. Greedy keeps winning on
+// it (svg 1275), so =1 restores the old behaviour. Default OFF = the wezgine-boost behaviour.
 inline bool lm_screen_enabled() {
     static const bool on = [] {
         const char* e = std::getenv("PICKLE_LM_SCREEN");
-        return (e == nullptr || e[0] == '\0') ? true : std::strtol(e, nullptr, 10) != 0;
+        return (e != nullptr && e[0] != '\0') ? std::strtol(e, nullptr, 10) != 0 : false;
     }();
     return on;
 }
