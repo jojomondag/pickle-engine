@@ -687,6 +687,11 @@ ModelWeights ModelWeights::load(const SafetensorsModel& model, cudaStream_t stre
     return w;
 }
 
+void ModelWeights::build_lm_head_proxy(cudaStream_t stream) {
+    kernels::lm_head_proxy_build(lm_head_, &lm_screen_proxy_, stream);
+    lm_screen_ws_ = kernels::make_lm_head_screen_workspace();
+}
+
 void ModelWeights::build_draft_head(const std::vector<std::int32_t>& vocab, cudaStream_t stream) {
     if (vocab.empty()) return;
     const std::int32_t rows   = static_cast<std::int32_t>(vocab.size());

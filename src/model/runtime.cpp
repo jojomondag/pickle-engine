@@ -111,6 +111,12 @@ ModelRuntime::ModelRuntime(const RuntimeOptions& options) : options_(options) {
                          has_dflash ? " + 512-token per-sequence supplement" : "");
         }
 
+        if (kernels::lm_screen_enabled() && !options_.dense_bf16) {
+            weights_.build_lm_head_proxy(stream_);
+            spdlog::info("Screened lm_head proxy: NVFP4 (~287 MiB), delta {:.2f}, cap {}",
+                         kernels::lm_screen_delta(), kernels::lm_screen_cap());
+        }
+
         const int32_t eos =
             config_.eos_token_ids.empty() ? dims::kEosToken : config_.eos_token_ids.front();
         ple_store_ = std::make_unique<io::PleStore>(sf, eos);

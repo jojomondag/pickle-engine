@@ -131,6 +131,15 @@ void Forward::final_mixer(const MixerWeights& w, const float* X, int32_t rows,
 
 void Forward::lm_head(const __nv_bfloat16* mix, int32_t rows, float* logits, cudaStream_t s) {
     if (rows > ctx_.ws->options.logit_rows) throw std::invalid_argument("lm_head: too many rows");
+    // Screened NVFP4 proxy head (PICKLE_LM_SCREEN): decode widths only; the proxy is built at
+    // load when the gate is on. Non-candidate columns keep proxy values; candidates are rescored
+    // exactly from the FP8 weights (kernels/head/screen.cu).
+    if (rows <= k::kLmScreenRows && ctx_.weights->lm_screen_proxy().codes != nullptr) {
+        k::lm_head_screen(ctx_.weights->lm_screen_proxy(), ctx_.weights->lm_head(), mix, rows,
+                          logits, const_cast<k::LmScreenWs*>(&ctx_.weights->lm_screen_ws()),
+                          k::lm_screen_delta(), k::lm_screen_cap(), s);
+        return;
+    }
     dense(mix, rows, ctx_.weights->lm_head(), k::linear_store_f32(logits), s);
 }
 
