@@ -6,10 +6,10 @@
  "longcode": 1084,
  "chat": 658,
  "prose": 602,
- "prefill": 19955,
- "real": 824.1,
- "real_chat": 705.7,
- "real_code": 835.0,
+ "prefill": 19981,
+ "real": 825.3,
+ "real_chat": 706.6,
+ "real_code": 836.0,
  "real_mixed": 982.9,
- "tag": "iter15-sel"
+ "tag": "iter18-lookup"
 }
