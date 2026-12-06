@@ -352,6 +352,13 @@ void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* 
             CUDA_CHECK(cudaMemcpy(owner.data(), st.kv.tier.owner, std::size_t(cache_pages) * 4,
                                   cudaMemcpyDeviceToHost));
             CUDA_CHECK(cudaMemcpy(pos.data(), io.positions, std::size_t(T) * 4, cudaMemcpyDeviceToHost));
+            std::int32_t cursor_v = 0;
+            CUDA_CHECK(cudaMemcpy(&cursor_v, st.kv.tier.cursor, 4, cudaMemcpyDeviceToHost));
+            std::vector<std::uint32_t> touched((std::size_t(cap_pages) + 31) / 32, 0);
+            CUDA_CHECK(cudaMemcpy(touched.data(), st.kv.tier.touched,
+                                  touched.size() * 4, cudaMemcpyDeviceToHost));
+            int touched_n = 0;
+            for (std::uint32_t w : touched) touched_n += __builtin_popcount(static_cast<int>(w));
             std::string bad;
             const std::int32_t hot = st.kv.tier.hot_pages;
             for (std::int32_t t = 0; t < T && bad.empty(); ++t) {
@@ -374,7 +381,8 @@ void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* 
                 }
             }
             if (!bad.empty())
-                std::fprintf(stderr, "[tier] cache %d layer %d: %s\n", cache, layer_idx, bad.c_str());
+                std::fprintf(stderr, "[tier] cache %d layer %d: %s (cursor=%d touched=%d)\n", cache,
+                             layer_idx, bad.c_str(), cursor_v, touched_n);
         }
     }
     if (prof_on) prof.mark(s, "qsa_attn");
