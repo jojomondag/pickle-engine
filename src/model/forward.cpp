@@ -520,7 +520,7 @@ void Forward::dflash_draft_block(const int32_t* anchor_dev, const int32_t* pos0_
                                  const int32_t* add_count_dev, const uint32_t* seq_dev,
                                  const k::SamplingConfig* sampling_cfg, int32_t* drafts_out,
                                  k::DraftDistribution* dists_out, bool use_draft_head,
-                                 cudaStream_t s) {
+                                 cudaStream_t s, float* conf_out) {
     if (!ctx_.dflash || !ctx_.dflash->loaded()) {
         throw std::logic_error("dflash_draft_block: DFlash2 is not loaded");
     }
@@ -617,7 +617,7 @@ void Forward::dflash_draft_block(const int32_t* anchor_dev, const int32_t* pos0_
     k::dflash_select_candidates(ws.dflash_topk_vals, ws.dflash_topk_ids, ws.dflash_g,
                                 df.selector().predecessor_codebook,
                                 df.selector().successor_codebook, anchor_dev, ws.dflash_frontier,
-                                seq_dev, sampling_cfg, S, drafts_out, dists_out, s);
+                                seq_dev, sampling_cfg, S, drafts_out, dists_out, s, conf_out);
 }
 
 }  // namespace qwengine::model

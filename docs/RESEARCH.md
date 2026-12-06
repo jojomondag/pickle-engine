@@ -274,3 +274,28 @@ benches: results/bench-iter13-fr4/fr8/fr8b.json):
 - Chat/prose are far over target (655/501, 591/413); svg/codegen are the misses. Keep 4.
 
 VERDICT: lever DONE, keep FuseRows=4; the gate stays for future A/Bs. Do not retest again.
+
+## Per-round draft confidence: the night's biggest decode win (2026-12-06, iteration 13)
+
+DFlash2's candidate selector already computes each slot's selected-token probability (the 16-way
+softmax's drawn token, or top-1 at T=1). Feeding those per-round confidences to the speculation
+controller as `a_i = clamp(mtp_accept_[i] * conf_i / conf_ema_[i], 0.02, 0.98)` (conf_ema = per-slot
+EMA alpha 0.05, warmup 4 rounds) and choosing the verify width from them gave, on aidator:
+
+- **real-settings decode 764 -> 824.5 tok/s (+8.0%)** (real_chat 647->706, real_code 781->835,
+  real_mixed 884->951) — the first lever to move the primary criterion beyond the <1% noise floor.
+- **svg 1210 -> 1266/1278 (99.1%), codegen 1023 -> 1033/1034 (MET)**, longcode +3.2%, chat/prose +1-2%.
+- QA 20/20, code 5/5; greedy output BIT-IDENTICAL (CLI parity: same 200 tokens in 59 rounds instead
+  of 66 — the widths change, the committed greedy sequence does not).
+- Gate PICKLE_ROUND_CONF (default on; =0 restores the running-average behaviour).
+
+Why it works: the running per-position averages adapt over dozens of rounds; the drafter's own
+confidence says THIS round's trailing drafts are weak. Narrowing then costs a cheaper step
+(kBlockStepShape: width 5 costs 0.865 of width 8) and the accepted/drafted ratio climbs
+(svg/codegen keep the full width only when confidences earn it). Lesson: the controller's missing
+signal was round-specific, not workload-level — per-round draft confidence is a lever the running
+estimates cannot express.
+
+Data path to remember: selector prob -> StepOutDev.draft_conf (rides the existing step_copy to mapped
+host) -> StepResult.draft_conf -> engine.cpp -> decide(..., block_conf). Six small edits, no new
+buffers, graph-safe.

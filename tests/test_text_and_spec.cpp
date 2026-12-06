@@ -8,6 +8,7 @@
 #include "text/output_session.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
@@ -81,6 +82,38 @@ void test_speculation_controller() {
     require(rounds_to_full <= 40, "high acceptance opens the full width again");
     require(block.decide(3, 0, 0.0f).k <= 3, "never more drafts than available");
     std::cout << "  speculation_controller ok\n";
+}
+
+// Per-round draft confidence (PICKLE_ROUND_CONF): flat confidences keep the width, unconfident
+// trailing drafts narrow it, and nullptr confidence is the old behaviour.
+void test_round_conf() {
+    setenv("PICKLE_ROUND_CONF", "1", 1);
+    engine::SpeculationController ctrl(engine::SpeculationMode::Auto, 7, 7);
+    require(ctrl.block_drafts(), "seven model drafts select the block-draft model");
+    const auto step_seconds = [](const engine::SpecDecision& c) {
+        return 0.0047 * engine::SpeculationController::kBlockStepShape
+                                     [static_cast<std::size_t>(c.width() - 1)];
+    };
+    std::array<float, 7> flat{};
+    flat.fill(0.7f);
+    for (int i = 0; i < 60; ++i) {  // warm the confidences with every draft accepted
+        const auto c = ctrl.decide(7, 0, 0.0f, 0, flat.data());
+        require(c.source == engine::SpecSource::Mtp && c.k >= 1, "a block draft is always verified");
+        ctrl.record_step(c.width(), step_seconds(c), 0.0);
+        ctrl.record_mtp_outcome(c.k, c.k);
+    }
+    const int full = ctrl.decide(7, 0, 0.0f, 0, flat.data()).k;
+    require(full >= 6, "flat confident drafts keep a wide width");
+    std::array<float, 7> tail = flat;
+    tail[4] = 0.05f;
+    tail[5] = 0.05f;
+    tail[6] = 0.05f;
+    const int narrow = ctrl.decide(7, 0, 0.0f, 0, tail.data()).k;
+    require(narrow < full, "unconfident trailing drafts narrow the width");
+    const int off = ctrl.decide(7, 0, 0.0f, 0, nullptr).k;
+    require(off >= 1 && off <= 7, "gate off (nullptr) still decides a valid width");
+    unsetenv("PICKLE_ROUND_CONF");
+    std::cout << "  round_conf ok\n";
 }
 
 // QWENGINE_TEST_TOKENIZER_DIR names a tokenizer-compat directory for the tests that need one.
@@ -444,6 +477,7 @@ int main() {
     std::cout << "[test_text_and_spec]\n";
     test_reasoning_effort_and_cli();
     test_speculation_controller();
+    test_round_conf();
     test_loop_guard_rules();
     test_loop_guard_session_if_present();
     test_qwen4_frontend_if_present();

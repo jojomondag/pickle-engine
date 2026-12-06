@@ -459,3 +459,48 @@ DONE - no more retests. The gate stays on main for future A/Bs.
 Durable finding -> docs/RESEARCH.md. Next: lever #4, per-round draft confidence -> verify width
 (branch iter12-round-conf): pick T per round from the drafter's per-position confidences; greedy output
 must stay bit-identical; gate PICKLE_ROUND_CONF.
+
+### Iteration 13, lever #4 (in progress): per-round draft confidence -> verify width
+Design (after reading speculation.h/.cpp, dflash.cu selector, step_graph.cpp, engine.cpp round loop):
+- DFlash2's selector (dflash_select_candidates) computes each slot's selected-token probability
+  (sampled: probs[best] of the 16-way softmax; greedy: hoist the softmax, conf = exp(best-max)/z).
+- Flow: kernel -> StepOutDev.draft_conf (device, rides the existing step_copy to mapped host) ->
+  StepResult.draft_conf -> engine.cpp -> controller->decide(..., block_conf).
+- Controller (PICKLE_ROUND_CONF=1, block mode only): per-position confidence EMA conf_ema_[i]
+  (alpha 0.05, warmup >= 4 rounds); per-round a_i = clamp(mtp_accept_[i] * conf_i / conf_ema_[i],
+  0.02, 0.98) — the running conditional-acceptance estimate scaled by this round's confidence
+  relative to its recent mean. expected_tokens() takes the override; the existing 4% full-margin
+  rule, shape and probes are unchanged. conf <= 0 or warmup -> old behaviour.
+- Greedy output bit-identical: gate off = identical by construction; gate on changes widths but the
+  greedy committed sequence is the target argmax chain regardless of width (check: CLI
+  --greedy --print-token-ids on aidator, gate off vs on, diff).
+
+### Iteration 13, lever #4 result: per-round draft confidence = the night's biggest win (KEPT)
+Implemented: selector writes each slot's selected-token probability (dflash.cu: sampled = probs[best],
+greedy = top-1 of the truncated T=1 softmax, tie-break identical to the old running-max loop);
+rides StepOutDev.draft_conf through the existing step_copy to the host; StepResult.draft_conf ->
+engine.cpp -> decide(..., block_conf). Controller: conf_ema_[i] (alpha 0.05, warmup 4 rounds),
+a_i = clamp(mtp_accept_[i] * conf_i / conf_ema_[i], 0.02, 0.98) fed to expected_tokens; the 4% full-
+margin rule, shape and probes unchanged. Default ON (PICKLE_ROUND_CONF=0 disables).
+Tests: test_text_and_spec round_conf PASS (flat conf keeps width, unconfident trailing narrows,
+nullptr = old behaviour); test_dflash2 extended: greedy match still exact, greedy conf == truncated
+top-1 prob, sampled conf in (0, 1]. Greedy parity on aidator: CLI --greedy --print-token-ids
+200-token prompt, gate off vs on = BIT-IDENTICAL ids + text, while rounds fell 66 -> 59 for the
+same 200 tokens (acceptance 133/307 -> 139/242 drafted).
+Bench (aidator, results/bench-iter13-rc-off.json vs -rc-on.json / -rc-on2.json default-on):
+| metric | off | on | on2 (default) |
+| QA / code | 20/5 | 20/5 | 20/5 |
+| svg | 1210 | 1267 | **1266** (target 1278, 99.1%) |
+| codegen | 1023 | 1033 | **1033** (target 1034 — MET) |
+| longcode | 1057 | 1091 | **1091** |
+| chat | 645 | 650 | **650** |
+| prose | 582 | 593 | **593** |
+| prefill | 20136 | 20123 | 20120 |
+| **real** | 763.9 | **824.5** | **824.5** (+8.0%) |
+| real_chat/code/mixed | 647/780/884 | 706/835/950 | 706/835/951 |
+Keep rule: real +8.0% (noise floor <1%) and NO greedy metric worse (all up or flat). KEPT, merged
+to main, best-aidator.json updated (tag iter13-roundconf). Mechanism: the drafter's own per-slot
+confidence says when the trailing drafts are weak; verifying fewer tokens then costs a cheaper step
+and the accepted/drafted ratio climbs (svg/codegen keep full width only when the confidences earn it).
+Durable finding -> docs/RESEARCH.md. Next: lever #5, exact faster block scorer at depth (second
+track, bit-exact, QW_SEL_DUMP parity at pos 60K/250K/500K).

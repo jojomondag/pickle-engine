@@ -26,6 +26,7 @@ struct StepResult {
   int32_t mtp_drafts[kStepMaxTokens] = {};
   int32_t mtp_count = 0;  // valid drafts; zero when drafting would exceed the context
   float target_gap[kStepMaxTokens] = {};  // populated only with logit diagnostics enabled
+  float draft_conf[kStepMaxTokens] = {};  // DFlash2: selected-token prob per draft slot (0 = none)
   double seconds = 0;    // launch -> outputs available
   [[nodiscard]] std::span<const int32_t> tokens() const { return {licensed, std::size_t(count)}; }
 };

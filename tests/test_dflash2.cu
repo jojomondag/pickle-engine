@@ -286,6 +286,7 @@ void test_selector() {
 
     // CPU greedy reference
     std::vector<int32_t> ref_drafts(slots);
+    std::vector<float> scores_ref(slots * K);
     int32_t pred = anchor;
     for (int i = 0; i < slots; ++i) {
         int best     = 0;
@@ -297,6 +298,7 @@ void test_selector() {
                        double(to_f32(succ_cb[cids[i * K + c] * R + r]));
             }
             const double sc = double(vals[i * K + c]) + dot;
+            scores_ref[size_t(i * K + c)] = float(sc);
             if (sc > bests) {
                 bests = sc;
                 best  = c;
@@ -310,7 +312,8 @@ void test_selector() {
     cfg.temperature = 0.0f;
     DeviceBuffer dv(vals.size() * 4), dc(cids.size() * 4), dg(g.size() * 4),
         dp(pred_cb.size() * 2), ds(succ_cb.size() * 2), da(4), df(4), dseq(4),
-        dcfg(sizeof(cfg)), dout(slots * 4), ddist(slots * sizeof(DraftDistribution));
+        dcfg(sizeof(cfg)), dout(slots * 4), ddist(slots * sizeof(DraftDistribution)),
+        dconf(slots * 4);
     CUDA_CHECK(cudaMemcpy(dv.p, vals.data(), dv.bytes, cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(dc.p, cids.data(), dc.bytes, cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(dg.p, g.data(), dg.bytes, cudaMemcpyHostToDevice));
@@ -327,7 +330,7 @@ void test_selector() {
         static_cast<const __nv_bfloat16*>(ds.p), static_cast<const int32_t*>(da.p),
         static_cast<const int32_t*>(df.p), static_cast<const uint32_t*>(dseq.p),
         static_cast<const SamplingConfig*>(dcfg.p), slots, static_cast<int32_t*>(dout.p),
-        static_cast<DraftDistribution*>(ddist.p), nullptr);
+        static_cast<DraftDistribution*>(ddist.p), nullptr, static_cast<float*>(dconf.p));
     CUDA_CHECK(cudaDeviceSynchronize());
 
     std::vector<int32_t> got(slots);
@@ -340,6 +343,43 @@ void test_selector() {
         }
     }
     std::printf("PASS dflash_select_candidates (exact greedy match)\n");
+
+    // The confidence output: greedy conf = top-1 prob of the truncated softmax at T=1.
+    std::vector<float> conf(slots);
+    CUDA_CHECK(cudaMemcpy(conf.data(), dconf.p, dconf.bytes, cudaMemcpyDeviceToHost));
+    for (int i = 0; i < slots; ++i) {
+        float max_s = -1e300f;
+        for (int c = 0; c < K; ++c) max_s = std::max(max_s, scores_ref[i * K + c]);
+        double z = 0.0;
+        for (int c = 0; c < K; ++c) z += std::exp(double(scores_ref[i * K + c]) - double(max_s));
+        const float ref_c = float(1.0 / z);
+        if (std::fabs(conf[i] - ref_c) > 2e-3f) {
+            std::fprintf(stderr, "FAIL selector conf slot %d: got %.6f ref %.6f\n", i, conf[i],
+                         ref_c);
+            std::exit(1);
+        }
+    }
+    std::printf("PASS dflash_select_candidates (greedy conf = truncated top-1 prob)\n");
+
+    // Sampled: the confidence is the drawn token's probability, in (0, 1].
+    cfg.temperature = 0.7f;
+    CUDA_CHECK(cudaMemcpy(dcfg.p, &cfg, sizeof(cfg), cudaMemcpyHostToDevice));
+    dflash_select_candidates(
+        static_cast<const float*>(dv.p), static_cast<const int32_t*>(dc.p),
+        static_cast<const float*>(dg.p), static_cast<const __nv_bfloat16*>(dp.p),
+        static_cast<const __nv_bfloat16*>(ds.p), static_cast<const int32_t*>(da.p),
+        static_cast<const int32_t*>(df.p), static_cast<const uint32_t*>(dseq.p),
+        static_cast<const SamplingConfig*>(dcfg.p), slots, static_cast<int32_t*>(dout.p),
+        static_cast<DraftDistribution*>(ddist.p), nullptr, static_cast<float*>(dconf.p));
+    CUDA_CHECK(cudaDeviceSynchronize());
+    CUDA_CHECK(cudaMemcpy(conf.data(), dconf.p, dconf.bytes, cudaMemcpyDeviceToHost));
+    for (int i = 0; i < slots; ++i) {
+        if (!(conf[i] > 0.0f && conf[i] <= 1.0f)) {
+            std::fprintf(stderr, "FAIL sampled conf slot %d: %.6f not in (0, 1]\n", i, conf[i]);
+            std::exit(1);
+        }
+    }
+    std::printf("PASS dflash_select_candidates (sampled conf in (0, 1])\n");
 }
 
 void test_supplement_merge() {

@@ -144,6 +144,12 @@ class SpeculationController {
   static constexpr int kProbeInterval = 32;      // least decisions between probes
   static constexpr int kMaxProbeInterval = 128;
   static constexpr double kProbeBudget = 0.004;  // share of throughput probes may cost
+  // Per-round draft confidence (PICKLE_ROUND_CONF): conf_ema_[i] is the EMA of slot i's
+  // selected-token probability; a position's acceptance estimate is scaled by
+  // conf_i / conf_ema_i once it has been seen kConfWarmup times.
+  static constexpr double kConfEmaAlpha = 0.05;
+  static constexpr int kConfWarmup = 4;
+  static constexpr double kConfFloor = 0.02, kConfCeil = 0.98;
 
   explicit SpeculationController(SpeculationMode mode, int max_mtp = kMaxMtpDrafts,
                                  int max_lookup = kMaxLookupDrafts);
@@ -152,8 +158,12 @@ class SpeculationController {
   // sources can supply now; `lookup_token_prob` is PromptLookup's per-token probability
   // (exp(log_probability())), or ≤ 0 / NaN to use the window EMA of `lookup_window` (8, 4, 2;
   // 0 = unknown). Pinned modes only consider their own source (None → always plain decode).
+  // `block_conf` (on by default for block drafts; PICKLE_ROUND_CONF=0 disables): this round's
+  // per-slot draft confidence (selected-token probability, slot i = block_conf[i]); scales each
+  // position's conditional-acceptance estimate by conf_i / conf_ema_i. nullptr or conf ≤ 0 → old
+  // behaviour.
   SpecDecision decide(int mtp_drafts_available, int lookup_drafts_available, float lookup_token_prob,
-                      int lookup_window = 0);
+                      int lookup_window = 0, const float* block_conf = nullptr);
 
   // Measured wall time of one verify/decode step of width T (1..9) and the time its CPU expert
   // tier worked (summed over the layers).
@@ -186,8 +196,10 @@ class SpeculationController {
  private:
   static int window_index(int window);
   double lookup_prob(float token_prob, int window) const;
-  // Expected committed tokens of `k` drafts from `source` (lookup at per-token probability p).
-  double expected_tokens(SpecSource source, int k, double p) const;
+  // Expected committed tokens of `k` drafts from `source` (lookup at per-token probability p);
+  // `a_override` replaces the per-position acceptance estimates (per-round confidence).
+  double expected_tokens(SpecSource source, int k, double p,
+                         const double* a_override = nullptr) const;
   // MTP positions past `offered` were not offered this round: their weights decay.
   void age_mtp(int offered);
 
@@ -211,6 +223,9 @@ class SpeculationController {
   std::array<double, kLookupWindows.size()> lookup_accept_{0.8, 0.8, 0.8};
   std::array<SpecSourceStats, 3> stats_{};
   int forced_k_ = -1;  // PICKLE_SPEC_K: always offer this many model drafts (measurements only)
+  bool round_conf_ = true;   // PICKLE_ROUND_CONF=0 disables: per-round draft confidence in the width
+  std::array<double, kMaxModelDrafts> conf_ema_{};
+  std::array<uint32_t, kMaxModelDrafts> conf_seen_{};
   int since_probe_ = 0;
   bool probe_wider_ = false;  // the direction the next probe tries first
   uint64_t probes_ = 0;

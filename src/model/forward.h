@@ -97,11 +97,12 @@ public:
                                     const int32_t* valid_count_dev, int32_t pos0_host,
                                     cudaStream_t s);
     // DFlash2 5-layer block-diffusion draft + candidate selector (writes 7 drafts + distributions).
+    // `conf_out` (optional) gets the per-slot selected-token probability (draft confidence).
     void dflash_draft_block(const int32_t* anchor_dev, const int32_t* pos0_dev,
                             const int32_t* add_count_dev, const uint32_t* seq_dev,
                             const kernels::SamplingConfig* sampling_cfg, int32_t* drafts_out,
                             kernels::DraftDistribution* dists_out, bool use_draft_head,
-                            cudaStream_t s);
+                            cudaStream_t s, float* conf_out = nullptr);
 
     // Background branch (verify GDN/PLE folds overlapped with MTP drafts).
     cudaStream_t fork_background(cudaStream_t s);

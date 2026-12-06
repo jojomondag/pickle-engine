@@ -266,7 +266,7 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
             fwd.dflash_draft_block(&out_dev_->anchor, &in_dev_->positions[0],
                                    &out_dev_->licensed_count, &in_dev_->seq, config_dev_,
                                    out_dev_->mtp_drafts, dists_->next,
-                                   rt_.options().dflash_use_draft_head, s);
+                                   rt_.options().dflash_use_draft_head, s, out_dev_->draft_conf);
         }
     } else if (draft && mtp_) {
         enqueue_mtp(T, ws.X, s, transition_done);
@@ -286,6 +286,7 @@ StepResult StepRunner::finish(double seconds, bool draft) {
     const int32_t max_d = dflash_ ? k::kDflashDraftSlots : kMtpDrafts;
     r.mtp_count         = draft ? max_d : 0;
     if (draft) std::memcpy(r.mtp_drafts, out_host_->mtp_drafts, sizeof(int32_t) * std::size_t(max_d));
+    if (draft) std::memcpy(r.draft_conf, out_host_->draft_conf, sizeof(float) * std::size_t(max_d));
     if (logit_diagnostics_) {
         std::memcpy(r.target_gap, out_host_->target_gap, sizeof(float) * std::size_t(r.count));
     }
@@ -325,7 +326,7 @@ StepResult StepRunner::first_token(int32_t length) {
         rt_.sync_dflash_supplement(s);
         fwd.dflash_draft_block(&out_dev_->anchor, &in_dev_->length, nullptr, &in_dev_->seq,
                                config_dev_, out_dev_->mtp_drafts, dists_->next,
-                               rt_.options().dflash_use_draft_head, s);
+                               rt_.options().dflash_use_draft_head, s, out_dev_->draft_conf);
     } else if (draft_mtp) {
         CUDA_CHECK(cudaMemcpyAsync(x_ar_, x_last, sizeof(float) * dims::kStreamHidden,
                                    cudaMemcpyDeviceToDevice, s));

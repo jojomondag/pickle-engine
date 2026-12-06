@@ -642,6 +642,8 @@ void Engine::Impl::process(RequestState& rq) {
         seq_.push_back(anchor);
         std::array<std::int32_t, model::kStepMaxTokens> mtp_drafts{};
         std::copy(std::begin(step.mtp_drafts), std::end(step.mtp_drafts), mtp_drafts.begin());
+        std::array<float, model::kStepMaxTokens> block_conf{};
+        std::copy(std::begin(step.draft_conf), std::end(step.draft_conf), block_conf.begin());
         int mtp_available = step.mtp_count;
         decision          = feed(std::span<const TokenId>(&anchor, 1));
         if (!snapshot_before_first_token) {
@@ -747,7 +749,8 @@ void Engine::Impl::process(RequestState& rq) {
                 if (look_n > 0) look_p = std::exp(lookup_.log_probability());
             }
             const engine::SpecDecision choice = controller_->decide(
-                until_stop(mtp_drafts.data(), std::min(mtp_available, kmax)), look_n, look_p);
+                until_stop(mtp_drafts.data(), std::min(mtp_available, kmax)), look_n, look_p,
+                /*lookup_window=*/0, mtp_available > 0 ? block_conf.data() : nullptr);
             record_timed();
             std::span<const std::int32_t> drafts;
             if (choice.source == engine::SpecSource::Mtp) {
@@ -809,6 +812,7 @@ void Engine::Impl::process(RequestState& rq) {
             seq_.insert(seq_.end(), licensed.begin(), licensed.end());
             anchor = licensed.back();
             std::copy(std::begin(r.mtp_drafts), std::end(r.mtp_drafts), mtp_drafts.begin());
+            std::copy(std::begin(r.draft_conf), std::end(r.draft_conf), block_conf.begin());
             mtp_available = r.mtp_count;
             decision      = feed(licensed);
             if (local_.decode_steps % 32 == 0) publish_stats();

@@ -57,6 +57,10 @@ SpeculationController::SpeculationController(SpeculationMode mode, int max_mtp, 
   if (const char* forced = std::getenv("PICKLE_SPEC_K"); forced && *forced) {
     forced_k_ = std::clamp(std::atoi(forced), 0, kMaxModelDrafts);
   }
+  // Per-round draft confidence (default on for block drafts; PICKLE_ROUND_CONF=0 disables).
+  if (const char* rc = std::getenv("PICKLE_ROUND_CONF"); rc && std::atoi(rc) == 0) {
+    round_conf_ = false;
+  }
 }
 
 int SpeculationController::window_index(int window) {
@@ -81,10 +85,14 @@ double SpeculationController::step_latency(int T) const {
   return base_ * (1.0 + token_share_ * t) + cpu_delay_ * cpu_token_ * t;
 }
 
-double SpeculationController::expected_tokens(SpecSource source, int k, double p) const {
+double SpeculationController::expected_tokens(SpecSource source, int k, double p,
+                                              const double* a_override) const {
   double tokens = 1.0, run = 1.0;
   if (source == SpecSource::Mtp) {
-    for (int i = 0; i < std::clamp(k, 0, max_mtp_); ++i) tokens += (run *= mtp_accept_[size_t(i)]);
+    for (int i = 0; i < std::clamp(k, 0, max_mtp_); ++i) {
+      const double a = (a_override != nullptr) ? a_override[size_t(i)] : mtp_accept_[size_t(i)];
+      tokens += (run *= a);
+    }
   } else if (source == SpecSource::Lookup) {
     for (int i = 0; i < std::clamp(k, 0, kMaxLookupDrafts); ++i) tokens += (run *= p);
   }
@@ -99,15 +107,40 @@ double SpeculationController::expected_value(SpecSource source, int k, double lo
 }
 
 SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_drafts_available,
-                                           float lookup_token_prob, int lookup_window) {
+                                           float lookup_token_prob, int lookup_window,
+                                           const float* block_conf) {
   const bool use_mtp = mode_ == SpeculationMode::Auto || mode_ == SpeculationMode::Mtp ||
                        mode_ == SpeculationMode::DFlash;
   const bool use_lookup = mode_ == SpeculationMode::Auto || mode_ == SpeculationMode::Lookup;
   const int kmtp = use_mtp ? std::clamp(mtp_drafts_available, 0, max_mtp_) : 0;
   const int klook = use_lookup ? std::clamp(lookup_drafts_available, 0, max_lookup_) : 0;
   const double p = lookup_prob(lookup_token_prob, lookup_window);
+  // Per-round draft confidence (PICKLE_ROUND_CONF, block drafts): scale each position's running
+  // conditional-acceptance estimate by this round's selected-token probability relative to its
+  // recent mean. The EMA learns first (kConfWarmup rounds) and moves with kConfEmaAlpha; a slot
+  // without a confidence (≤ 0) or still warming keeps its running estimate.
+  double round_a[kMaxModelDrafts];
+  const bool use_round_conf = block_drafts_ && round_conf_ && block_conf != nullptr;
+  for (int i = 0; i < kMaxModelDrafts; ++i) round_a[size_t(i)] = mtp_accept_[size_t(i)];
+  if (use_round_conf) {
+    for (int i = 0; i < kMaxModelDrafts; ++i) {
+      const float c = block_conf[size_t(i)];
+      if (!(c > 0.0f)) continue;
+      const double ema = conf_ema_[size_t(i)];
+      if (conf_seen_[size_t(i)] >= kConfWarmup && ema > 1e-6) {
+        round_a[size_t(i)] = std::clamp(mtp_accept_[size_t(i)] * double(c) / ema,
+                                        kConfFloor, kConfCeil);
+      }
+      conf_ema_[size_t(i)] =
+          conf_seen_[size_t(i)] == 0 ? double(c)
+                                     : ema + kConfEmaAlpha * (double(c) - ema);
+      ++conf_seen_[size_t(i)];
+    }
+  }
   const auto value = [&](SpecSource source, int k) {
-    return expected_tokens(source, k, p) / step_latency(1 + k);
+    return expected_tokens(source, k, p,
+                           (source == SpecSource::Mtp && use_round_conf) ? round_a : nullptr) /
+           step_latency(1 + k);
   };
 
   if (forced_k_ >= 0) {
