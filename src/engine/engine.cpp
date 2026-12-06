@@ -573,13 +573,28 @@ void Engine::Impl::process(RequestState& rq) {
                     const std::string old_body = body_of(old_text);
                     const std::string new_body = body_of(new_text);
                     const auto trimmed = [](std::string s) { return trim_copy(std::move(s)); };
-                    bool same_text            = trimmed(old_body) == trimmed(new_body);
+                    // The old region runs to the end of the sequence, so it carries the committed
+                    // turn terminator (the "<|im_end|>" the model generated as the stop token);
+                    // the new region ends at answer_end_token, before the message's "<|im_end|>".
+                    // Strip it from the old side before comparing.
+                    constexpr std::string_view kImEnd = "<|im_end|>";
+                    const auto strip_im_end = [kImEnd](std::string& s) {
+                        while (s.size() >= kImEnd.size() &&
+                               s.compare(s.size() - kImEnd.size(), kImEnd.size(), kImEnd) == 0)
+                            s.erase(s.size() - kImEnd.size());
+                    };
+                    std::string old_cmp = trimmed(old_body);
+                    std::string new_cmp = trimmed(new_body);
+                    strip_im_end(old_cmp);
+                    bool same_text      = old_cmp == new_cmp;
                     std::size_t reasoning_len = 0;
                     if (!same_text) {
                         const std::size_t close = old_body.find("</think>");
                         if (close != std::string::npos) {
                             reasoning_len = close;
-                            same_text     = trimmed(old_body.substr(close)) == trimmed(new_body);
+                            old_cmp       = trimmed(old_body.substr(close));
+                            strip_im_end(old_cmp);
+                            same_text     = old_cmp == new_cmp;
                         }
                     }
                     const std::int32_t at =
@@ -599,9 +614,27 @@ void Engine::Impl::process(RequestState& rq) {
                                      reasoning_len > 0 ? " (the client dropped the reasoning)"
                                                         : " (the answer re-tokenised differently)");
                     } else if (!same_text) {
-                        spdlog::debug("splice resume skipped: the answer text differs\n  old: {:.80}\n "
-                                      " new: {:.80}",
-                                      old_text, new_text);
+                        std::string tail;
+                        for (std::size_t k = old_answer.size() > 4 ? old_answer.size() - 4 : 0;
+                             k < old_answer.size(); ++k)
+                            tail += frontend.decode(std::span<const std::int32_t>(
+                                        old_answer.data() + k, 1),
+                                        false) + "+";
+                        spdlog::debug("old_answer tail tokens: {} ({} tokens)", tail,
+                                      old_answer.size());
+                        std::size_t d = 0;
+                        while (d < std::min(old_cmp.size(), new_cmp.size()) &&
+                               old_cmp[d] == new_cmp[d])
+                            ++d;
+                        const auto ctx = [](const std::string& s, std::size_t k) {
+                            const std::size_t lo = k > 20 ? k - 20 : 0;
+                            return s.substr(lo, 60);
+                        };
+                        spdlog::debug("splice resume skipped: the answer text differs at {} "
+                                      "(old {} chars, new {} chars)\n  old: [{:.60}]\n  "
+                                      "new: [{:.60}]",
+                                      d, old_cmp.size(), new_cmp.size(), ctx(old_cmp, d),
+                                      ctx(new_cmp, d));
                     }
                 }
             }
@@ -627,22 +660,36 @@ void Engine::Impl::process(RequestState& rq) {
         sessions_->clear();
         throw;
     }
-    if (!spliced.empty()) {
+    const bool do_splice = !spliced.empty();
+    if (do_splice) {
         seq_ = std::move(spliced);
     } else {
         seq_.assign(prompt.begin(), prompt.end());
     }
+    // Client-facing reuse count, in prompt space. Unspliced, `reused` already counts prompt
+    // tokens. Spliced, `reused` is a position of the OLD sequence (the generation end, past the
+    // answer the client re-sent); the new prompt is covered by the restored state only up to
+    // splice_boundary (the prefix plus the canonical answer region), the rest is re-prefilled.
+    const std::size_t cached_prompt =
+        do_splice ? splice_boundary : static_cast<std::size_t>(reused);
+    // The device position runs ahead of the prompt index by this much after a splice (the old
+    // sequence's answer region is longer than the re-sent one); progress is reported in prompt
+    // space, so it subtracts the offset back out.
+    const std::int32_t progress_offset =
+        do_splice
+            ? static_cast<std::int32_t>(reused) - static_cast<std::int32_t>(splice_boundary)
+            : 0;
     const std::size_t prefill_offset =
-        spliced.empty() ? static_cast<std::size_t>(reused) : splice_boundary;
+        do_splice ? splice_boundary : static_cast<std::size_t>(reused);
     last_prompt_len_            = prompt.size();
-    result.reused_prompt_tokens = static_cast<std::uint32_t>(reused);
+    result.reused_prompt_tokens = static_cast<std::uint32_t>(cached_prompt);
     ++local_.requests;
-    local_.reused_prompt_tokens += static_cast<std::uint64_t>(reused);
+    local_.reused_prompt_tokens += static_cast<std::uint64_t>(cached_prompt);
 
     if (rq.streaming()) {
         Event start;
         start.kind  = Event::Kind::Start;
-        start.start = GenerationStart{rq.summary, static_cast<std::uint32_t>(reused)};
+        start.start = GenerationStart{rq.summary, static_cast<std::uint32_t>(cached_prompt)};
         rq.push(std::move(start));
     }
     const auto push_progress = [&](std::int32_t position) {
@@ -650,12 +697,12 @@ void Engine::Impl::process(RequestState& rq) {
         Event e;
         e.kind     = Event::Kind::Progress;
         e.progress = PromptProgress{static_cast<std::uint32_t>(n),
-                                    static_cast<std::uint32_t>(reused),
-                                    static_cast<std::uint32_t>(position),
+                                    static_cast<std::uint32_t>(cached_prompt),
+                                    position - progress_offset,
                                     ns_between(t_begin, Clock::now())};
         rq.push(std::move(e));
     };
-    push_progress(reused);
+    push_progress(static_cast<std::int32_t>(cached_prompt));
 
     std::vector<TokenId> generated;
     const auto publish = [&](text::PublishedOutput output) {

@@ -29,7 +29,11 @@ std::size_t common_prefix(std::span<const std::int32_t> a,
 std::optional<std::size_t> select_snapshot(std::span<const std::int32_t> positions,
                                            std::size_t lcp, std::size_t prompt_len) {
     if (lcp == 0 || prompt_len == 0) return std::nullopt;
-    const std::size_t limit = std::min(lcp - 1, prompt_len - 1);
+    // A snapshot at position p holds the state of tokens [0..p): the next token is written at
+    // p. It is therefore reusable whenever p <= lcp (the prompt's first lcp tokens match the
+    // sequence) and p <= prompt_len - 1 (at least one prompt token stays to prefill; the
+    // first-token pass needs a prompt to run on).
+    const std::size_t limit = std::min(lcp, prompt_len - 1);
     std::optional<std::size_t> best;
     for (std::size_t i = 0; i < positions.size(); ++i) {
         const std::int32_t p = positions[i];

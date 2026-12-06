@@ -263,7 +263,11 @@ std::string OpenAIChatStream::start() {
 void OpenAIChatStream::note_start(const qwengine::GenerationStart& start) {
     if (!started_ || admitted_ || finished_ ||
         start.reused_prompt_tokens > start.prompt.prompt_tokens) {
-        throw std::logic_error("invalid OpenAI Chat generation-start state");
+        throw std::logic_error("invalid OpenAI Chat generation-start state (started=" +
+                               std::to_string(started_) + " admitted=" + std::to_string(admitted_) +
+                               " finished=" + std::to_string(finished_) + " reused=" +
+                               std::to_string(start.reused_prompt_tokens) + " prompt=" +
+                               std::to_string(start.prompt.prompt_tokens) + ")");
     }
     admitted_      = true;
     prompt_tokens_ = start.prompt.prompt_tokens;

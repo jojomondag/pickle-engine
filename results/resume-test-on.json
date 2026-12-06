@@ -6,42 +6,59 @@
   "prompt_tokens": 3554,
   "cached": 0
  },
- "turn2_echo": {
+ "turn2_no_reasoning": {
   "text": "Entry 00043: station **S-01**, temperature **16.0**, recorded at 19:30.",
   "reasoning": "Entry 00043: station S-01 measured temperature 16.0 at 19:30.",
-  "ttft": 0.054,
-  "prompt_tokens": 4279,
-  "cached": 4260
+  "ttft": 0.211,
+  "prompt_tokens": 3930,
+  "cached": 0
  },
- "turn2_edited": {
+ "turn2_echo": {
+  "text": "Entry 00044: station **S-02**, temperature **16.5** (recorded at 20:30).",
+  "reasoning": "Entry 00044: station S-02 measured temperature 16.5 at 20:30.",
+  "ttft": 0.253,
+  "prompt_tokens": 4279,
+  "cached": 0
+ },
+ "turnX": {
   "text": "",
-  "reasoning": "The user asked me to list entries 00040 through 00055, one per line: entry number, station, value. Then say which measured the highest temperature. But my previous turn said \"I have read the log. Ask me about any entry...\" \u2014 that was a bit odd, but now they ask \"And entry 00044?\"\n\nHmm, actually the previous assistant turn didn't do the listing. Now the user asks about entry 00044. I should answer entry 00044, and probably also complete the original task (the listing) since it was requested. Let me be helpful: give entry 00044, and also provide the full listing 00040\u201300055 with the highest.\n\nLet me extract entries 00040\u201300055:\n\n00040: S-05, ",
-  "ttft": 0.437,
-  "prompt_tokens": 3593,
+  "reasoning": "The user asks: \"How many entries does the log have?\" The log has entries 00000 through 00119, so 120 entries.\n\nBut there's also the earlier instruction: \"List entries 00040 through 00055, one per line: the entry number, the station and the value. Then say which of them measured the highest temperature.\"\n\nHmm, the user's message includes the field log with",
+  "ttft": 0.279,
+  "prompt_tokens": 3567,
   "cached": 0
  },
  "turn2_cold": {
   "text": "Entry 00043: station **S-01**, temperature **16.0**, recorded at 19:30.",
   "reasoning": "Entry 00043: station S-01 measured temperature 16.0 at 19:30.",
-  "ttft": 0.063,
-  "prompt_tokens": 4279,
-  "cached": 4260
+  "ttft": 0.211,
+  "prompt_tokens": 3930,
+  "cached": 0
  },
  "checks": [
   {
-   "check": "turn2 no mismatch (the answer re-tokenises exactly; the normal path resumes)",
-   "pass": true,
-   "detail": "cached 4260 of 4279"
+   "check": "the dropped-reasoning turn splices",
+   "pass": false,
+   "detail": "0 splices in the log"
   },
   {
-   "check": "edited answer re-prefills (no splice for it)",
-   "pass": true,
-   "detail": "edited cached 0 vs echo cached 4260"
+   "check": "the no-reasoning turn reuses the generation end",
+   "pass": false,
+   "detail": "cached 0 of 3930"
   },
   {
-   "check": "turn2 answer agrees with the cold reference",
+   "check": "the echo turn reuses the generation end",
+   "pass": false,
+   "detail": "cached 0 of 4279"
+  },
+  {
+   "check": "the cold reference really re-prefills",
    "pass": true,
-   "detail": ""
+   "detail": "cached 0 of 3930"
+  },
+  {
+   "check": "the spliced turn agrees with the cold re-prefill",
+   "pass": true,
+   "detail": "identical"
   },
   {
    "check": "no errors",
@@ -49,5 +66,5 @@
    "detail": ""
   }
  ],
- "pass": true
+ "pass": false
 }

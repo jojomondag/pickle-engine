@@ -41,6 +41,9 @@ int main(int argc, char** argv) {
         return 0;
     }
     const auto logger = qwengine::serve::make_logger("qwengine-serve", options.log_level);
+    // The engine logs through the default logger (conversation cache, session reuse, splice
+    // checks): route it to the same sink and level, or --log-level debug shows nothing of it.
+    spdlog::set_default_logger(logger);
 
     try {
         qwengine::serve::HttpServer server(options, logger);
