@@ -392,6 +392,10 @@ void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* 
         k::qsa_ram_gather(st.kv, ws.selected, ws.counts, io.positions, T, s);
         static const bool tier_dbg = std::getenv("PICKLE_TIER_RES") != nullptr;
         if (tier_dbg) {
+            cudaStreamCaptureStatus cap = cudaStreamCaptureStatusNone;
+            CUDA_CHECK(cudaStreamIsCapturing(s, &cap));  // captured graphs: the kernels do not run yet
+            if (cap != cudaStreamCaptureStatusNone) { /* skip the host dump while capturing */ }
+            else {
             CUDA_CHECK(cudaStreamSynchronize(s));
             const std::int32_t cap_pages = st.kv.tier.cap_pages;
             static thread_local std::vector<std::int32_t> counts;
@@ -444,6 +448,7 @@ void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* 
             if (!bad.empty())
                 std::fprintf(stderr, "[tier] cache %d layer %d: %s (cursor=%d touched=%d)\n", cache,
                              layer_idx, bad.c_str(), cursor_v, touched_n);
+            }  // end: skip the host dump while the stream is capturing
         }
     }
     if (prof_on) prof.mark(s, "qsa_attn");
