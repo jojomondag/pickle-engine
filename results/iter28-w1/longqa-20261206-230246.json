@@ -1,0 +1,107 @@
+{
+ "ctx": 524288,
+ "target_tokens": 400000,
+ "chars": 1835992,
+ "probe": {},
+ "results": [
+  {
+   "tier": "ON",
+   "ctx": 524288,
+   "facts": [
+    {
+     "label": "fact 1",
+     "hit": true,
+     "answer": "Mimsy",
+     "ttft": 20.286170959472656,
+     "decode_tps": 257.5368812129163,
+     "prompt_tokens": 400167,
+     "cache_n": 0,
+     "completion_tokens": 4
+    },
+    {
+     "label": "fact 2",
+     "hit": true,
+     "answer": "7381",
+     "ttft": 2.394826889038086,
+     "decode_tps": 160.96350435834444,
+     "prompt_tokens": 400166,
+     "cache_n": 393216,
+     "completion_tokens": 5
+    },
+    {
+     "label": "fact 3",
+     "hit": false,
+     "answer": "**!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+     "ttft": 0.7297756671905518,
+     "decode_tps": 931.335378351796,
+     "prompt_tokens": 400165,
+     "cache_n": 393216,
+     "completion_tokens": 32
+    },
+    {
+     "label": "fact 4",
+     "hit": false,
+     "answer": "Van!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+     "ttft": 0.7180182933807373,
+     "decode_tps": 945.9983074316533,
+     "prompt_tokens": 400165,
+     "cache_n": 393216,
+     "completion_tokens": 32
+    },
+    {
+     "label": "fact 5",
+     "hit": false,
+     "answer": "**!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+     "ttft": 0.721163272857666,
+     "decode_tps": 914.913972640527,
+     "prompt_tokens": 400166,
+     "cache_n": 393216,
+     "completion_tokens": 32
+    },
+    {
+     "label": "mid",
+     "hit": false,
+     "answer": "**!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+     "ttft": 0.7185373306274414,
+     "decode_tps": 931.7169945733016,
+     "prompt_tokens": 400169,
+     "cache_n": 393216,
+     "completion_tokens": 32
+    },
+    {
+     "label": "tail",
+     "hit": false,
+     "answer": "**!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+     "ttft": 0.7190804481506348,
+     "decode_tps": 942.1861616171964,
+     "prompt_tokens": 400170,
+     "cache_n": 393216,
+     "completion_tokens": 32
+    }
+   ],
+   "error": null,
+   "ratio": 0.21781818181818183,
+   "probes": [
+    [
+     4405,
+     983
+    ],
+    [
+     48405,
+     10567
+    ]
+   ],
+   "chars": 1835992,
+   "prompt_tokens": 400170,
+   "early_hits": 2,
+   "mid_hit": false,
+   "tail_hit": false,
+   "ttft": 20.286170959472656,
+   "ttft_warm": 1.0002336502075195,
+   "decode_tps": 726.3787428836765,
+   "log_path": "/home/jojomondag/Work/pickle-engine-w1/bench/../results/longqa-on-ctx524288.log",
+   "prefill_tps": 19818.096275752774,
+   "prefill_s": 20.192
+  }
+ ]
+}

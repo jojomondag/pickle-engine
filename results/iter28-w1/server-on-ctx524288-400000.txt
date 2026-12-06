@@ -1,0 +1,56 @@
+2026-12-06 23:11:38.857 info [qwengine-serve] loaded Qwen4-35B-A3B in 3.52s: dense 2.20 GiB, experts 16.88 GiB, mtp 0.00 GiB, embed 0.95 GiB (vram)
+2026-12-06 23:11:39.339 info [qwengine-serve] Vision encoder loaded (333 tensors, 851.8 MiB BF16) in 0.47 s
+2026-12-06 23:11:39.513 info [qwengine-serve] loaded DFlash2 (Qwen4-35B-A3B-Dflash2) in 0.14s: 498.9 MiB VRAM (fp8 255.2 + bf16 243.7), taps=[19,23,27,31,35], block=8, window=2048, causal=true
+2026-12-06 23:11:39.522 info [qwengine-serve] Draft head: 32768 draft-vocabulary rows (64.0 MiB) + 512-token per-sequence supplement
+2026-12-06 23:11:39.522 info [qwengine-serve] RAM KV tier: hot 128K tokens in VRAM, 128K-token LRU cache, cold pages in pinned host RAM
+2026-12-06 23:11:40.065 info [qwengine-serve] PLE table: 19.07 GiB mapped in 0.5 s (row reads no longer page-fault)
+2026-12-06 23:11:40.388 info [qwengine-serve] runtime ready in 5.3 s: dense 2.27 GiB, NVFP4 experts 16.88 GiB, state 2.92 GiB, workspace 1.57 GiB, PLE mmap 19.07 GiB, ctx 524288, chunk 4096, kv k8v8, dense fp8, mtp off, dflash2 0.49 GiB, vision 0.83 GiB
+2026-12-06 23:11:40.468 info [qwengine-serve] engine ready: Qwen4-35B-A3B (5.5 s), VRAM 19.63 GiB weights + 4.48 GiB state/ws
+2026-12-06 23:11:40.689 info [qwengine-serve] warmup 0.22 s
+2026-12-06 23:11:40.689 info [qwengine-serve] serving qwen4-35b-a3b on http://127.0.0.1:8097/v1
+2026-12-06 23:11:40.703 info [qwengine-serve] request 1 start chat stream=false messages=1 tools=0 prompt_tokens=983 max_tokens=2
+2026-12-06 23:11:40.790 info [qwengine-serve] request 1 done prompt=983 reused=0 completion=2 reasoning=0 tool_calls=0 ttft=0.082s prefill=0.080s decode=191.7 tok/s spec=0/0 total=0.087s
+2026-12-06 23:11:40.793 info [qwengine-serve] request 2 start chat stream=false messages=1 tools=0 prompt_tokens=10567 max_tokens=2
+2026-12-06 23:11:41.230 info [qwengine-serve] request 2 done prompt=10567 reused=0 completion=2 reasoning=0 tool_calls=0 ttft=0.433s prefill=0.430s decode=193.9 tok/s spec=0/0 total=0.437s
+2026-12-06 23:11:41.324 info [qwengine-serve] request 3 start chat stream=true messages=1 tools=0 prompt_tokens=400167 max_tokens=32
+2026-12-06 23:11:41.328 info [qwengine-serve] conversation cache: parked 10568 tokens (271 MiB) in 3.0 ms; 1 parked, held 0.265 GiB of 16.000 GiB
+2026-12-06 23:11:45.689 info [qwengine-serve] stats prefill 2309.9 tok/s decode 0.4 tok/s ple-lookups 185248 waiting 0
+2026-12-06 23:12:16.331 info [qwengine-serve] request 3 done prompt=400167 reused=0 completion=4 reasoning=0 tool_calls=0 ttft=35.016s prefill=34.972s decode=100.7 tok/s spec=2/4 total=35.006s
+2026-12-06 23:12:16.427 info [qwengine-serve] request 4 start chat stream=true messages=1 tools=0 prompt_tokens=400166 max_tokens=32
+2026-12-06 23:12:17.228 info [qwengine-serve] conversation cache: parked 400171 tokens (4622 MiB) in 796.4 ms; 2 parked, held 4.778 GiB of 16.000 GiB
+2026-12-06 23:12:17.229 info [qwengine-serve] conversation cache: restored 393216 tokens of a parked conversation in 797.8 ms
+2026-12-06 23:12:17.229 info [qwengine-serve] reused 393216 tokens
+2026-12-06 23:12:18.988 info [qwengine-serve] request 4 done prompt=400166 reused=393216 completion=5 reasoning=0 tool_calls=0 ttft=2.577s prefill=1.715s decode=92.8 tok/s spec=3/5 total=2.561s
+2026-12-06 23:12:19.094 info [qwengine-serve] request 5 start chat stream=true messages=1 tools=0 prompt_tokens=400165 max_tokens=32
+2026-12-06 23:12:20.142 info [qwengine-serve] conversation cache: parked 400171 tokens (4335 MiB) in 1045.0 ms; 3 parked, held 9.012 GiB of 16.000 GiB
+2026-12-06 23:12:20.291 info [qwengine-serve] conversation cache: restored 393216 tokens of a parked conversation in 1193.2 ms
+2026-12-06 23:12:20.291 info [qwengine-serve] reused 393216 tokens
+2026-12-06 23:12:20.690 info [qwengine-serve] stats prefill 81420.9 tok/s decode 1.8 tok/s ple-lookups 6699328 waiting 0
+2026-12-06 23:12:22.139 info [qwengine-serve] request 5 done prompt=400165 reused=393216 completion=3 reasoning=0 tool_calls=0 ttft=3.073s prefill=1.810s decode=52.5 tok/s spec=2/2 total=3.046s
+2026-12-06 23:12:22.249 info [qwengine-serve] request 6 start chat stream=true messages=1 tools=0 prompt_tokens=400165 max_tokens=32
+2026-12-06 23:12:23.194 info [qwengine-serve] conversation cache: parked 400168 tokens (4335 MiB) in 937.9 ms; 4 parked, held 13.245 GiB of 16.000 GiB
+2026-12-06 23:12:23.342 info [qwengine-serve] conversation cache: restored 393216 tokens of a parked conversation in 1086.3 ms
+2026-12-06 23:12:23.343 info [qwengine-serve] reused 393216 tokens
+2026-12-06 23:12:25.217 info [qwengine-serve] request 6 done prompt=400165 reused=393216 completion=7 reasoning=0 tool_calls=0 ttft=2.965s prefill=1.808s decode=90.8 tok/s spec=3/9 total=2.968s
+2026-12-06 23:12:25.277 info [qwengine-serve] request 7 start chat stream=true messages=1 tools=0 prompt_tokens=400166 max_tokens=32
+2026-12-06 23:12:25.279 info [qwengine-serve] conversation cache: evicted a parked conversation of 10569 tokens (271 MiB)
+2026-12-06 23:12:25.279 info [qwengine-serve] conversation cache: evicted a parked conversation of 400172 tokens (4335 MiB)
+2026-12-06 23:12:25.430 info [qwengine-serve] conversation cache: parked 400172 tokens (4335 MiB) in 151.7 ms; 3 parked, held 13.105 GiB of 16.000 GiB
+2026-12-06 23:12:25.578 info [qwengine-serve] conversation cache: restored 393216 tokens of a parked conversation in 299.6 ms
+2026-12-06 23:12:25.578 info [qwengine-serve] reused 393216 tokens
+2026-12-06 23:12:25.690 info [qwengine-serve] stats prefill 2779.5 tok/s decode 2.0 tok/s ple-lookups 6921952 waiting 0
+2026-12-06 23:12:27.449 info [qwengine-serve] request 7 done prompt=400166 reused=393216 completion=9 reasoning=0 tool_calls=0 ttft=2.168s prefill=1.828s decode=188.8 tok/s spec=6/10 total=2.171s
+2026-12-06 23:12:27.500 info [qwengine-serve] request 8 start chat stream=true messages=1 tools=0 prompt_tokens=400169 max_tokens=32
+2026-12-06 23:12:27.502 info [qwengine-serve] conversation cache: evicted a parked conversation of 400169 tokens (4335 MiB)
+2026-12-06 23:12:27.655 info [qwengine-serve] conversation cache: parked 400175 tokens (4335 MiB) in 152.9 ms; 3 parked, held 13.105 GiB of 16.000 GiB
+2026-12-06 23:12:27.803 info [qwengine-serve] conversation cache: restored 393216 tokens of a parked conversation in 301.3 ms
+2026-12-06 23:12:27.803 info [qwengine-serve] reused 393216 tokens
+2026-12-06 23:12:29.678 info [qwengine-serve] request 8 done prompt=400169 reused=393216 completion=5 reasoning=0 tool_calls=0 ttft=2.178s prefill=1.835s decode=100.3 tok/s spec=3/5 total=2.178s
+2026-12-06 23:12:29.730 info [qwengine-serve] request 9 start chat stream=true messages=1 tools=0 prompt_tokens=400170 max_tokens=32
+2026-12-06 23:12:29.731 info [qwengine-serve] conversation cache: evicted a parked conversation of 400173 tokens (4335 MiB)
+2026-12-06 23:12:29.883 info [qwengine-serve] conversation cache: parked 400174 tokens (4335 MiB) in 151.7 ms; 3 parked, held 13.105 GiB of 16.000 GiB
+2026-12-06 23:12:30.031 info [qwengine-serve] conversation cache: restored 393216 tokens of a parked conversation in 299.9 ms
+2026-12-06 23:12:30.031 info [qwengine-serve] reused 393216 tokens
+2026-12-06 23:12:30.690 info [qwengine-serve] stats prefill 2780.5 tok/s decode 2.8 tok/s ple-lookups 7144720 waiting 0
+2026-12-06 23:12:31.858 info [qwengine-serve] request 9 done prompt=400170 reused=393216 completion=6 reasoning=0 tool_calls=0 ttft=2.142s prefill=1.801s decode=194.8 tok/s spec=5/5 total=2.128s
+2026-12-06 23:12:31.860 info [qwengine-serve] server stopped

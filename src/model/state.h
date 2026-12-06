@@ -107,6 +107,9 @@ class ModelState {
   struct PositionPlane {
     unsigned char* data;
     std::size_t bytes_per_token;
+    // RAM tier: index into mirror_planes() of this KV plane's cold rows (rows past the hot
+    // prefix live there, not in VRAM); -1 = every row is in VRAM (block keys, or tier off).
+    int mirror = -1;
   };
   [[nodiscard]] std::vector<PositionPlane> position_planes() const;
   // RAM tier (PICKLE_RAM_KV). ram_mirror_device() == nullptr: the tier is off (all pages hot).
