@@ -12,7 +12,9 @@
 #include "kernels/qsa/hadamard_d256.cuh"
 #include "kernels/qsa/nvfp4_group16_codec.cuh"
 #include "kernels/qsa/paged_kv_address.cuh"
+#include "kernels/fast_prefill.h"
 #include "kernels/qsa/qsa_common.cuh"
+#include <cstdlib>
 
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
@@ -336,7 +338,7 @@ __device__ __forceinline__ void store_output_row(float (&values)[8], int token, 
     }
 }
 
-template <QsaKvFormat Format, bool Split>
+template <QsaKvFormat Format, bool Split, bool HiLo = true>
 __global__ __launch_bounds__(kThreads, 2) void qsa_attention_kernel(
     KvPlanes cache, const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__ qkv,
     const std::int32_t* __restrict__ positions, const std::int32_t* __restrict__ selected,
@@ -412,7 +414,7 @@ __global__ __launch_bounds__(kThreads, 2) void qsa_attention_kernel(
         for (int r = 0; r < 8; ++r) {
             const T hi = E::from_float(values[r]);
             sq[row * kStride + lane + 32 * r] = hi;
-            if constexpr (kRotated<Format>) {
+            if constexpr (HiLo && kRotated<Format>) {
                 sq_lo[row * kStride + lane + 32 * r] = E::from_float(values[r] - E::to_float(hi));
             }
         }
@@ -420,19 +422,19 @@ __global__ __launch_bounds__(kThreads, 2) void qsa_attention_kernel(
     __syncthreads();
     constexpr int kQRegs = kHalfGroup ? 2 : 4;
     unsigned qa[kD / 16][kQRegs];
-    unsigned ql[kRotated<Format> ? kD / 16 : 1][kQRegs];
+    unsigned ql[(HiLo && kRotated<Format>) ? kD / 16 : 1][kQRegs];
 #pragma unroll
     for (int ks = 0; ks < kD / 16; ++ks) {
         if constexpr (kHalfGroup) {
             const int offset = (lane & 7) * kStride + ks * 16 + ((lane >> 3) & 1) * 8;
             ldmatrix_x2(qa[ks][0], qa[ks][1], smem_addr(sq + offset));
-            if constexpr (kRotated<Format>) {
+            if constexpr (HiLo && kRotated<Format>) {
                 ldmatrix_x2(ql[ks][0], ql[ks][1], smem_addr(sq_lo + offset));
             }
         } else {
             const int offset = (lane & 15) * kStride + ks * 16 + (lane >> 4) * 8;
             ldmatrix_x4(qa[ks][0], qa[ks][1], qa[ks][2], qa[ks][3], smem_addr(sq + offset));
-            if constexpr (kRotated<Format>) {
+            if constexpr (HiLo && kRotated<Format>) {
                 ldmatrix_x4(ql[ks][0], ql[ks][1], ql[ks][2], ql[ks][3], smem_addr(sq_lo + offset));
             }
         }
@@ -467,14 +469,14 @@ __global__ __launch_bounds__(kThreads, 2) void qsa_attention_kernel(
                 if constexpr (kHalfGroup) {
                     E::mma_half(acc, qa[ks], b0, b1);
                     E::mma_half(acc, qa[ks + 1], b2, b3);
-                    if constexpr (kRotated<Format>) {
+                    if constexpr (HiLo && kRotated<Format>) {
                         E::mma_half(acc, ql[ks], b0, b1);
                         E::mma_half(acc, ql[ks + 1], b2, b3);
                     }
                 } else {
                     E::mma(acc, qa[ks], b0, b1);
                     E::mma(acc, qa[ks + 1], b2, b3);
-                    if constexpr (kRotated<Format>) {
+                    if constexpr (HiLo && kRotated<Format>) {
                         E::mma(acc, ql[ks], b0, b1);
                         E::mma(acc, ql[ks + 1], b2, b3);
                     }
@@ -533,11 +535,13 @@ __global__ __launch_bounds__(kThreads, 2) void qsa_attention_kernel(
                 u_run     = u;
             }
             const unsigned hi[2] = {E::pack(p[0], p[1]), E::pack(p[2], p[3])};
-            const float2 h0      = E::unpack(hi[0]);
-            const float2 h1      = E::unpack(hi[1]);
             store_vec(sp + srow * kPStride + ssub * 4, make_uint2(hi[0], hi[1]));
-            store_vec(sp_lo + srow * kPStride + ssub * 4,
-                      make_uint2(E::pack(p[0] - h0.x, p[1] - h0.y), E::pack(p[2] - h1.x, p[3] - h1.y)));
+            if constexpr (HiLo) {
+                const float2 h0 = E::unpack(hi[0]);
+                const float2 h1 = E::unpack(hi[1]);
+                store_vec(sp_lo + srow * kPStride + ssub * 4,
+                          make_uint2(E::pack(p[0] - h0.x, p[1] - h0.y), E::pack(p[2] - h1.x, p[3] - h1.y)));
+            }
             if (ssub == 0) salpha[srow] = alpha_out;
             if (thread == 0) *su_cur = u_run;
         }
@@ -562,11 +566,11 @@ __global__ __launch_bounds__(kThreads, 2) void qsa_attention_kernel(
                 if constexpr (kHalfGroup) {
                     const int offset = (lane & 7) * kPStride + kk * 16 + ((lane >> 3) & 1) * 8;
                     ldmatrix_x2(pa[0], pa[1], smem_addr(sp + offset));
-                    ldmatrix_x2(pl[0], pl[1], smem_addr(sp_lo + offset));
+                    if constexpr (HiLo) ldmatrix_x2(pl[0], pl[1], smem_addr(sp_lo + offset));
                 } else {
                     const int offset = (lane & 15) * kPStride + kk * 16 + (lane >> 4) * 8;
                     ldmatrix_x4(pa[0], pa[1], pa[2], pa[3], smem_addr(sp + offset));
-                    ldmatrix_x4(pl[0], pl[1], pl[2], pl[3], smem_addr(sp_lo + offset));
+                    if constexpr (HiLo) ldmatrix_x4(pl[0], pl[1], pl[2], pl[3], smem_addr(sp_lo + offset));
                 }
 #pragma unroll
                 for (int np = 0; np < 4; ++np) {
@@ -577,13 +581,17 @@ __global__ __launch_bounds__(kThreads, 2) void qsa_attention_kernel(
                     if constexpr (kHalfGroup) {
                         E::mma_half(o[2 * np], pa, b0, b1);
                         E::mma_half(o[2 * np + 1], pa, b2, b3);
-                        E::mma_half(o[2 * np], pl, b0, b1);
-                        E::mma_half(o[2 * np + 1], pl, b2, b3);
+                        if constexpr (HiLo) {
+                            E::mma_half(o[2 * np], pl, b0, b1);
+                            E::mma_half(o[2 * np + 1], pl, b2, b3);
+                        }
                     } else {
                         E::mma(o[2 * np], pa, b0, b1);
                         E::mma(o[2 * np + 1], pa, b2, b3);
-                        E::mma(o[2 * np], pl, b0, b1);
-                        E::mma(o[2 * np + 1], pl, b2, b3);
+                        if constexpr (HiLo) {
+                            E::mma(o[2 * np], pl, b0, b1);
+                            E::mma(o[2 * np + 1], pl, b2, b3);
+                        }
                     }
                 }
             }
@@ -763,9 +771,19 @@ void launch(const QsaKvCache& cache, const __nv_bfloat16* q, const __nv_bfloat16
                               dim3(kMergeThreads), 0, stream, static_cast<const float*>(part_o),
                               static_cast<const float*>(part_ml), splits, qkv, out));
     } else {
-        CUDA_CHECK(pdl_launch(qsa_attention_kernel<Format, false>, grid, dim3(kThreads),
-                              SharedLayout::bytes, stream, planes, q, qkv, positions, selected, counts,
-                              1, static_cast<float*>(nullptr), static_cast<float*>(nullptr), out));
+        static const bool kFastQsaPrefill = [] {
+            const char* e = std::getenv("WEZGINE_FAST_QSA_PREFILL");
+            return e == nullptr || e[0] != '0';
+        }();
+        if (kFastQsaPrefill && fast_prefill(tokens)) {
+            CUDA_CHECK(pdl_launch(qsa_attention_kernel<Format, false, false>, grid, dim3(kThreads),
+                                  SharedLayout::bytes, stream, planes, q, qkv, positions, selected, counts,
+                                  1, static_cast<float*>(nullptr), static_cast<float*>(nullptr), out));
+        } else {
+            CUDA_CHECK(pdl_launch(qsa_attention_kernel<Format, false, true>, grid, dim3(kThreads),
+                                  SharedLayout::bytes, stream, planes, q, qkv, positions, selected, counts,
+                                  1, static_cast<float*>(nullptr), static_cast<float*>(nullptr), out));
+        }
     }
     CUDA_CHECK(cudaGetLastError());
 }
@@ -808,6 +826,9 @@ void qsa_attention(const QsaKvCache& cache, const __nv_bfloat16* q, const __nv_b
             reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V8, false>),
             reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::BF16, true>),
             reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::BF16, false>),
+            reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V4, false, false>),
+            reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::K8V8, false, false>),
+            reinterpret_cast<const void*>(qsa_attention_kernel<QsaKvFormat::BF16, false, false>),
         };
         for (const void* kernel : kernels) {
             CUDA_CHECK(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
