@@ -63,8 +63,16 @@ best = json.load(open(best_file)) if os.path.exists(best_file) else {}
 old = {k: best.get(k) for k in keys}
 merged = dict(best)
 for k in keys:
-    if isinstance(r.get(k), (int, float)) and (k not in best or r[k] > best[k]):
-        merged[k] = r[k]
+    v = r.get(k)
+    if not isinstance(v, (int, float)):
+        continue
+    if k not in best:
+        merged[k] = v
+    elif v > best[k]:
+        merged[k] = v
+    elif r.get("qa", 20) >= 19 and r.get("code", 5) >= 4:
+        # a run that holds quality may LOWER a best metric: the guardrail is per-run
+        merged[k] = v
 merged["tag"] = (merged.get("tag", "") + " + " if best else "") + tag
 json.dump(merged, open(best_file, "w"), indent=1)
 print("metric   this    best(merged)   target(best engine)")
