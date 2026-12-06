@@ -2,14 +2,14 @@
  "qa": 20,
  "code": 5,
  "svg": 1269,
- "codegen": 1081,
+ "codegen": 1133,
  "longcode": 1150,
- "chat": 687,
- "prose": 607,
- "prefill": 26035,
- "real": 852.1,
- "real_chat": 717.4,
+ "chat": 692,
+ "prose": 615,
+ "prefill": 26036,
+ "real": 859.2,
+ "real_chat": 717.9,
  "real_code": 874.4,
- "real_mixed": 986.2,
- "tag": "wezgine-boost-noinline"
+ "real_mixed": 1028.7,
+ "tag": "wezgine-boost-noinline + iter22 gamma125c (conf-gamma 1.25)"
 }
