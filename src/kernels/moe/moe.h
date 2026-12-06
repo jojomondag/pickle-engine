@@ -46,6 +46,9 @@ struct MoeDecodeWorkspace {
     std::int32_t* idx   = nullptr;  // [8][8]
     float* wts          = nullptr;  // [8][8]
     __nv_bfloat16* act  = nullptr;  // [8][8][512]
+    // PICKLE_DOWN_SPLIT path only (harmless when off):
+    float* ypart        = nullptr;  // [H/TILE][8][8][16] per-slot partials, fp32
+    std::int32_t* done  = nullptr;  // [H/TILE] arrival counters (epoch, never reset)
 };
 
 std::size_t moe_decode_workspace_bytes();
@@ -62,7 +65,16 @@ void moe_up_decode(const __nv_bfloat16* x, std::int32_t M, const std::int32_t* i
 // Routed expert down + weighted sum + y_shared + 4-stream GR write into X FP32 [M][4][2048].
 void moe_down_combine_decode(const __nv_bfloat16* act, std::int32_t M, const std::int32_t* idx,
                              const float* wts, const Nvfp4Experts& experts, const float* y_shared,
-                             const float* inj, float* X, bool pdl, cudaStream_t stream);
+                             const float* inj, float* X, float* ypart, std::int32_t* done,
+                             bool pdl, cudaStream_t stream);
+
+// Same math, forced onto the 2-CTA-per-tile split path (bit-identical; used by PICKLE_DOWN_SPLIT
+// and by the unit test's parity check).
+void moe_down_combine_decode_split(const __nv_bfloat16* act, std::int32_t M, const std::int32_t* idx,
+                                   const float* wts, const Nvfp4Experts& experts,
+                                   const float* y_shared, const float* inj, float* X,
+                                   float* ypart, std::int32_t* done, int g, bool pdl,
+                                   cudaStream_t stream);
 
 // ------------------------------------------------------------------------------------- prefill
 // Prefill (eager, any T >= 1): expert-grouped tensor-core GEMMs, NVFP4 x NVFP4 by default, or

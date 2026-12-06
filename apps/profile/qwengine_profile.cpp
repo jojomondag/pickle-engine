@@ -206,7 +206,8 @@ void profile_step_breakdown(ModelRuntime& rt, int32_t T, int iters) {
             });
             us["14_moe_down_x40"] += timer.measure_us(s, [&] {
                 k::moe_down_combine_decode(ws.moe_decode.act, T, ws.moe_decode.idx, ws.moe_decode.wts,
-                                           L.experts, ws.y_shared, ws.inj, ws.X, false, s);
+                                           L.experts, ws.y_shared, ws.inj, ws.X,
+                                           ws.moe_decode.ypart, ws.moe_decode.done, false, s);
             });
         }
 

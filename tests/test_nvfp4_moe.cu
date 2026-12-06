@@ -174,6 +174,7 @@ void test_nvfp4_moe_decode_and_prefill() {
     DeviceBuffer d_pre_ws(moe_prefill_workspace_bytes(kMaxT));
     MoeDecodeWorkspace dec_ws  = make_moe_decode_workspace(d_dec_ws.p);
     MoePrefillWorkspace pre_ws = make_moe_prefill_workspace(d_pre_ws.p, kMaxT);
+    int split_bad = 0;
 
     auto run_case = [&](int T, bool check_decode) {
         // What the kernel actually does for this chunk: FP4 needs an FP4 workspace AND
@@ -234,9 +235,32 @@ void test_nvfp4_moe_decode_and_prefill() {
             moe_down_combine_decode(dec_ws.act, T, dec_ws.idx, dec_ws.wts, exp,
                                     static_cast<const float*>(d_yshared.p),
                                     static_cast<const float*>(d_inj.p), static_cast<float*>(d_X_dec.p),
-                                    false, nullptr);
+                                    dec_ws.ypart, dec_ws.done, false, nullptr);
             h_X_dec.resize(h_X0.size());
             CUDA_CHECK(cudaMemcpy(h_X_dec.data(), d_X_dec.p, h_X_dec.size() * sizeof(float), cudaMemcpyDeviceToHost));
+            // SPLIT parity: the G-CTA-per-tile split paths must be bit-identical (same per-slot
+            // 4-cg part-sum order, same *wfactor, same TOPK fmaf chain).
+            for (int g = 2; g <= 4; g += 2) {
+                std::vector<float> h_X_split(h_X0.size());
+                CUDA_CHECK(cudaMemcpy(d_X_dec.p, h_X0.data(), h_X0.size() * sizeof(float),
+                                      cudaMemcpyHostToDevice));
+                moe_down_combine_decode_split(dec_ws.act, T, dec_ws.idx, dec_ws.wts, exp,
+                                              static_cast<const float*>(d_yshared.p),
+                                              static_cast<const float*>(d_inj.p),
+                                              static_cast<float*>(d_X_dec.p), dec_ws.ypart,
+                                              dec_ws.done, g, false, nullptr);
+                CUDA_CHECK(cudaMemcpy(h_X_split.data(), d_X_dec.p, h_X0.size() * sizeof(float),
+                                      cudaMemcpyDeviceToHost));
+                CUDA_CHECK(cudaDeviceSynchronize());
+                for (std::size_t i = 0; i < h_X_split.size(); ++i) {
+                    if (h_X_split[i] != h_X_dec[i]) {
+                        std::cerr << "  SPLIT MISMATCH g=" << g << " T=" << T << " at " << i << ": "
+                                  << h_X_split[i] << " vs " << h_X_dec[i] << "\n";
+                        ++split_bad;
+                        break;
+                    }
+                }
+            }
         }
         CUDA_CHECK(cudaDeviceSynchronize());
 
@@ -421,6 +445,7 @@ void test_nvfp4_moe_decode_and_prefill() {
             // Decode keeps exact activations, so dec_vs_pre is only comparable when prefill also
             // does (BF16 path); the FP4 path adds activation-quantization noise by design.
             if (!fp4_path) require(max_rel_diff < 1.5e-2, "NVFP4 MoE decode vs prefill mismatch");
+            require(split_bad == 0, "NVFP4 MoE split path not bit-identical");
         }
     };
 

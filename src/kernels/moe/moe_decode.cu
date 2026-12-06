@@ -16,6 +16,7 @@
 #include <cuda_fp16.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 
@@ -375,19 +376,29 @@ moe_up_decode_kernel(const __nv_bfloat16* __restrict__ x, const int* __restrict_
 
 // ------------------------------------------------------------------------------------- moe_down
 
-template <int MaxM>
-__global__ void __launch_bounds__(DOWN_WARPS * 32)
+// PICKLE_MOE_NUNIQ: layer-0 CTA prints its nuniq (unique experts) for the first 240 calls.
+__device__ int g_moe_dump_nuniq = 0;
+__device__ int g_moe_nuniq_calls = 0;
+
+// PAR = experts in flight per round (DOWN_PAR). 4 = the original; 8 halves the serial rounds
+// (bit-exact: the per-expert part[] sum order is untouched). The kernel is latency-bound
+// (128 CTAs on 170 SMs, ~4 serial rounds at U~15), so fewer rounds is the cheap probe.
+template <int MaxM, int PAR, int G = 1, bool PF2 = false>
+__global__ void __launch_bounds__(DOWN_GROUPS * PAR * 32)
 moe_down_combine_decode_kernel(const __nv_bfloat16* __restrict__ act, const int* __restrict__ idx,
                                const float* __restrict__ wts, const std::uint8_t* __restrict__ w,
                                const std::uint8_t* __restrict__ ws,
                                const float* __restrict__ wfactor, int M,
                                const float* __restrict__ y_shared, const float* __restrict__ inj,
-                               float* __restrict__ X) {
+                               float* __restrict__ X, float* __restrict__ ypart,
+                               std::int32_t* __restrict__ done) {
     constexpr int K = I, R = H;
     constexpr int CB = K / 2, SB = K / 16;
+    constexpr int DOWN_PAR = PAR;
+    constexpr int DOWN_WARPS_K = DOWN_GROUPS * PAR;
     constexpr int kPartStages = 2;
     constexpr int kYbufStride = TILE + 2;  // 18 floats -> 8*18=144=16 mod 32 -> zero bank conflicts on epilogue reads
-    __shared__ float part[kPartStages][DOWN_WARPS][32][4];
+    __shared__ float part[kPartStages][DOWN_WARPS_K][32][4];
     __shared__ float ybuf[MaxM][TOPK][kYbufStride];
     __shared__ int uexp[TOPK * MaxM];
     __shared__ unsigned long long umask[TOPK * MaxM];
@@ -412,11 +423,24 @@ moe_down_combine_decode_kernel(const __nv_bfloat16* __restrict__ act, const int*
             remaining &= ~mask;
             if (lane == 0) uexp[u] = e, umask[u] = mask;
         }
-        if (lane == 0) nuniq = u;
+        if (lane == 0) {
+            nuniq = u;
+            if (g_moe_dump_nuniq && blockIdx.x == 0 && nslots == 64) {
+                const int c = atomicAdd(&g_moe_nuniq_calls, 1);
+                if (c < 240) printf("[moe-nuniq] call=%d nuniq=%d slots=%d\n", c, u, nslots);
+            }
+        }
     }
     __syncthreads();
 
     const int U = nuniq;
+    // G > 1 (gridDim.y == G): the tile's experts are partitioned across G CTAs so one tile runs
+    // on G*H/TILE CTAs. The 512-thread 1-CTA/SM kernel pulls ~8 GB/s per SM; 128 CTAs leave 42
+    // SMs idle and 256 CTAs still spread ~1.5/SM. G=4 with 256-thread CTAs (PAR=2 -> 8 warps,
+    // 74 regs x 256 thr = 19K -> 3 CTAs/SM) fills all 170 SMs with 3 independent load streams.
+    const int half = blockIdx.y;
+    const int lo0 = (U * half) / G;
+    const int hi0 = ((half + 1) * U) / G;
     const int p = warp / DOWN_GROUPS, c = 4 * (warp % DOWN_GROUPS) + t;
     auto xrow = [&](int u) -> const __nv_bfloat16* {
         const std::uint32_t kmask = g < M ? std::uint32_t(umask[u] >> (8 * g)) & 0xffu : 0u;
@@ -430,12 +454,20 @@ moe_down_combine_decode_kernel(const __nv_bfloat16* __restrict__ act, const int*
     };
 
     Frag nxt;
-    if (p < U) load(p, nxt);
+    Frag nxt2;  // PF2: round i+1 sits in nxt2 while nxt holds round i; each round prefetches
+                // i+1 (swap) AND i+2 (into nxt2) -> two rounds of load latency in flight.
+    if (lo0 + p < hi0) load(lo0 + p, nxt);
+    if constexpr (PF2) {
+        if (lo0 + DOWN_PAR + p < hi0) load(lo0 + DOWN_PAR + p, nxt2);
+    }
     pdl_wait();
     // Next layer's gr_norm_down only reads immutable weights before its own pdl_wait(); triggering
     // here overlaps its 2.5 MB weight prefetch with our entire W2 reduction loop.
     pdl_trigger();
-    if (p < U) load_x(nxt, xrow(p), c);
+    if (lo0 + p < hi0) load_x(nxt, xrow(lo0 + p), c);
+    if constexpr (PF2) {
+        if (lo0 + DOWN_PAR + p < hi0) load_x(nxt2, xrow(lo0 + DOWN_PAR + p), c);
+    }
 
     // Preload epilogue inputs (y_shared, inj, X[0..3]) so DRAM/L2 latency hides behind the W2 loop.
     float pre_ys = 0.f, pre_i0 = 0.f, pre_i1 = 0.f, pre_i2 = 0.f, pre_i3 = 0.f;
@@ -461,17 +493,24 @@ moe_down_combine_decode_kernel(const __nv_bfloat16* __restrict__ act, const int*
 
     int stage = 0;
 #pragma unroll 1
-    for (int base = 0; base < U; base += DOWN_PAR) {
+    for (int base = lo0; base < hi0; base += DOWN_PAR) {
         const int st = kPartStages > 1 ? stage : 0;
         const Frag cur = nxt;
         const int u = base + p;
-        if (u + DOWN_PAR < U) load(u + DOWN_PAR, nxt), load_x(nxt, xrow(u + DOWN_PAR), c);
+        if constexpr (PF2) {
+            const int un = u + DOWN_PAR;
+            const int u2 = un + DOWN_PAR;
+            if (un < hi0) nxt = nxt2;
+            if (u2 < hi0) load(u2, nxt2), load_x(nxt2, xrow(u2), c);
+        } else if (u + DOWN_PAR < hi0) {
+            load(u + DOWN_PAR, nxt), load_x(nxt, xrow(u + DOWN_PAR), c);
+        }
         float d[4] = {0.f, 0.f, 0.f, 0.f};
-        if (u < U) mma_frag(cur, d);
+        if (u < hi0) mma_frag(cur, d);
 #pragma unroll
         for (int v = 0; v < 4; ++v) part[st][warp][lane][v] = d[v];
         __syncthreads();
-        if (threadIdx.x < DOWN_PAR * 32 && base + (threadIdx.x >> 5) < U) {
+        if (threadIdx.x < DOWN_PAR * 32 && base + (threadIdx.x >> 5) < hi0) {
             const int pp = threadIdx.x >> 5;
             const int uu = base + pp;
             const float wf = wfactor[uexp[uu]];
@@ -485,13 +524,20 @@ moe_down_combine_decode_kernel(const __nv_bfloat16* __restrict__ act, const int*
             for (int v = 0; v < 4; ++v) s[v] *= wf;
             const int n0 = 2 * t;
             const int n1 = 2 * t + 1;
+            auto put = [&](int n, int k, int ch, float v) {
+                if constexpr (G > 1) {
+                    ypart[(static_cast<std::size_t>(tile * MAXM + n) * TOPK + k) * 16 + ch] = v;
+                } else {
+                    ybuf[n][k][ch] = v;
+                }
+            };
             if (n0 < MaxM) {
                 std::uint32_t km0 = std::uint32_t(um >> (8 * n0)) & 0xffu;
                 while (km0) {
                     const int k = __ffs(km0) - 1;
                     km0 &= km0 - 1;
-                    ybuf[n0][k][g]     = s[0];
-                    ybuf[n0][k][g + 8] = s[2];
+                    put(n0, k, g, s[0]);
+                    put(n0, k, g + 8, s[2]);
                 }
             }
             if (n1 < MaxM) {
@@ -499,8 +545,8 @@ moe_down_combine_decode_kernel(const __nv_bfloat16* __restrict__ act, const int*
                 while (km1) {
                     const int k = __ffs(km1) - 1;
                     km1 &= km1 - 1;
-                    ybuf[n1][k][g]     = s[1];
-                    ybuf[n1][k][g + 8] = s[3];
+                    put(n1, k, g, s[1]);
+                    put(n1, k, g + 8, s[3]);
                 }
             }
         }
@@ -508,22 +554,41 @@ moe_down_combine_decode_kernel(const __nv_bfloat16* __restrict__ act, const int*
     }
     __syncthreads();
 
-    if (threadIdx.x < TILE * M) {
-        const int r = threadIdx.x & (TILE - 1);
-        const int n = threadIdx.x / TILE;
-        const int ch = tile * TILE + r;
-        float acc = 0.f;
+    __shared__ int lastflag;
+    bool last = true;
+    if constexpr (G > 1) {
+        // threadFenceReduction pattern: every writer thread fences its ypart stores at gpu scope,
+        // then one thread counts arrivals; the LAST arrival of the G (epoch mod G == G-1; done[]
+        // is never reset) combines. Bit-exact: each ypart slot keeps today's 4-cg part-sum order
+        // and *wfactor, and the epilogue's TOPK fmaf chain is untouched.
+        __threadfence();
+        __syncthreads();
+        if (threadIdx.x == 0) lastflag = (atomicAdd(done + tile, 1) & (G - 1)) == (G - 1);
+        __syncthreads();
+        last = lastflag != 0;
+    }
+    if (last) {
+        if (threadIdx.x < TILE * M) {
+            const int r = threadIdx.x & (TILE - 1);
+            const int n = threadIdx.x / TILE;
+            const int ch = tile * TILE + r;
+            float acc = 0.f;
 #pragma unroll
-        for (int k = 0; k < TOPK; ++k) {
-            const int sl = n * TOPK + k;
-            acc = fmaf(ld_dep(wts + sl), ybuf[n][k][r], acc);
+            for (int k = 0; k < TOPK; ++k) {
+                const int sl = n * TOPK + k;
+                const float yv = G > 1
+                                     ? ld_dep(ypart +
+                                              (static_cast<std::size_t>(tile * MAXM + n) * TOPK + k) * 16 + r)
+                                     : ybuf[n][k][r];
+                acc = fmaf(ld_dep(wts + sl), yv, acc);
+            }
+            if (y_shared != nullptr) acc += pre_ys;
+            float* xbase = X + static_cast<std::size_t>(n) * dims::kStreamHidden + ch;
+            xbase[0 * H] = fmaf(pre_i0, acc, pre_x0);
+            xbase[1 * H] = fmaf(pre_i1, acc, pre_x1);
+            xbase[2 * H] = fmaf(pre_i2, acc, pre_x2);
+            xbase[3 * H] = fmaf(pre_i3, acc, pre_x3);
         }
-        if (y_shared != nullptr) acc += pre_ys;
-        float* xbase = X + static_cast<std::size_t>(n) * dims::kStreamHidden + ch;
-        xbase[0 * H] = fmaf(pre_i0, acc, pre_x0);
-        xbase[1 * H] = fmaf(pre_i1, acc, pre_x1);
-        xbase[2 * H] = fmaf(pre_i2, acc, pre_x2);
-        xbase[3 * H] = fmaf(pre_i3, acc, pre_x3);
     }
 }
 
@@ -553,6 +618,8 @@ std::size_t moe_decode_workspace_bytes() {
     off = align_up<256>(off + sizeof(std::int32_t) * MAXM * TOPK);
     off = align_up<256>(off + sizeof(float) * MAXM * TOPK);
     off = align_up<256>(off + sizeof(__nv_bfloat16) * MAXM * TOPK * I);
+    off = align_up<256>(off + sizeof(float) * (H / TILE) * MAXM * TOPK * 16);  // ypart (split path)
+    off = align_up<256>(off + sizeof(std::int32_t) * (H / TILE));              // done counters
     return off;
 }
 
@@ -565,6 +632,10 @@ MoeDecodeWorkspace make_moe_decode_workspace(void* base) {
     ws.wts = reinterpret_cast<float*>(p + off);
     off = align_up<256>(off + sizeof(float) * MAXM * TOPK);
     ws.act = reinterpret_cast<__nv_bfloat16*>(p + off);
+    off = align_up<256>(off + sizeof(__nv_bfloat16) * MAXM * TOPK * I);
+    ws.ypart = reinterpret_cast<float*>(p + off);
+    off = align_up<256>(off + sizeof(float) * (H / TILE) * MAXM * TOPK * 16);
+    ws.done = reinterpret_cast<std::int32_t*>(p + off);
     return ws;
 }
 
@@ -590,18 +661,118 @@ void moe_up_decode(const __nv_bfloat16* x, std::int32_t M, const std::int32_t* i
 
 void moe_down_combine_decode(const __nv_bfloat16* act, std::int32_t M, const std::int32_t* idx,
                              const float* wts, const Nvfp4Experts& experts, const float* y_shared,
-                             const float* inj, float* X, bool pdl, cudaStream_t stream) {
+                             const float* inj, float* X, float* ypart, std::int32_t* done,
+                             bool pdl, cudaStream_t stream) {
     require(M >= 1 && M <= MAXM, "moe_down_combine_decode: M must be in 1..8");
     require(act && idx && wts && experts.w2 && experts.w2_scale && experts.w2_factor && inj && X,
             "moe_down_combine_decode: null pointer");
-    if (M <= 4) {
-        launch_pdl(moe_down_combine_decode_kernel<4>, dim3(H / TILE), DOWN_WARPS * 32, pdl, stream,
-                   act, idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M), y_shared,
-                   inj, X);
-    } else {
-        launch_pdl(moe_down_combine_decode_kernel<MAXM>, dim3(H / TILE), DOWN_WARPS * 32, pdl,
+    static const int par = [] {
+        const char* e = std::getenv("PICKLE_DOWN_PAR");
+        const bool dump = e || std::getenv("PICKLE_MOE_NUNIQ") != nullptr;
+        if (dump) {
+            int v = 1, c = 0;
+            cudaMemcpyToSymbol(g_moe_dump_nuniq, &v, sizeof(int));
+            cudaMemcpyToSymbol(g_moe_nuniq_calls, &c, sizeof(int));
+        }
+        return (e && std::atoi(e) == 8) ? 8 : 4;
+    }();
+    static const int gsplit = [] {
+        const char* e = std::getenv("PICKLE_DOWN_SPLIT");
+        if (!e) return 1;
+        const int v = std::atoi(e);
+        return (v == 2 || v == 4) ? v : 1;
+    }();
+    static const bool pf2 = std::getenv("PICKLE_DOWN_PF2") != nullptr;
+    if (gsplit > 1) {
+        // 256-thread CTAs (PAR=2 -> 8 warps): 74 regs x 256 thr = 19K -> 3 CTAs/SM; G=4 gives
+        // 512 CTAs that fill all 170 SMs in ONE wave with 3 independent load streams per SM
+        // (~8-9 GB/s per SM is the ceiling; 128 CTAs leave 42 SMs idle, 256 spread ~1.5/SM).
+        require(ypart && done, "moe_down_combine_decode: split path needs ypart/done");
+        const dim3 grid(H / TILE, static_cast<unsigned>(gsplit));
+        const int threads = DOWN_GROUPS * 2 * 32;
+        if (M <= 4) {
+            if (gsplit == 4) {
+                launch_pdl(moe_down_combine_decode_kernel<4, 2, 4>, grid, threads, pdl, stream, act,
+                           idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M),
+                           y_shared, inj, X, ypart, done);
+            } else {
+                launch_pdl(moe_down_combine_decode_kernel<4, 2, 2>, grid, threads, pdl, stream, act,
+                           idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M),
+                           y_shared, inj, X, ypart, done);
+            }
+        } else {
+            if (gsplit == 4) {
+                launch_pdl(moe_down_combine_decode_kernel<MAXM, 2, 4>, grid, threads, pdl, stream,
+                           act, idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M),
+                           y_shared, inj, X, ypart, done);
+            } else {
+                launch_pdl(moe_down_combine_decode_kernel<MAXM, 2, 2>, grid, threads, pdl, stream,
+                           act, idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M),
+                           y_shared, inj, X, ypart, done);
+            }
+        }
+    } else if (par == 8) {
+        if (M <= 4) {
+            launch_pdl(moe_down_combine_decode_kernel<4, 8, 1>, dim3(H / TILE),
+                       DOWN_GROUPS * 8 * 32, pdl, stream, act, idx, wts, experts.w2,
+                       experts.w2_scale, experts.w2_factor, int(M), y_shared, inj, X, ypart, done);
+        } else {
+            launch_pdl(moe_down_combine_decode_kernel<MAXM, 8, 1>, dim3(H / TILE),
+                       DOWN_GROUPS * 8 * 32, pdl, stream, act, idx, wts, experts.w2,
+                       experts.w2_scale, experts.w2_factor, int(M), y_shared, inj, X, ypart, done);
+        }
+    } else if (pf2) {
+        if (M <= 4) {
+            launch_pdl(moe_down_combine_decode_kernel<4, 4, 1, true>, dim3(H / TILE), DOWN_WARPS * 32,
+                       pdl, stream, act, idx, wts, experts.w2, experts.w2_scale, experts.w2_factor,
+                       int(M), y_shared, inj, X, ypart, done);
+        } else {
+            launch_pdl(moe_down_combine_decode_kernel<MAXM, 4, 1, true>, dim3(H / TILE),
+                       DOWN_WARPS * 32, pdl, stream, act, idx, wts, experts.w2, experts.w2_scale,
+                       experts.w2_factor, int(M), y_shared, inj, X, ypart, done);
+        }
+    } else if (M <= 4) {
+        launch_pdl(moe_down_combine_decode_kernel<4, 4, 1>, dim3(H / TILE), DOWN_WARPS * 32, pdl,
                    stream, act, idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M),
-                   y_shared, inj, X);
+                   y_shared, inj, X, ypart, done);
+    } else {
+        launch_pdl(moe_down_combine_decode_kernel<MAXM, 4, 1>, dim3(H / TILE), DOWN_WARPS * 32,
+                   pdl, stream, act, idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M),
+                   y_shared, inj, X, ypart, done);
+    }
+}
+
+void moe_down_combine_decode_split(const __nv_bfloat16* act, std::int32_t M, const std::int32_t* idx,
+                                   const float* wts, const Nvfp4Experts& experts,
+                                   const float* y_shared, const float* inj, float* X,
+                                   float* ypart, std::int32_t* done, int g, bool pdl,
+                                   cudaStream_t stream) {
+    require(M >= 1 && M <= MAXM, "moe_down_combine_decode_split: M must be in 1..8");
+    require(act && idx && wts && experts.w2 && experts.w2_scale && experts.w2_factor && inj && X &&
+                ypart && done && (g == 2 || g == 4),
+            "moe_down_combine_decode_split: null pointer or bad g");
+    const dim3 grid(H / TILE, static_cast<unsigned>(g));
+    const int threads = DOWN_GROUPS * 2 * 32;
+    if (M <= 4) {
+        if (g == 4) {
+            launch_pdl(moe_down_combine_decode_kernel<4, 2, 4>, grid, threads, pdl, stream, act, idx,
+                       wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M), y_shared, inj,
+                       X, ypart, done);
+        } else {
+            launch_pdl(moe_down_combine_decode_kernel<4, 2, 2>, grid, threads, pdl, stream, act, idx,
+                       wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M), y_shared, inj,
+                       X, ypart, done);
+        }
+    } else {
+        if (g == 4) {
+            launch_pdl(moe_down_combine_decode_kernel<MAXM, 2, 4>, grid, threads, pdl, stream, act,
+                       idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M), y_shared,
+                       inj, X, ypart, done);
+        } else {
+            launch_pdl(moe_down_combine_decode_kernel<MAXM, 2, 2>, grid, threads, pdl, stream, act,
+                       idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M), y_shared,
+                       inj, X, ypart, done);
+        }
     }
 }
 

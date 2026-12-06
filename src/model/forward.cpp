@@ -352,7 +352,8 @@ void Forward::moe(const MoeWeights& w, int32_t l, float* X, const StepIo& io, cu
         k::moe_up_decode(ws.mix, T, ws.moe_decode.idx, exp, ws.moe_decode.act, /*pdl=*/true, s);
         if (aux) join_aux(s);
         k::moe_down_combine_decode(ws.moe_decode.act, T, ws.moe_decode.idx, ws.moe_decode.wts, exp,
-                                   ws.y_shared, ws.inj, target_X, /*pdl=*/!ablate_mlp, s);
+                                   ws.y_shared, ws.inj, target_X, ws.moe_decode.ypart,
+                                   ws.moe_decode.done, /*pdl=*/!ablate_mlp, s);
     }
     if (prof_moe) prof.mark_end(s, "moe");
     if (ablate_mlp) {
