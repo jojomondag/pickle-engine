@@ -149,10 +149,10 @@ void test_conf_gamma() {
     tail[6] = 0.05f;
     const int narrow = ctrl.decide(7, 0, 0.0f, 0, tail.data()).k;
     require(narrow < full, "unconfident trailing drafts narrow the width under gamma");
-    // Gamma off: the linear scaling, still valid.
-    unsetenv("PICKLE_CONF_GAMMA");
+    // Gamma off: the linear scaling, still valid (PICKLE_CONF_GAMMA=0).
+    setenv("PICKLE_CONF_GAMMA", "0", 1);
     engine::SpeculationController lin(engine::SpeculationMode::Auto, 7, 7);
-    require(lin.conf_gamma() == 0.0, "default gamma is off");
+    require(lin.conf_gamma() == 0.0, "PICKLE_CONF_GAMMA=0 gives linear scaling");
     for (int i = 0; i < 60; ++i) {
         const auto c = lin.decide(7, 0, 0.0f, 0, flat.data());
         lin.record_step(c.width(), step_seconds(c), 0.0);

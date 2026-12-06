@@ -232,8 +232,8 @@ class SpeculationController {
   bool round_conf_ = true;   // PICKLE_ROUND_CONF=0 disables: per-round draft confidence in the width
   bool dflash_lookup_ = true;  // PICKLE_DFLASH_LOOKUP=0 disables: suffix lookup competing with
                                // the DFlash2 block drafts (roadmap lever #7)
-  double conf_gamma_ = 0.0;    // PICKLE_CONF_GAMMA: wezgine's power calibration of the
-                               // confidence ratio (0 = linear = the iter13 behaviour)
+  double conf_gamma_ = 1.25;   // PICKLE_CONF_GAMMA: wezgine's power calibration of the
+                               // confidence ratio (default 1.25; 0 = linear = the iter13 behaviour)
   std::array<double, kMaxModelDrafts> conf_ema_{};
   std::array<uint32_t, kMaxModelDrafts> conf_seen_{};
   int since_probe_ = 0;

@@ -66,7 +66,11 @@ SpeculationController::SpeculationController(SpeculationMode mode, int max_mtp, 
   if (const char* dl = std::getenv("PICKLE_DFLASH_LOOKUP"); dl && std::atoi(dl) == 0) {
     dflash_lookup_ = false;
   }
-  // Wezgine's calibrated confidence scaling (PICKLE_CONF_GAMMA, default 0 = off = linear).
+  // Wezgine's calibrated confidence scaling (PICKLE_CONF_GAMMA, default 1.25 = wezgine 2333144;
+  // 0 = off = the linear iter13 behaviour). Aidator A/B (iter22): gamma 1.25 real 859.2 vs 837.9
+  // linear, real_mixed 1028.7 vs 986.2, acceptance chat 0.444 -> 0.457. Desktop confirms (790.1 vs
+  // 768.9). =0 restores the old linear scaling.
+  conf_gamma_ = 1.25;
   if (const char* g = std::getenv("PICKLE_CONF_GAMMA"); g && *g) {
     conf_gamma_ = std::atof(g);
   }
