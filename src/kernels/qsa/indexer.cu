@@ -449,7 +449,7 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
     const float* __restrict__ scores, std::int32_t max_blocks, std::int32_t ld,
     const std::int32_t* __restrict__ positions, std::int32_t* __restrict__ selected,
     std::int32_t* __restrict__ counts, int prof_on, unsigned long long* prof_buf,
-    long long* dbg, int dbg_token, float* rowdump) {
+    long long* dbg, int dbg_token, float* rowdump, int force_fb) {
     static_assert(kSelectThreads * 16 == kBitmapWords, "sixteen bitmap words per thread");
     __shared__ SelectShared sh;
     pdl_trigger();
@@ -537,7 +537,6 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
     if (prof && (candidates < qsa::kTopBlocks || overflow)) {
         atomicAdd(&prof_buf[candidates < qsa::kTopBlocks ? 10 : 11], 1ULL);
     }
-    static const bool force_fb = std::getenv("QW_SEL_FORCE_FB") != nullptr;
     if (!force_fb && candidates >= qsa::kTopBlocks && !overflow && nb <= kBitmapWords * 32) {
         // Every warp histograms every candidate; the iteration count is the same on every lane
         // (the radix visit's ballot/match_any need that).
@@ -782,6 +781,7 @@ void indexer_select_launch(const void* scores, int32_t max_blocks, const int32_t
         cudaMalloc(&p, 300000 * sizeof(float));
         return p;
     }();
+    static const int force_fb = std::getenv("QW_SEL_FORCE_FB") != nullptr ? 1 : 0;
     const int ld      = score_ld(max_blocks);
     const int prof_on = (sp.on && tokens <= 32) ? 1 : 0;  // decode-width calls only
     if (sp.on && !sp.cleared) {
@@ -793,7 +793,7 @@ void indexer_select_launch(const void* scores, int32_t max_blocks, const int32_t
         CUDA_CHECK(pdl_launch(indexer_select_kernel, dim3(chunk), dim3(kSelectThreads), 0, stream,
                               static_cast<const float*>(scores), max_blocks, ld, positions + begin,
                               selected + static_cast<std::int64_t>(begin) * qsa::kTopBlocks,
-                              counts + begin, prof_on, sp.dev, dbg_dev, dbg_token, rowdump));
+                              counts + begin, prof_on, sp.dev, dbg_dev, dbg_token, rowdump, force_fb));
         CUDA_CHECK(cudaGetLastError());
     }
     if (dbg_dev && dbg_token >= 0) {
