@@ -539,7 +539,11 @@ void Engine::Impl::process(RequestState& rq) {
             const std::size_t floor_len =
                 resumed_prompt_len ? resumed_prompt_len : last_prompt_len_;
             const auto newest = sessions_->newest_position();
-            if (newest && *newest > 0 && lcp >= floor_len &&
+            static const int splice_resume = [] {
+                const char* v = std::getenv("PICKLE_SPLICE_RESUME");
+                return v != nullptr ? std::atoi(v) : 1;
+            }();
+            if (splice_resume && newest && *newest > 0 && lcp >= floor_len &&
                 static_cast<std::size_t>(*newest) >= lcp && rq.prompt.answer_end_token &&
                 seq_.size() >= floor_len) {
                 const std::size_t boundary = *rq.prompt.answer_end_token;
@@ -551,10 +555,9 @@ void Engine::Impl::process(RequestState& rq) {
                         prompt.begin() + static_cast<std::ptrdiff_t>(boundary));
                     const std::string old_text = frontend.decode(old_answer, false);
                     const std::string new_text = frontend.decode(new_answer, false);
-                    const std::int32_t at =
-                        trim_copy(old_text) == trim_copy(new_text)
-                            ? sessions_->restore_at(*rt_, *newest)
-                            : 0;
+                    const bool same_text = trim_copy(old_text) == trim_copy(new_text);
+                    const std::int32_t at = same_text ? sessions_->restore_at(*rt_, *newest)
+                                                      : 0;
                     if (at > 0) {
                         reused  = at;
                         splice_boundary = boundary;
@@ -567,6 +570,10 @@ void Engine::Impl::process(RequestState& rq) {
                                      "re-prefilling {} of {}",
                                      static_cast<long>(at), prompt.size() - boundary,
                                      prompt.size());
+                    } else if (!same_text) {
+                        spdlog::debug("splice resume skipped: the answer text differs\n  old: {:.80}\n "
+                                      " new: {:.80}",
+                                      old_text, new_text);
                     }
                 }
             }
