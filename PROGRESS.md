@@ -1847,3 +1847,164 @@ none duplicating the supervisor's:
 - W4 `iter29-tier-hot`: RAM tier: hot window follows the newest tokens; get the -0.3 % prefill back when the tier
   is off; harder recall test (non-repetitive filler, facts at 10/25/50/75 %).
 - W5 desktop A/A of ab-real.py (the desktop noise floor, owed since 23:25) + research scan into RESEARCH-WATCH.md.
+
+### Supervisor worker: ab-real.py review follow-up (Codex, 6 points)
+
+Branch sup-noise-floor at 265832c (17f0886, then main merged in). Pushed, NOT merged to main. GPU-free self-test passes. No GPU rerun: the CI computation is unchanged, only the labels and checks.
+1. Fixed. The parent-lock skip now needs proof: an ancestor has the file open AND owns the active FLOCK on its inode in /proc/locks. Open but not the holder -> refuse with a message (tested). Verified on aidator under an outer flock: proven, runs.
+2. Fixed. The first-server guard counts a server only once it answers /v1/models.
+3. Fixed. Any failed request -> verdict INVALID, with failures per run printed (tested).
+4. Fixed. A CI spanning 0 now reads "INCONCLUSIVE (... resolves only |delta| > ~X%)". Downstream readers must expect INCONCLUSIVE/INVALID instead of NO DIFFERENCE.
+5. Partly. Self-test case added: A/A with flips plus 4 % slow drift gives WIN/LOSS in 2 % of 200 trials. No blocked ABBA bootstrap: drift only widens the independent-run CI (conservative), and 2 blocks at rounds 4 are too few to resample. Documented in --help.
+6. Fixed. With fewer than 4 runs per side, or unequal flip counts between sides, the verdict line adds "run more rounds"; documented in --help. Flips are now counted per side.
+
+(01:10, supervising session: the Codex points on ab-real.py are fixed on sup-noise-floor @ 265832c (lock skip only
+when an ancestor provably holds the lock, otherwise it refuses; watchdog arms when /v1/models answers; any failed
+request makes the verdict INVALID; a CI spanning 0 now prints "INCONCLUSIVE (resolves only |delta| > X%)" instead
+of "NO DIFFERENCE"; "run more rounds" hint). Self-test passes. FOR THE LOOP: merge sup-noise-floor (tooling only).
+Anything that parses the old "NO DIFFERENCE" string must be updated. That worker moves to the draft forward
+(15.3 % of a real round, the second-largest ceiling in the round budget): branch sup-draft-forward.)
+
+### Supervisor worker: real_agent workload and decode at depth (branch sup-real-agent-bench @ 0da89bd)
+- **Workload.** Run it with `PICKLE_REAL_AGENT=1 [PICKLE_AGENT_DEPTHS=100000,150000 PICKLE_AGENT_TURNS=16 PICKLE_AGENT_VARIANTS=think,nothink] bench/bench.py <serve> <tag>`.
+  For paired A/B: `bench/ab-real.py --workload agent --agent-depth 150000 --agent-turns 12 [--agent-nothink]`; pairs are (turn, seed).
+  - Prefix: a synthetic, seeded, stable prefix with a system prompt, 6 tool schemas, and a chain of (tool call, tool result) pairs
+    (code reads, pytest/build logs, grep). The actual size is 115K / 172K tokens for the 100K / 150K targets.
+  - Turns: 16 short turns. Each adds one tool result (or a user nudge) of 24-200 uncached tokens and asks for the next call.
+  - Sampling: T 0.7, top_p 0.8. The server is started with Fast Friend's flags (ctx 262144, snapshots 16).
+  - Variants: `real_agent` sends no thinking field (as pi does). `real_agent_nothink` sends enable_thinking false + effort none.
+  - Measurement: a tool call streams as one burst at the end, so decode speed comes from the server's predicted_ms.
+    fixed = wall - prompt_ms - predicted_ms. One run took 50 s after the first prefills.
+  - Limitation: on this synthetic history the model writes short calls (29-68 tokens; real median 120) and barely thinks
+    (reasoning about 1 token). The think variant therefore under-represents the 39 % of real turns that think.
+    Use it for per-turn overhead and depth effects. bench real_* still covers long thinking.
+- **real_agent results** (aidator, main 1676435; 16 turns each; median per turn):
+  | variant / depth | wall ms | small prefill (tok / ms) | decode ms | fixed ms | decode tok/s (tok-w) | accept |
+  |---|---|---|---|---|---|---|
+  | think 3.4K | 100.6 | 211 / 36.1 | 51.2 | 9.7 | 712 | 0.53 |
+  | think 115K | 99.1 | 65 / 24.4 | 42.2 | 24.8 | 668 | 0.42 |
+  | think 172K | 110.3 | 132 / 30.0 | 42.8 | 41.9 | 953 | 0.67 |
+  | nothink 3.4K | 96.1 | 181 / 33.7 | 52.3 | 9.1 | 1158 | 0.80 |
+  | nothink 115K | 102.0 | 114 / 31.0 | 45.7 | 27.8 | 712 | 0.46 |
+  | nothink 172K | 116.6 | 155 / 34.4 | 41.7 | 43.6 | 696 | 0.47 |
+  First full-prefix prefill: 115K in 4.7 s, 172K in 7.2-9.0 s (about 24K tok/s). There were no cache misses.
+  Acceptance is noisy at n=16, but JSON at depth looks lower (0.42-0.67) than near depth 0 (0.53-0.80).
+- **Decode step vs depth** (qwengine-profile, CUDA graph, ctx 196608, us/step; files in results/depth-map):
+  | pos | T=1 | T=4 | T=8 |
+  |---|---|---|---|
+  | 256 | 2562 | 3136 | 4021 |
+  | 50K | 2865 (+11.8 %) | 3232 (+3.1 %) | 4089 (+1.7 %) |
+  | 100K | 2895 | 3302 | 4138 |
+  | 150K | 2910 (+13.6 %) | 3299 (+5.2 %) | 4157 (+3.4 %) |
+  Shape: a step at depth 0 to 50K, then nearly flat (+0.5 to +1.7 % from 50K to 150K).
+  Which kernels grow (serialized, 10 QSA layers or 5 draft layers, pos 256 -> 150K, at T=1 / T=8):
+  - idx_select: 31 -> 187 us. Mostly a step by 50K, then slow growth.
+  - idx_score: 26 -> 135 us. This one is linear in context, about 0.7 us per 1K tokens.
+  - qsa_attn: 82 -> 124 us (T=8: 86 -> 208). It saturates once the top-k blocks are full.
+  - DFlash swa_attn: 62 -> 133 us. It saturates once the sliding window is full.
+  - Everything else is flat. The MoE dip at T=8 comes from the constant-token prompt.
+  So the depth-0 bench understates the T=1 step by about 12 % and the T=8 step by about 3 %.
+- **Lever ceilings seen here** (share of a 172K turn of about 110 ms, at today's short outputs):
+  1. **Per-turn fixed cost grows with depth: 9 ms at 3K, 25-28 ms at 115K, 42-44 ms at 172K**, about 38 % of the turn.
+     It scales with prompt size outside the GPU timings, so it is likely host-side: template render + tokenize
+     of the whole 500 KB message list, and/or the prefix-cache compare/snapshot lookup. This is the biggest depth lever:
+     making it O(new tokens) saves about 30-35 ms per turn, 30 % of turn wall. Instrumenting it is the next step.
+  2. **Small prefill**: about 100-200 tokens take 25-35 ms (4-6K tok/s) at every depth, including 3K, so it is not
+     depth-driven. It is about 28 % of the turn. At 18K tok/s it would take about 10 ms, so the ceiling is about -20 ms per turn (18 %).
+  3. **Decode**: about 42 ms per turn (38 %). Attention at depth adds about 3-14 % per step. The ceiling from making
+     indexer select + score depth-flat is about -300 us serialized, roughly 5-7 % of a T=1 step (less at T=8), i.e. about 2-3 ms per turn.
+     Acceptance on JSON at depth (0.4-0.7) is the larger decode lever: +10 % acceptance gives about +6 % decode.
+  4. Turns that really think (39 % in real use) are not reproduced by this history; there decode dominates, as in round-budget.
+
+(01:20, supervising session, judged the depth map (branch sup-real-agent-bench @ 0da89bd): a real-shaped turn at
+172K depth takes ~110 ms: FIXED COST 42-44 ms (9 ms at 3K, 25-28 ms at 115K: grows with prompt size, outside the
+GPU timings, so host-side), decode ~42 ms, small prefill of 100-200 tokens 25-35 ms (the same at every depth,
+although 150 tokens at 26,000 tok/s should take ~6 ms). Decode step itself is only +2..14 % at depth. So for the
+turns the user actually runs, two host/path costs are ~2/3 of the time and both are exact, CPU-side levers:
+- fixed per-turn cost at depth (template + tokenise + cache lookup over the whole prompt each turn): worker in
+  pickle-engine-sup2, branch sup-turn-fixed-cost. Ceiling ~30 % of a turn.
+- small-prefill path (fixed ~25 ms per small chunk): worker in new worktree pickle-engine-sup6, branch
+  sup-small-prefill. Ceiling ~18 % of a turn.
+FOR THE LOOP: merge sup-real-agent-bench (bench tooling: `PICKLE_REAL_AGENT=1 bench/bench.py`,
+`ab-real.py --workload agent`); judge levers on it from now on. Its limit: synthetic turns barely think.)
+
+### Supervisor worker: draft rejections on tool-call output (branch sup-json-accept @ 21a4cca)
+Setup. sup2's real_agent branch had no prompts yet, so I wrote bench/agent_turns.py: a synthetic coding-agent history of
+70.8K tokens (this repo's own sources read through read/grep/bash tool calls; no private data), then 24 requests whose
+answer is one tool call (read/edit/grep/bash) that copies paths, identifiers and code lines from the context. Sampling as pi
+sends it: reasoning_effort none, T 0.7, top_p 0.8. bench/agent-trace.sh runs it as one GPU job on aidator (main + tracing only).
+`PICKLE_ROUND_TRACE=<file>` (default off) logs per round: source, width, accepted, drafts, committed tokens, and the DFlash block
+and lookup proposal on offer. tools/reject_analysis.py classifies the token at each reached position.
+Client-side tok/s is useless here because tool calls arrive in one chunk; all speeds below come from the engine's round times.
+
+MEASURED (sampled run t1: 48 requests, 852 rounds, 2458 committed tokens):
+- Round times at 70K depth: T2 3170, T4 3791, T8 5140 us (about 12% slower than at depth 0). 2.885 tokens/round, 695 tok/s.
+- Acceptance: DFlash rounds 0.400 (606 rounds), lookup rounds 0.613 (245 rounds). Lookup is live under --spec auto and wins 29%
+  of rounds. Overall acceptance 0.466 is lower than the recorded real turns (0.613), so the synthetic set is harder than real use.
+| class of target token | reached | cond. acceptance | share of rejections | share of lost draft tokens |
+|---|---|---|---|---|
+| JSON/XML structure (braces, quotes, colons, commas) | 1030 | 0.788 | 38.0% | 40.2% |
+| verbatim copy (4-gram occurs earlier in context) | 607 | 0.725 | 29.1% | 31.4% |
+| free text / new names | 366 | 0.574 | 27.2% | 24.0% |
+| number | 86 | 0.767 | 3.5% | 3.6% |
+| special/control tokens | 91 | 0.857 | 2.3% | 0.9% |
+- Source choice is the visible gap. In 188 of 606 DFlash rounds (31%), the engine's OWN lookup proposal, which was on offer and
+  passed over, matches the realized path further: +601 tokens, about +24%. The lookup probability `lp` is badly calibrated at
+  depth: at lp 0.2, 73 of 153 such proposals beat DFlash; at lp 0.6, 30 of 41.
+- Existing code tested (greedy only: WEZGINE_LOOKUP_SPLICE is gated to temperature 0, and no switch exists under sampling).
+  Same 24 turns at T=0, one run each: splice on 635.5 tok/s and 2.848 tokens/round; splice off 655.5 tok/s and 2.976. Today's
+  splice trigger (DFlash conf split 0.40, join 0.72) slightly HURTS here (-3%, a single run, so within noise).
+  Greedy outputs: 23 of 24 identical. One read call's "limit" differs (60 vs 170): a numeric near-tie that flips with the
+  verify width (the known width-dependent numerics, iter28), not a wrong acceptance.
+
+ESTIMATED ceilings (offline against the realized sampled path; time from this trace's per-width round times; a matching
+lookup token is counted as accepted, which slightly overstates it under sampling):
+| candidate | ceiling on this workload |
+|---|---|
+| (a) copy/lookup: pick the better source per round (oracle) | +32% tokens/round at the same widths, i.e. up to +32% decode |
+| (a') splice: DFlash accepted prefix + suffix-lookup tail, verify cap 8 (oracle split point) | +28.5% tok/s (+41% tokens) |
+| (c) the same with verify cap 16 (T>8 cost extrapolated linearly) | +10.9%: wider is WORSE than cap 8; widen only conditionally |
+| (b) grammar/schema drafting of structure (fix every structure rejection) | +8.9% (1 token) to +30% (whole tail) tokens; most structure is content-dependent (where a string ends), so the realistic share is lower |
+| fix every copy rejection | +6.8% .. +23.6% tokens (overlaps with a) |
+| (d) draft distillation: DFlash acceptance 0.40 -> 0.55 on tool JSON | about +15% tokens |
+Why iter18's lookup finding does not carry over: at depth 0 on the bench prompts lookup won 3 of 64 rounds. At 70K depth on
+tool calls it wins 29% of rounds as things stand and would win 31% more with good calibration. The premise has flipped at depth.
+Ranking: 1. (a) under sampling: a calibrated per-round choice between lookup and DFlash, plus a splice that works under
+sampling. It is the biggest, cheapest and measured-gap lever: recalibrate lp (per window and depth, from observed
+match lengths) and drop the temperature<=0 gate on splice. 2. (d) distillation on tool JSON. 3. (b) grammar for keys and
+closing structure. (c) only as "widen while a long lookup match keeps being accepted".
+Orchestrator: next build = lookup calibration + splice under sampling, judged on bench/agent-trace.sh (tokens/round and
+round-time tok/s from the trace) and real_*. Nothing to merge from this branch; the tracing switch is reusable.
+
+(01:35, supervising session, judged "draft rejections on tool-call output" (branch sup-json-accept @ 21a4cca):
+on 24 synthetic tool-call turns at 70.8K depth, DFlash acceptance is 0.400, lookup (live under --spec auto) 0.613
+and wins 29 % of rounds; in 31 % of DFlash rounds the lookup proposal that was passed over would have gone further
+(+24 % tokens): the lookup probability estimate is badly calibrated at depth. Rejections: JSON structure 38 %,
+verbatim copy 29 %, free text 27 %. ESTIMATED ceilings: better lookup-vs-DFlash choice up to +32 %, splice under
+sampling +28 %, draft distillation ~+15 %, JSON grammar +9..30 %. The same worker now BUILDS the choice rule
+(branch sup-lookup-choice), then splice under sampling only if it can be kept exact.
+Supervisor workers now, all on what the real-turn maps say pays: lookup choice (sup3), per-turn fixed cost (sup2),
+small-prefill path (sup6), KV persistence across restarts (sup4), cheaper draft forward (sup7), fast-path/flip
+(sup5). Aidator's GPU is the only test card (the desktop is held by :8090), so GPU runs are kept short.)
+
+(00:47 by the clock, supervising session. CLOCK CORRECTION: my notes labelled 23:25 .. 01:35 above were
+stamped by guess and ran up to ~50 min ahead of the real time; their ORDER is right, the times are not. From here on
+I stamp with `date`. DE-DUPLICATION with iteration 29's plan: the loop's W1 (iter29-delta-prefill) and W2
+(iter29-draft-fwd) cover the same levers as my sup6 (small-prefill) and sup7 (draft forward), so I have STOPPED
+those two supervisor workers; any findings they had are handed over below. Remaining supervisor workers, none
+overlapping iter29: sup2 per-turn FIXED cost (host side: template/tokenise/cache lookup; W1 has the GPU prefill
+path), sup3 lookup-vs-DFlash choice on tool-call output, sup4 KV persistence across restarts, sup5 why some servers
+run 3 % faster / flips. They test on aidator; the loop has the desktop GPU.)
+
+### Supervisor worker: small-prefill handover to W1 (iter29-delta-prefill)
+Stopped before any GPU run, so NOTHING HERE IS MEASURED. What can help W1 is code reading plus tools, on branch sup-small-prefill @ 9fd5299 (built on aidator, not run):
+- Tools:
+  - `PICKLE_PREFILL_TIMING=1` logs a `chunktime` line per chunk: entry sync, PLE gather, enqueue, GPU wait, hook.
+  - It also logs a `prefilltime` line per request: prefill vs first_token.
+  - `=2` adds hashes of the snapshot state and the first-token logits, for exactness checks.
+  - `bench/small_prefill.py <serve> --depth 100000 --deltas 100,200,400,1000,4096` appends identical tool results to a real_agent prefix, so A and B see the same prompts.
+- Code-read facts:
+  - The server's prompt_ms runs from t_prefill to t_first. So it includes `first_token()`, which is ungraphed: final_mixer, lm_head, sample, sync_dflash_supplement, an eager dflash_draft_block, then a sync. The restore happens before t_prefill and is not counted.
+  - Chunks under 2048 tokens leave the fast paths (`fast_prefill`, PICKLE_FAST_PREFILL_MIN): MoE takes the exact wgemm path and dense GEMMs the exact FP8 path, on purpose for drafter acceptance.
+  - At T=150 almost all 256 experts get tokens. The weight-read floor is then roughly 10 ms. That is an estimate, not a measurement.
+  - The MoE grid is (N/TN) x (256 + 8T/32) tiles, and `prefill_route_kernel` runs as a single block.
