@@ -1081,3 +1081,23 @@ now the controller can choose it from the objective it actually wants, measured 
   confidence controller stays as the prior of every cell.
 - ctest 7/7 (new `test_spec_yield`: gate reads, unmeasured cell falls back, a bucket that measured
   width 4 at 4 tok/ms over width 8 at 1.7 tok/ms picks 4). Not yet benched on aidator.
+
+### Iteration 23 (forts.) — levers 2+3 in, both default OFF
+- **Lever 2 (shared-expert fusion)** `6b48eb8`: shared expert SwiGLU on main stream (no fork/join),
+  [2048,512] FP8 down rides inside moe_down_combine_decode (each tile CTA computes its 16 channels
+  in shared memory, y_shared never through DRAM). Gate `PICKLE_MOE_SHARED_FUSE`.
+- **Lever 3 (YieldTable)** `efd1207`: cells [source][acceptance bucket 0..4][width 1..8], value =
+  tokens per step ms. decide() scores each (source,k) with cell shrunk toward analytic model (8
+  pseudo-obs). Gate `PICKLE_SPEC_YIELD`. gamma 1.25 conf controller stays as prior.
+- **Aidator 2x2** (all default OFF now, `b42950a`):
+  | FUSE | YIELD | svg | codegen | chat | prose | prefill | real |
+  |------|-------|------|---------|------|-------|---------|------|
+  | ON | ON | 1176 | 972 | 532 | 442 | 26064 | 663.8 |
+  | ON | OFF | 1234 | 1065 | 663 | 573 | 26033 | 802.4 |
+  | OFF | ON | 1297 | 1063 | 547 | 486 | 26033 | 709.5 |
+  | OFF | OFF | 1229 | 1128 | 684 | 607 | 26047 | 857.5 |
+  Baseline (both OFF) = best real (857.5). FUSE -6.4% real, YIELD -17% real but svg +5.5% (1297>1269).
+- **Verdict**: both OFF = keep rule (real flat, svg within 3%). YIELD helps greedy svg but hurts real;
+  revisit on greedy-only. FUSE hurts real, keep off. ctest 7/7. Released :8090 = 6e6323a.
+- **SVG goal still not met**: 1229/1269 < 1278 on aidator. YIELD's 1297 is the only thing above 1278
+  but it costs real. Next: lever 4 (MinBlocks=8 isolated A/B) or YIELD greedy-only.
