@@ -84,9 +84,12 @@ ModelRuntime::ModelRuntime(const RuntimeOptions& options) : options_(options) {
                 // on RTX 5090 while target verification always uses the full 248,320-row lm_head.
                 int32_t draft_vocab_size = kDefaultDraftVocab;
                 if (has_dflash) {
-                    if (const char* env = std::getenv("QWENGINE_DFLASH_DRAFT_VOCAB")) {
+                    // PICKLE_DFLASH_DRAFT_VOCAB is the same switch under the name pickle-bench forwards.
+                    const char* env = std::getenv("PICKLE_DFLASH_DRAFT_VOCAB");
+                    if (!env) env = std::getenv("QWENGINE_DFLASH_DRAFT_VOCAB");
+                    if (env) {
                         const int v = std::atoi(env);
-                        if (v == 32768 || v == 49152) draft_vocab_size = v;
+                        if (v == 16384 || v == 32768 || v == 49152) draft_vocab_size = v;
                     }
                 }
                 constexpr int32_t kSpecialBase  = 248044;

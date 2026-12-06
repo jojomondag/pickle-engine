@@ -52,6 +52,7 @@ extern const Fp8ShapeEntry kFp8N8192K256;
 extern const Fp8ShapeEntry kFp8N8192K2048;
 extern const Fp8ShapeEntry kFp8N2048K2048;
 extern const Fp8ShapeEntry kFp8N248320K2048;
+extern const Fp8ShapeEntry kFp8N16384K2048;  // smaller draft vocabulary (A/B)
 extern const Fp8ShapeEntry kFp8N32768K2048;  // MTP draft head (draft-vocabulary lm_head rows)
 extern const Fp8ShapeEntry kFp8N49152K2048;
 extern const Fp8ShapeEntry kFp8N512K2048;          // DFlash2 conv proj & context kv_proj
