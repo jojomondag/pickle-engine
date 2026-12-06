@@ -223,6 +223,9 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
     io.pass      = T == 1 ? Pass::Decode : Pass::Verify;
     fwd.embed(io, s);
     for (int32_t l = 0; l < dims::kLayers; ++l) fwd.layer(l, io, s);
+    // The DFlash context projection reads only this step's taps: it overlaps the final mixer,
+    // lm_head and accept on the background stream; only the ring write waits for the accept.
+    const bool ctx_async = dflash_ && fwd.dflash_context_project_async(T, s);
     fwd.final_mixer(rt_.weights().mixer(), ws.X, T, ws.mix, s);
     static const bool kScreenLmHead = []() {
         const char* env = std::getenv("WEZGINE_SCREEN_LM_HEAD");
@@ -317,7 +320,13 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
         k::ple_fold(st.ple_conv_state(), ws.c_record, &out_dev_->licensed_count, T, bg ? bg : s);
     }
     if (dflash_) {
-        fwd.dflash_context_materialize(T, &in_dev_->positions[0], &out_dev_->licensed_count, 0, s);
+        if (ctx_async) {
+            fwd.dflash_context_join(s);
+            fwd.dflash_context_write(T, &in_dev_->positions[0], &out_dev_->licensed_count, 0, s);
+        } else {
+            fwd.dflash_context_materialize(T, &in_dev_->positions[0], &out_dev_->licensed_count,
+                                           0, s);
+        }
         if (draft) {
             fwd.dflash_draft_block(&out_dev_->anchor, &in_dev_->positions[0],
                                    &out_dev_->licensed_count, &in_dev_->seq, config_dev_,

@@ -104,6 +104,18 @@ public:
     void dflash_context_materialize(int32_t T, const int32_t* pos0_dev,
                                     const int32_t* valid_count_dev, int32_t pos0_host,
                                     cudaStream_t s);
+    // The two halves of dflash_context_materialize. project: fc + hidden_norm + the 5 layers'
+    // kv_proj (reads only the tap features, so it may run before the round's accept is known);
+    // write: K norm/RoPE + ring writes of the committed rows.
+    void dflash_context_project(int32_t T, cudaStream_t s);
+    void dflash_context_write(int32_t T, const int32_t* pos0_dev, const int32_t* valid_count_dev,
+                              int32_t pos0_host, cudaStream_t s);
+    // Decode/verify: runs dflash_context_project on the background stream, forked from `s` now
+    // (after the verify layers wrote the taps); dflash_context_join makes `s` wait for it.
+    // Returns false (nothing enqueued) when there is no background stream or it is switched off
+    // (PICKLE_DFLASH_CTX_OVERLAP=0).
+    bool dflash_context_project_async(int32_t T, cudaStream_t s);
+    void dflash_context_join(cudaStream_t s);
     // DFlash2 5-layer block-diffusion draft + candidate selector (writes 7 drafts + distributions).
     // `conf_out` (optional) gets the per-slot selected-token probability (draft confidence).
     void dflash_draft_block(const int32_t* anchor_dev, const int32_t* pos0_dev,
@@ -145,6 +157,9 @@ private:
     bool bg_pending_      = false;
     cudaEvent_t aux_fork_ = nullptr;
     cudaEvent_t aux_join_ = nullptr;
+    cudaEvent_t ctx_fork_ = nullptr;
+    cudaEvent_t ctx_join_ = nullptr;
+    bool ctx_pending_     = false;
     std::function<void(int32_t, int32_t, int32_t)> gr_read_hook_;
 };
 
