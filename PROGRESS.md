@@ -543,21 +543,27 @@ fallback and the HEAD takes the common path — plus the pipeline's non-determin
 flips boundary tokens run-to-run (two baseline runs differ at every verify record too). A HEAD self-comparison (two runs of the SAME build) differs on 170 verify records — more than the HEAD-vs-baseline 60 — so the verify divergence is dominated by inherent pipeline non-determinism, not a systematic common-vs-fallback selection difference (forced-fallback vs common also differ by 240, all within that run-to-run noise). A deterministic
 (ballot + prefix-sum) compaction to make the candidate order reproducible did NOT fix the parity and
 cost +7% on the select (640.9 -> 685.1 us), so it was reverted to the atomic.
-Bench (aidator, results/bench-iter14-interleave.json / -interleave2.json):
-| metric | best iter13 | it14 r1 | it14 r2 |
-| QA / code | 20/5 | 20/5 | 20/5 |
-| svg | 1266 | 1263 | 1264 |
-| codegen | 1033 | 1032 | 1031 |
-| longcode | 1091 | 1034 | 1032 |
-| chat | 650 | 657 | 650 |
-| prose | 593 | 602 | 593 |
-| prefill | 20120 | 19610 | 19473 |
-| real | 824.5 | 787.8 | 807.6 |
-Keep rule: real -2 to -4.4% (a regression, not an improvement) and longcode -5.3% (>3%) — FAILS, so
-NOT merged; branch kept as WIP. svg/codegen/prefill also a touch under best.
-Mechanism: the depth speedup is real and prefill parity is restored, but removing the per-warp cap
-changes the verify path (fallback -> common), which cascades into the longcode generation.
+Bench (aidator, results/bench-iter14-interleave.json / -interleave2.json / -interleave3.json):
+| metric | best iter13 | it14 r1 | it14 r2 | it14 r3 |
+| QA / code | 20/5 | 20/5 | 20/5 | 20/5 |
+| svg | 1266 | 1263 | 1264 | 1265 |
+| codegen | 1033 | 1032 | 1031 | 1032 |
+| longcode | 1091 | 1034 | 1032 | 1009 |
+| chat | 650 | 657 | 650 | 648 |
+| prose | 593 | 602 | 593 | 594 |
+| prefill | 20120 | 19610 | 19473 | 19662 |
+| real | 824.5 | 787.8 | 807.6 | 824.1 |
+Keep rule (r3 settles it): real 787.8 / 807.6 / 824.1 is bench noise — flat, the prize NOT improved
+(the fast select helps only >256K where the overflow fallback fired; the real workloads are ~110-130K
+where it never fired). longcode 1034 / 1032 / 1009 is a real ~6% regression (>3%). svg/codegen within 3%
+of best, QA 20/20 and code 5/5 hold. Both keep conditions fail, so NOT merged; branch kept as WIP.
+Mechanism: the depth speedup (select -58% at 250K/500K) and prefill parity are real; the longcode
+regression is the open question — the interleave fix loses the score/select PDL overlap on long prefills,
+or it is bench noise (the longcode spread is ~2.5%). The verify selection matches the baseline up to
+inherent non-determinism (HEAD self-differs more than HEAD-vs-baseline).
 Durable finding -> docs/RESEARCH.md.
-Next (lever #5, continue): make the HEAD's verify selection bit-identical to the baseline's — give the
-common path the baseline's per-warp-overflow fallback decision, or prove the common-path selection
-equals the fallback's at the boundary — then re-check longcode. The depth speedup should survive.
+Next (lever #5, continue): the verify selection already matches the baseline up to inherent
+non-determinism, so the open item is the longcode regression — if it is the interleave fix's lost PDL
+overlap, recover the split's speed without breaking prefill parity (e.g. size the score workspace to
+`tokens` rows instead of min(tokens, kQueryChunk), so score and select need not interleave). The depth
+speedup (select -58%) is worth keeping.
