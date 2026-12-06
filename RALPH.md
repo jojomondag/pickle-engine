@@ -8,7 +8,8 @@ The greedy bench is the GUARDRAIL, not the prize: the user feels decode under Fa
 noise. Primary target = real-settings decode; keep a change only if it improves that with no greedy metric >3% worse.
 
 Each iteration:
-1. Read docs/NIGHT-ROADMAP.md FIRST (the night's build+test order and keep/drop rules), then docs/LIVING-ARCHITECTURE.md
+1. Read docs/NIGHT-ROADMAP.md FIRST (the night's build+test order and keep/drop rules), then docs/RESOURCES.md
+   (the engine's map of its TWO computers — how to use each independently), then docs/LIVING-ARCHITECTURE.md
    (the living-engine convention: state identity, action ladder r0–r6, gates), then docs/RESEARCH.md,
    PROGRESS.md and results/best.json. Follow the roadmap's order, one lever per iteration. Pick ONE concrete
    hypothesis for the weakest metric
@@ -45,6 +46,16 @@ profilers or other GPU programs here. EVERY GPU program runs on aidator, also ti
 layout dumps: `bench/on-aidator '<cmd>'` (syncs the repo there and runs it; `--file x.cu` copies a scratch file to
 ~/scratch/ first), e.g. `bench/on-aidator --file /tmp/t.cu 'nvcc -arch=sm_120a ~/scratch/t.cu -o ~/scratch/t && ~/scratch/t'`.
 Builds for benchmarks: bench/pickle-bench (also on aidator). Never run nvcc output, servers or profilers locally.
+
+**Two machines, used independently (docs/RESOURCES.md).** The engine has two RTX 5090s and uses both as
+independent improvement tracks: **Track A** = this Ralph loop, which A/B-benches candidates on aidator (the clean
+lab) and keeps `results/best-aidator.json`; **Track B** = `bench/desktop-night.sh`, which benches the DESKTOP's 5090
+under real settings on a quiet window and keeps `results/best.json` current. Run Track B alongside Track A
+(`tmux new-session -d -s desktop-night bench/desktop-night.sh` + its watchdog) so the desktop evolves too. SYNC: a
+lever Track A keeps is merged to `main` and Track B / the live server pick it up; a Track B confirmation (> 5 %, same
+sign as aidator) cements it. Compare numbers only within one machine. The engine is ALWAYS EVOLVING against the
+user's metrics (SVG ≥ 1278, codegen ≥ 1034, chat ≥ 501, prose ≥ 413, prefill ≥ 17447; QA ≥ 19/20, code ≥ 4/5; primary
+= real-settings decode) — find a win, confirm it on real hardware, merge, serve, measure, repeat.
 
 Context is limited: early in the iteration append '## Iteration N (in progress)' with your hypothesis to PROGRESS.md,
 and update it after each milestone (commit hashes, numbers), so nothing is lost if the session ends. Read big files in

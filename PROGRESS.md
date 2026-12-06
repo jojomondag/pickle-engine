@@ -881,3 +881,16 @@ swept into the `wezgine-boost` history by an over-broad `git add -A`; it rides
 along harmlessly (RAM tier default-off; this bench ran with it and everything
 went up). The loop's iter21 stress job was killed mid-run to free the GPU lock
 for these benches; the loop continues.
+
+## Iteration 21 (in progress)
+Track: second track (b) continue — finish the RAM tier eviction path (iter20 left a NaN on the cache-window-crossing chunk).
+Hypothesis: the NaN is a residency/ordering bug in the LRU gather — leads from iter20 in order:
+(a) attention also reads TAIL pages [nb*4, p] whose slots may be stolen; the owner check may only cover selected blocks.
+(b) mirror writes for later QSA layers on the crossing chunk (caches 4-9 showed zero mirror pages).
+(c) the cursor wraps mid-gather across ~4352 CTAs; reserve miss slots before copying, or reset the cursor per step.
+(d) compute-sanitizer memcheck at a pos whose final chunk crosses the window.
+Keep rule: eviction NaN gone, bit-exact vs all-VRAM at 250K, <2%/step, no greedy metric >3% worse, real flat-or-better.
+Note (post-wezgine): the WIP fix swept into 2804c40 is a block->page mapping fix in ram_gather.cu:
+`selected >> 6` treated the block id as a token position; a selected block b covers [4b,4b+4), so its page
+is (b<<2)>>6 = b>>4 (16 blocks per page). Mark AND gather used the wrong page -> the right page was never
+gathered -> NaN attention on the crossing chunk. Needs verification on aidator (the stress run was killed).
