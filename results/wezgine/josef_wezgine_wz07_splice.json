@@ -1,0 +1,49 @@
+{
+  "tag": "wezgine-wz07-splice",
+  "model": "qwen4-35b-a3b",
+  "runs": 3,
+  "presence_penalty": 0.0,
+  "qa": 20,
+  "qa_total": 20,
+  "code": 5,
+  "code_total": 5,
+  "svg": 1230.8,
+  "svg_tokens": 1500,
+  "svg_all": [
+    1230.8,
+    1230.6,
+    1232.3
+  ],
+  "codegen": 1060.2,
+  "codegen_tokens": 1200,
+  "codegen_all": [
+    1064.0,
+    1060.2,
+    1052.3
+  ],
+  "chat": 633.1,
+  "chat_tokens": 359,
+  "chat_all": [
+    625.7,
+    633.1,
+    633.7
+  ],
+  "prose": 564.2,
+  "prose_tokens": 882,
+  "prose_all": [
+    564.2,
+    565.1,
+    560.2
+  ],
+  "longcode": 1030.3,
+  "longcode_tokens": 1200,
+  "longcode_all": [
+    1031.2,
+    1021.6,
+    1030.3
+  ],
+  "prefill": 22080,
+  "prefill_tokens": 16048,
+  "prefill_ttft_s": 0.727,
+  "mem_clock": "13801 MHz"
+}
