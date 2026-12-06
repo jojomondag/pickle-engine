@@ -135,7 +135,8 @@ def real_stream_speed(prompt, mt, seed):
         d = json.loads(line[5:])
         if d.get("usage"):
             usage = d["usage"]
-        for tm in d.get("timings") or []:
+        if isinstance(d.get("timings"), dict):
+            tm = d["timings"]
             draft["n"] += tm.get("draft_n", 0)
             draft["acc"] += tm.get("draft_n_accepted", 0)
         ch = d.get("choices") or []
