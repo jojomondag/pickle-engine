@@ -3,6 +3,9 @@
 #include "engine/speculation.h"
 #include "qwengine/types.h"
 #include "serve/cli_common.h"
+#include "serve/request.h"
+#include "serve/serve_options.h"
+#include "serve/translate.h"
 #include "text/frontend.h"
 #include "text/loop_guard.h"
 #include "text/output_session.h"
@@ -516,8 +519,52 @@ void test_qwen4_frontend_if_present() {
 
 }  // namespace
 
+// Earlier assistant turns reach the prompt without their thinking unless the server or the
+// request asks for it; a final assistant message keeps its thinking.
+void test_history_thinking() {
+    using namespace qwengine::serve;
+    GenerationRequest request;
+    const auto add = [&](ChatRole role, const char* text, const char* thinking) {
+        ChatTurn turn;
+        turn.role = role;
+        turn.content.push_back(ContentPart{.text = text});
+        turn.reasoning_content = thinking;
+        request.messages.push_back(std::move(turn));
+    };
+    add(ChatRole::User, "list the files", "");
+    add(ChatRole::Assistant, "I ran ls.", "Hmm. Let me reconsider.");
+    add(ChatRole::User, "and now?", "");
+    ServeOptions server;
+    {
+        const auto input = to_prompt_input(request, resolve_prompt_semantics(request, server));
+        require(input.messages[1].reasoning_content.empty(), "earlier thinking is left out");
+        require(input.messages[1].content == "I ran ls.", "what the turn said stays");
+    }
+    {
+        ServeOptions keep = server;
+        keep.history_thinking = true;
+        const auto input = to_prompt_input(request, resolve_prompt_semantics(request, keep));
+        require(!input.messages[1].reasoning_content.empty(), "--history-thinking keeps it");
+    }
+    {
+        GenerationRequest asked = request;
+        asked.preserve_thinking = true;
+        const auto input = to_prompt_input(asked, resolve_prompt_semantics(asked, server));
+        require(!input.messages[1].reasoning_content.empty(), "preserve_thinking=true keeps it");
+    }
+    {
+        GenerationRequest continued = request;
+        continued.messages.pop_back();
+        const auto input =
+            to_prompt_input(continued, resolve_prompt_semantics(continued, server));
+        require(!input.messages[1].reasoning_content.empty(), "a final assistant turn keeps it");
+    }
+    std::cout << "  history thinking ok\n";
+}
+
 int main() {
     std::cout << "[test_text_and_spec]\n";
+    test_history_thinking();
     test_reasoning_effort_and_cli();
     test_speculation_controller();
     test_round_conf();

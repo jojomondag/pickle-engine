@@ -155,6 +155,8 @@ ResolvedPromptSemantics resolve_prompt_semantics(const GenerationRequest& reques
         .preserve_thinking         = preserve ? preserve : server.preserve_thinking,
         .chat_template_kwargs_json = kwargs.dump(),
         .drop_thinking_loops       = server.loop_guard,
+        // An explicit preserve_thinking=true in the request asks for the earlier thinking.
+        .drop_history_thinking     = !server.history_thinking && !(preserve && *preserve),
     };
     if (effort) {
         const bool enables = *effort != qwengine::ReasoningEffort::None;
@@ -208,6 +210,13 @@ qwengine::PromptInput to_prompt_input(const GenerationRequest& request,
         } else {
             // Text parts concatenate in order (OpenAI content arrays carry no separators).
             for (const ContentPart& part : turn.content) message.content += part.text;
+        }
+        // The manner of earlier thinking is copied by the next turn (serve_options.h): an earlier
+        // assistant turn keeps what it said and did. A final assistant message is being
+        // continued, not remembered, and keeps its thinking.
+        if (semantics.drop_history_thinking && turn.role == ChatRole::Assistant &&
+            turn_index + 1 < request.messages.size()) {
+            message.reasoning_content.clear();
         }
         // A loop an earlier turn fell into is copied by the next one: the turn is kept up to
         // where its loop began.

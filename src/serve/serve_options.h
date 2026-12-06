@@ -36,6 +36,13 @@ struct ServeOptions {
     // Close thinking that repeats itself, end an answer that does, and leave earlier turns' loops
     // out of the prompt (text/loop_guard.h). --no-loop-guard or PICKLE_LOOP_GUARD=0 turns it off.
     bool loop_guard        = true;
+    // Give the model the thinking of its earlier turns again. Off: the prompt carries what the
+    // earlier turns said and did, not how they thought. Why off: this model copies the manner of
+    // the thinking it is shown. 24 recorded agent situations replayed on 2026-12-06 wrote 44,521
+    // tokens and 1,046 "Hmm" / "let me reconsider" with the earlier thinking in the prompt, and
+    // 8,391 tokens and 16 without it. --history-thinking or PICKLE_HISTORY_THINKING=1 turns it
+    // on; a request that sets preserve_thinking=true gets it too.
+    bool history_thinking  = false;
     int default_max_tokens = kDefaultMaxTokens;
     bool enable_cors       = false; // permissive CORS headers for browser UIs
     // Process-level overrides layered between model/mode defaults and request fields.

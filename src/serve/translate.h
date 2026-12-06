@@ -17,6 +17,8 @@ struct ResolvedPromptSemantics {
     std::string chat_template_kwargs_json;
     // Leave the looping part of earlier turns' thinking out of the prompt (text/loop_guard.h).
     bool drop_thinking_loops = false;
+    // Leave the thinking of earlier assistant turns out of the prompt (ServeOptions::history_thinking).
+    bool drop_history_thinking = false;
 };
 
 ResolvedPromptSemantics resolve_prompt_semantics(const GenerationRequest& req,
