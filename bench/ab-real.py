@@ -505,6 +505,31 @@ def parse_env(items):
     return env
 
 
+def agent_wall_summary(records, n_boot=10000, rng_seed=12345):
+    """Agent workload: per (turn, seed) pair the mean turn wall time per side over its runs; the
+    statistic is the geomean of the B/A wall ratios (<1 = B faster) with a pair bootstrap CI, plus
+    per-side medians of wall, fixed cost, prefill and decode ms and the same-path fraction."""
+    by = {}
+    for r in records:
+        if r.get("error") or not r.get("wall"):
+            continue
+        by.setdefault((r["prompt"], r["seed"]), {}).setdefault(r["side"], []).append(r)
+    pairs = [(sum(x["wall"] for x in v["A"]) / len(v["A"]), sum(x["wall"] for x in v["B"]) / len(v["B"]),
+              {x["path"] for x in v["A"]} == {x["path"] for x in v["B"]})
+             for v in by.values() if "A" in v and "B" in v]
+    if not pairs:
+        return {"error": "no pairs"}
+    logr = [math.log(b / a) for a, b, _ in pairs]
+    rng = random.Random(rng_seed)
+    boots = sorted(math.exp(sum(rng.choice(logr) for _ in logr) / len(logr)) for _ in range(n_boot))
+    med = lambda side, k: round(statistics.median(r[k] for r in records if r["side"] == side and not r.get("error")
+                                                  and k in r), 2)
+    return {"pairs": len(pairs), "wall_ratio_b_over_a": round(math.exp(sum(logr) / len(logr)), 4),
+            "ci95": [round(boots[int(0.025 * n_boot)], 4), round(boots[int(0.975 * n_boot)], 4)],
+            "same_path": round(sum(1 for *_, same in pairs if same) / len(pairs), 3),
+            **{f"{side}_{k}_med": med(side, k) for side in "AB" for k in ("wall", "fixed_ms", "prompt_ms", "predicted_ms")}}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split("\n\n", 1)[1])
@@ -671,6 +696,9 @@ def main(argv=None):
             save()
         s, pairs = summarize(records, args.prompts, args.seed_list, args.bootstrap)
         result["summary"], result["pairs"] = s, pairs
+        if agent:
+            result["agent_wall"] = agent_wall_summary(records, args.bootstrap)
+            log("agent turn wall: " + json.dumps(result["agent_wall"]))
         result["wall_s"] = time.time() - t_start
         save()
         if "error" in s:
