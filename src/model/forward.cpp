@@ -580,10 +580,13 @@ void Forward::moe(const MoeWeights& w, int32_t l, float* X, const StepIo& io, cu
         // inside moe_up_decode (gate|up lanes) and moe_down_combine_decode (32 CTAs on the SMs
         // the routed tiles leave idle), with the same kernel body and schedule as the standalone
         // launches: bit-exact, no aux-stream fork/join, the route->up->down PDL chain unbroken.
-        static const bool fold_shared = [] {
+        // =2: only the gate|up lanes are folded (into moe_up); the shared down stays a standalone
+        // PDL GEMV on the main stream between moe_up and moe_down (A/B probe of the two halves).
+        static const int fold_mode = [] {
             const char* e = std::getenv("PICKLE_MOE_SHARED_FOLD");
-            return e && std::atoi(e) != 0;
+            return e ? std::atoi(e) : 0;
         }();
+        const bool fold_shared = fold_mode != 0;
         const bool fold_sh = fold_shared && !fuse_sh && !ctx_.dense_bf16 &&
                              ctx_.fp8_path != k::Fp8LinearPath::A8 && w.shared_gate_up.codes &&
                              w.shared_gate_up.scales && w.shared_down.codes &&
@@ -603,9 +606,21 @@ void Forward::moe(const MoeWeights& w, int32_t l, float* X, const StepIo& io, cu
                                 ws.moe_decode.wts, s);
             k::moe_up_decode(ws.mix, T, ws.moe_decode.idx, exp, ws.moe_decode.act, /*pdl=*/true, s,
                              &fold);
-            k::moe_down_combine_decode(ws.moe_decode.act, T, ws.moe_decode.idx, ws.moe_decode.wts,
-                                       exp, nullptr, ws.inj, target_X, ws.moe_decode.ypart,
-                                       ws.moe_decode.done, /*pdl=*/!ablate_mlp, s, {}, &fold);
+            if (fold_mode == 2) {
+                dense(ws.shared_h, T, w.shared_down,
+                      k::linear_shared_scale(ws.y_shared, ws.router + dims::kExperts,
+                                             dims::kRouterRows),
+                      s);
+                k::moe_down_combine_decode(ws.moe_decode.act, T, ws.moe_decode.idx,
+                                           ws.moe_decode.wts, exp, ws.y_shared, ws.inj, target_X,
+                                           ws.moe_decode.ypart, ws.moe_decode.done,
+                                           /*pdl=*/!ablate_mlp, s);
+            } else {
+                k::moe_down_combine_decode(ws.moe_decode.act, T, ws.moe_decode.idx,
+                                           ws.moe_decode.wts, exp, nullptr, ws.inj, target_X,
+                                           ws.moe_decode.ypart, ws.moe_decode.done,
+                                           /*pdl=*/!ablate_mlp, s, {}, &fold);
+            }
         } else {
             const cudaStream_t aux    = fuse_sh ? nullptr : fork_aux(io, s);
             const cudaStream_t shared = aux ? aux : s;
