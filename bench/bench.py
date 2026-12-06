@@ -324,9 +324,12 @@ def agent_turn(messages, seed, max_tokens=None, timeout=300, nothink=False):
            "prompt_tokens": usage.get("prompt_tokens", 0), "prompt_n": tm.get("prompt_n", 0), "cache_n": tm.get("cache_n", 0),
            "prompt_ms": tm.get("prompt_ms", 0.0), "predicted_ms": tm.get("predicted_ms", 0.0),
            "draft_n": tm.get("draft_n", 0), "draft_acc": tm.get("draft_n_accepted", 0),
-           "decode": (ct - 1) / (t1 - first) if first and ct > 1 else 0, "tool_call": bool(calls),
-           "path": h.hexdigest()[:16]}
-    rec["fixed_ms"] = max(0.0, rec["ttft"] * 1000 - rec["prompt_ms"])   # TTFT not spent prefilling
+           "tool_call": bool(calls), "path": h.hexdigest()[:16]}
+    # A tool call is streamed as one burst at the end (the parser holds it back), so client-side TTFT ~ wall and
+    # client decode timing is meaningless: decode speed comes from the server's predicted_ms, and the per-turn
+    # fixed cost is the wall time spent neither prefilling nor decoding (HTTP, template, tokenize, cache lookup).
+    rec["decode"] = (ct - 1) / (rec["predicted_ms"] / 1000) if rec["predicted_ms"] > 0 and ct > 1 else 0
+    rec["fixed_ms"] = max(0.0, rec["wall"] * 1000 - rec["prompt_ms"] - rec["predicted_ms"])
     msg = {"role": "assistant", "content": content}
     if reasoning:
         msg["reasoning_content"] = reasoning
@@ -361,11 +364,12 @@ def agent_session(depth, turns=None, seed=1, history_seed=7, timeout=300, nothin
 def agent_summary(first, recs):
     med = lambda k: round(statistics.median(r[k] for r in recs), 4) if recs else 0
     dn = sum(r["draft_n"] for r in recs); da = sum(r["draft_acc"] for r in recs)
-    tok = sum(max(0, r["tokens"] - 1) for r in recs); dec_s = sum(r["wall"] - r["ttft"] for r in recs)
+    tok = sum(max(0, r["tokens"] - 1) for r in recs); dec_s = sum(r["predicted_ms"] for r in recs) / 1000
     return {"depth_tokens": first["prompt_tokens"], "first_prefill_s": round(first["ttft"], 2),
             "first_prefill_tok_s": round(first["prompt_n"] / (first["prompt_ms"] / 1000), 0) if first["prompt_ms"] else 0,
             "turns": len(recs), "wall_med_s": med("wall"), "ttft_med_s": med("ttft"), "prompt_n_med": med("prompt_n"),
-            "prompt_ms_med": med("prompt_ms"), "fixed_ms_med": med("fixed_ms"), "tokens_med": med("tokens"),
+            "prompt_ms_med": med("prompt_ms"), "decode_ms_med": med("predicted_ms"), "fixed_ms_med": med("fixed_ms"),
+            "tokens_med": med("tokens"),
             "decode_med": med("decode"), "decode_tokw": round(tok / dec_s, 1) if dec_s else 0,
             "accept": round(da / dn, 3) if dn else 0.0, "tool_call_frac": round(sum(r["tool_call"] for r in recs) / max(1, len(recs)), 2),
             "think_frac": round(sum(1 for r in recs if r["reasoning"] > 0) / max(1, len(recs)), 2),
@@ -426,7 +430,7 @@ def bench(label, stem):
                 res[key + "_turns"] = [first] + recs
                 print(f"{key}: depth {sm['depth_tokens']} first prefill {sm['first_prefill_s']}s | turn wall med "
                       f"{sm['wall_med_s']}s ttft {sm['ttft_med_s']}s (prefill {sm['prompt_n_med']} tok in "
-                      f"{sm['prompt_ms_med']} ms, fixed {sm['fixed_ms_med']} ms) | decode med {sm['decode_med']:.0f} "
+                      f"{sm['prompt_ms_med']} ms, decode {sm['decode_ms_med']} ms, fixed {sm['fixed_ms_med']} ms) | decode med {sm['decode_med']:.0f} "
                       f"tokw {sm['decode_tokw']} tok/s, accept {sm['accept']}, tokens med {sm['tokens_med']}, "
                       f"tool calls {sm['tool_call_frac']}, think {sm['think_frac']}, misses {sm['cache_miss_turns']}",
                       flush=True)
