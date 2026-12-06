@@ -13,8 +13,14 @@ using C2   = Fp8SimtSchedule<2, 4, 8, 2, 1, Fp8SimtActivationAccess::TokenPacked
                              Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 8>;
 using C4   = Fp8SimtSchedule<2, 4, 8, 4, 1, Fp8SimtActivationAccess::TokenPacked,
                              Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 8>;
+using C5   = Fp8SimtSchedule<2, 4, 8, 5, 1, Fp8SimtActivationAccess::TokenPacked,
+                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 8>;
+using C6   = Fp8SimtSchedule<2, 4, 8, 6, 1, Fp8SimtActivationAccess::TokenPacked,
+                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 8>;
+using C7   = Fp8SimtSchedule<2, 4, 8, 7, 1, Fp8SimtActivationAccess::TokenPacked,
+                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 8>;
 using C8   = Fp8SimtSchedule<2, 4, 8, 8, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 4>;
+                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 8>;
 using C16  = Fp8SimtSchedule<8, 8, 8, 16, 1, Fp8SimtActivationAccess::SharedPhase,
                              Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 1>;
 
@@ -22,6 +28,9 @@ Fp8LaunchFn select_a16(std::int32_t tokens) {
     if (tokens == 1) return launch_fp8_gemv<Geometry, kKind, Gemv>;
     if (tokens <= 2) return launch_fp8_simt<Geometry, kKind, 2, C2>;
     if (tokens <= 4) return launch_fp8_simt<Geometry, kKind, 4, C4>;
+    if (tokens == 5) return launch_fp8_simt<Geometry, kKind, 5, C5>;
+    if (tokens == 6) return launch_fp8_simt<Geometry, kKind, 6, C6>;
+    if (tokens == 7) return launch_fp8_simt<Geometry, kKind, 7, C7>;
     if (tokens <= 8) return launch_fp8_simt<Geometry, kKind, 8, C8>;
     return launch_fp8_simt<Geometry, kKind, 16, C16>;
 }

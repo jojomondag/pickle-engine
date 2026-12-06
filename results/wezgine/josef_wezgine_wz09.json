@@ -1,0 +1,49 @@
+{
+  "tag": "wezgine-wz09-grup-c567",
+  "model": "qwen4-35b-a3b",
+  "runs": 3,
+  "presence_penalty": 0.0,
+  "qa": 20,
+  "qa_total": 20,
+  "code": 5,
+  "code_total": 5,
+  "svg": 1242.7,
+  "svg_tokens": 1500,
+  "svg_all": [
+    1244.1,
+    1242.6,
+    1242.7
+  ],
+  "codegen": 1071.9,
+  "codegen_tokens": 1200,
+  "codegen_all": [
+    1073.4,
+    1071.3,
+    1071.9
+  ],
+  "chat": 616.9,
+  "chat_tokens": 359,
+  "chat_all": [
+    617.7,
+    616.7,
+    616.9
+  ],
+  "prose": 555.2,
+  "prose_tokens": 902,
+  "prose_all": [
+    556.9,
+    555.1,
+    555.2
+  ],
+  "longcode": 1027.0,
+  "longcode_tokens": 1200,
+  "longcode_all": [
+    1027.0,
+    1043.4,
+    1007.3
+  ],
+  "prefill": 22636,
+  "prefill_tokens": 16048,
+  "prefill_ttft_s": 0.709,
+  "mem_clock": "13801 MHz"
+}

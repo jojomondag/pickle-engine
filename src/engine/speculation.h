@@ -119,7 +119,7 @@ class SpeculationController {
       0.85, 0.80, 0.78, 0.75, 0.72, 0.70, 0.68};
   // Step time of width T = 1..8 relative to T = 8 with DFlash2 drafting (RTX 5090, 2026-12-05).
   static constexpr std::array<double, kMaxWidth> kBlockStepShape{
-      0.625, 0.666, 0.716, 0.763, 0.865, 0.911, 0.950, 1.0};
+      0.643, 0.710, 0.755, 0.801, 0.857, 0.906, 0.957, 1.0};
   static constexpr double kBlockStepSeconds = 0.0047;  // D8 before any measurement
   static constexpr double kBlockMaxWeight = 24.0;
   static constexpr double kPooledAlpha = 0.05;         // pooled per-token acceptance
