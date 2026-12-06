@@ -296,7 +296,9 @@ class SpeculationController {
   std::array<double, 2 * kYieldBuckets * kMaxWidth> yield_{};
   std::array<uint32_t, 2 * kYieldBuckets * kMaxWidth> yield_n_{};
   bool yield_enabled_ = true;
-  bool yield_sampled_ = true;  // PICKLE_YIELD_SAMPLED=0: the yield table steers greedy rounds only
+  bool yield_sampled_ = false;  // PICKLE_YIELD_SAMPLED=1: the yield table steers sampling too
+                                // (default off: the measured cells under sampling describe a
+                                // narrower regime and collapse the width — iter24)
   double yield_margin_ = kYieldMarginDefault;  // PICKLE_YIELD_MARGIN: measured-over-model margin
   double bucket_margin_ = kBucketMarginDefault;  // PICKLE_BUCKET_MARGIN: observed-over-predicted
   int bucket_ = kYieldBuckets - 1;
