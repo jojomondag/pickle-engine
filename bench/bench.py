@@ -127,7 +127,7 @@ def real_stream_speed(prompt, mt, seed):
     body = {"model": "qwen4-35b-a3b", "messages": [{"role": "user", "content": prompt}], "max_tokens": mt,
             "temperature": REAL_TEMP, "top_p": REAL_TOP_P, "seed": seed,
             "stream": True, "stream_options": {"include_usage": True}, "enable_thinking": True}
-    t0 = time.time(); first = None; usage = {}
+    t0 = time.time(); first = None; usage = {}; draft = {"n": 0, "acc": 0}
     for line in post(body):
         line = line.decode().strip()
         if not line.startswith("data:") or line.endswith("[DONE]"):
@@ -135,6 +135,9 @@ def real_stream_speed(prompt, mt, seed):
         d = json.loads(line[5:])
         if d.get("usage"):
             usage = d["usage"]
+        for tm in d.get("timings") or []:
+            draft["n"] += tm.get("draft_n", 0)
+            draft["acc"] += tm.get("draft_n_accepted", 0)
         ch = d.get("choices") or []
         if ch:
             delta = ch[0].get("delta") or {}
@@ -144,7 +147,7 @@ def real_stream_speed(prompt, mt, seed):
     ct = usage.get("completion_tokens", 0)
     rt = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens", 0)
     return {"decode": (ct - 1) / (t1 - first) if first and ct > 1 else 0, "ttft": (first or t1) - t0,
-            "tokens": ct, "reasoning": rt}
+            "tokens": ct, "reasoning": rt, "draft_n": draft["n"], "draft_acc": draft["acc"]}
 
 
 def wait_loaded(p):
@@ -189,6 +192,9 @@ def bench(label, stem):
             real_vals[k] = statistics.median(r["decode"] for r in runs)
             res[k] = round(real_vals[k], 1)
             res[k + "_reasoning"] = sum(r["reasoning"] for r in runs) // len(runs)
+            dn = sum(r["draft_n"] for r in runs)
+            da = sum(r["draft_acc"] for r in runs)
+            res[k + "_accept"] = round(da / dn, 3) if dn else 0.0
         pos = [real_vals[k] for k in REAL if real_vals[k] > 0]
         res["real"] = round(math.exp(sum(math.log(v) for v in pos) / len(pos)), 1) if pos else 0
         res["mem_clock"] = subprocess.run(["nvidia-smi", "--query-gpu=clocks.mem", "--format=csv,noheader"],
