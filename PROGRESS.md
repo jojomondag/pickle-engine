@@ -1327,3 +1327,45 @@ and wants neither GPU idle; RALPH.md is updated (Opus workers without a call lim
 - Verdict: nothing to measure; branch not merged (a switch with no effect). Rung r0. Identity unchanged.
 - Side findings: f6f93e3's forward.cpp `w.k == 256` move is a no-op at the default A8 mode 2. The 16:40
   garbage-build culprit is NOT e4da8f0/f6f93e3; it is among b218c2a, 05040c6/0164a34, 6a6a3a2, 4798053, e0a44e3.
+
+(23:05, from the supervising session, the user's direction: do not wait for new research before using the GPUs.
+Earlier iterations already left researched, specced work; BUILD AND MEASURE that now, in parallel with the
+research, one Opus worker per item. aidator has been idle since 22:58, the desktop GPU is mostly idle too.
+Ready items, all from docs/ITER23-NEXT.md and this file:
+- aidator, now: bisect the 16:40 garbage build among b218c2a, 05040c6/0164a34, 6a6a3a2, 4798053, e0a44e3 (W3's
+  finding), and/or same-build repeats of the real-settings bench to give W2's paired A/B harness its noise floor.
+- lever 2: fold the shared expert into the decode MoE launch (bit-exact, -1..3 % step time): implement + bench.
+- lever 5: DRY / no-repeat penalty while thinking: replay bench/loop_guard_corpus.py on the desktop GPU.
+- lever 6: draft-vocab subset / Q4 MTP head: measure acceptance first.
+- YIELD / SpecWidthPolicy per-metric tuning (iter24 benches exist: bench-iter24-*.json).
+Rule of thumb: a GPU job queued on each machine at all times; workers without a GPU write the next candidate.)
+
+(23:10, the user confirmed: go on with the ready items above, split across the Opus workers. Research workers append
+what they find to the pending queue in docs/RESEARCH-WATCH.md; builders work the queue. See RALPH.md, "How the
+work is split".)
+
+(23:10, supervising session, now checking every 10 min by the user's order. Started two supervisor Opus workers
+so no machine waits; do not duplicate them:
+- aidator GPU: same-build noise floor nf1..nf5 (worktree pickle-engine-nf, remote dir Work/pickle-engine-nf).
+- lever 2, shared-expert fold into the decode MoE launch (worktree pickle-engine-sup2, branch
+  sup-shared-expert-fold, remote dir Work/pickle-engine-sup2); benches queue behind the aidator GPU lock.
+Both report here as "### Supervisor worker: ..."; the orchestrator judges and merges. Free for the loop's own
+workers: garbage-build bisect, lever 5 (DRY while thinking, desktop GPU), lever 6, YIELD tuning.)
+
+### Iteration 28, W2 result: where the real-bench noise comes from + bench/ab-real.py (merged, tooling only)
+- Parsed the per-request lines of 92 bench server logs. A request that samples the SAME token path repeats its
+  speed to 0.1-0.3 % (aidator, even across 9 builds). The noise is the PATH: in about a third of same-config runs
+  the sampled path flips (seed is honoured, sampling_device.cuh:101; the flip is inferred to come from
+  non-deterministic GPU reductions changing a width decision, then carried by the per-server SpeculationController
+  EMAs), and different paths differ 6-10 % rms per request = 1-5 % per 12-request run. That is the 830-859 spread.
+- The iter24 "750.4" baseline run (iter24-ys-off) was NOT noise: 2500-2900 drafts/request and acceptance .34-.43
+  vs 1800 and .45-.65 in off2-4, i.e. the narrow-width pattern; that run very likely had the sampled yield table on.
+- Desktop only: step changes on identical paths (-2.3 %, -7.7 % between runs) = machine state; aidator never.
+- `bench/ab-real.py` (+ bench/test_ab_real.py, bench.py now importable): fresh servers in ABBA order, 48 seeds x 3
+  prompts = 144 pairs, prompt-stratified bootstrap 95 % CI, falls back to a tokens-weighted ratio when the paths
+  differ, verdict line WIN / LOSS / NO DIFFERENCE. ~17 min for --rounds 2. Resolves 2 % when paths differ; 0.3 %
+  when they stay equal (kernel-only levers: --seeds 8 --rounds 4, ~7 min).
+- Orchestrator's check: the GPU-free self-test passes; one of four runs had 1 failing check, a statistical one
+  (a 95 % CI misses by design 1 in 20), not a logic error. NOT yet run against a real server: the first A/A on
+  each machine must show a CI spanning 0 before any verdict from it is trusted.
+- From now on a lever's real-decode verdict comes from ab-real.py, not from two single pickle-bench runs.
