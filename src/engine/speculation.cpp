@@ -223,7 +223,8 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
   }
   const auto throughput = [&](SpecSource source, int k) {
     const double model = value(source, k);
-    if (!yield_enabled_ || !greedy || source == SpecSource::None || k <= 0) return model;
+    if (!yield_enabled_ || !greedy || bucket_ < kYieldMinBucket ||
+        source == SpecSource::None || k <= 0) return model;
     const std::size_t cell = yield_cell(source, bucket_, 1 + k);
     if (cell >= yield_.size()) return model;
     const double n = double(yield_n_[cell]);
@@ -232,7 +233,8 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
     return (n * measured + kYieldPrior * model) / (n + kYieldPrior);
   };
   const auto yield_trusted = [&](SpecSource source, int k) {
-    if (!yield_enabled_ || !greedy || source == SpecSource::None || k <= 0) return false;
+    if (!yield_enabled_ || !greedy || bucket_ < kYieldMinBucket ||
+        source == SpecSource::None || k <= 0) return false;
     const std::size_t cell = yield_cell(source, bucket_, 1 + k);
     return cell < yield_n_.size() && double(yield_n_[cell]) >= kYieldTrust;
   };

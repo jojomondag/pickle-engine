@@ -176,6 +176,7 @@ class SpeculationController {
   static constexpr double kYieldPrior = 8.0;       // pseudo-samples the analytic model counts as
   static constexpr double kYieldTrust = 6.0;       // samples a cell needs to outrank the margin
   static constexpr double kYieldCellAlpha = 0.05;  // EMA once a cell has warmed up
+  static constexpr int kYieldMinBucket = 3;        // only trust the yield table at high confidence
   static constexpr std::size_t kNoCell = std::size_t(-1);  // not a cell the table keeps
 
   explicit SpeculationController(SpeculationMode mode, int max_mtp = kMaxMtpDrafts,
@@ -275,7 +276,7 @@ class SpeculationController {
   // with the next record_step().
   std::array<double, 2 * kYieldBuckets * kMaxWidth> yield_{};
   std::array<uint32_t, 2 * kYieldBuckets * kMaxWidth> yield_n_{};
-  bool yield_enabled_ = false;
+  bool yield_enabled_ = true;
   int bucket_ = kYieldBuckets - 1;
   SpecSource pending_source_ = SpecSource::None;
   int pending_width_ = 0;
