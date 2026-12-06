@@ -29,7 +29,7 @@ Does NOT touch the live server on :8090 (the caller stops it first and starts it
 refuses to run while :8090 answers unless --allow-live). Takes flock ~/.pickle-gpu.lock unless --no-lock.
 Writes results/ab-<tag>.json (+ results/ab-<tag>.<run>.server.log per run).
 """
-import argparse, atexit, fcntl, importlib.util, json, math, os, random, shutil, signal, subprocess, sys, time
+import argparse, atexit, statistics, fcntl, importlib.util, json, math, os, random, shutil, signal, subprocess, sys, time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -295,6 +295,12 @@ def main(argv=None):
     ap.add_argument("--seed-base", type=int, default=1, help="first seed (default 1 = bench.py's seeds 1-4 first)")
     ap.add_argument("--prompts", default=",".join(bench.REAL), help="comma list of bench.REAL keys")
     ap.add_argument("--max-tokens", type=int, default=0, help="override bench's max tokens (0 = bench's, 1500)")
+    ap.add_argument("--workload", choices=["real", "agent"], default="real",
+                    help="real = bench.REAL prompts; agent = bench.py real_agent sessions (pairs = (turn, seed))")
+    ap.add_argument("--agent-depth", type=int, default=150000, help="agent: stable prefix size in tokens")
+    ap.add_argument("--agent-turns", type=int, default=12, help="agent: scored short turns per session")
+    ap.add_argument("--agent-nothink", action="store_true",
+                    help="agent: thinking explicitly off (real_agent_nothink); default sends no thinking field")
     ap.add_argument("--warmup", type=int, default=1, help="unscored requests after each load (default 1)")
     ap.add_argument("--tag", default=time.strftime("%m%d-%H%M"))
     ap.add_argument("--port", type=int, default=bench.PORT)
@@ -311,6 +317,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     args.prompts = [k.strip() for k in args.prompts.split(",") if k.strip()]
     for k in args.prompts:
+        if args.workload == "agent":
+            break
         if k not in bench.REAL:
             raise SystemExit(f"unknown prompt {k!r}; choose from {list(bench.REAL)}")
     args.seed_list = list(range(args.seed_base, args.seed_base + args.seeds))
@@ -343,7 +351,11 @@ def main(argv=None):
 
     bench.PORT = args.port               # bench.post() reads the module global at call time
     stem = args.pack
-    cmd_fn = lambda serve, port: bench.server_cmd(serve, stem, port)
+    agent = args.workload == "agent"
+    if agent:
+        args.prompts = [f"t{i}" for i in range(1, args.agent_turns + 1)]
+        args.warmup = 0            # the session's first (full-prefix) turn is unscored and warms up
+    cmd_fn = lambda serve, port: bench.server_cmd(serve, stem, port, agent=agent)
     sides = {"A": (args.a, env_a), "B": (args.b, env_b)}
     order = run_order(args.rounds)
     plan = [(s, k) for s in args.seed_list for k in args.prompts]
@@ -378,7 +390,25 @@ def main(argv=None):
                                             timeout=args.request_timeout)
                 run["gpu"] = gpu_state(not args.no_gpu_tools)
                 mine = []
-                for seed, k in plan:
+                if agent:
+                    for seed in args.seed_list:
+                        try:
+                            first, recs = bench.agent_session(args.agent_depth, args.agent_turns, seed,
+                                                              timeout=args.request_timeout,
+                                                              nothink=args.agent_nothink)
+                        except Exception as e:
+                            if p.poll() is not None:
+                                raise RuntimeError(f"server died during run {idx} (log {logpath})")
+                            log(f"agent session seed {seed} failed: {type(e).__name__}: {e}")
+                            continue
+                        run.setdefault("first_prefill_s", []).append(round(first["ttft"], 2))
+                        for r in recs:
+                            r.update(side=side, run=idx, prompt=f"t{r['turn']}", seed=seed)
+                            records.append(r); mine.append(r)
+                    plan_iter = []
+                else:
+                    plan_iter = plan
+                for seed, k in plan_iter:
                     prompt, mt = bench.REAL[k]
                     t0 = time.time()
                     try:
@@ -394,6 +424,8 @@ def main(argv=None):
                 run["n"] = len(ok)
                 run["errors"] = len(mine) - len(ok)
                 run["tok_s"] = side_speed(ok) if ok else 0.0
+                if agent and ok:
+                    run["turn_wall_med"] = statistics.median(r["wall"] for r in ok)
                 run["gpu_after"] = gpu_state(not args.no_gpu_tools)
             finally:
                 stop_server(p, args.port)
