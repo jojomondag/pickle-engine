@@ -13,14 +13,25 @@ using C2   = Fp8SimtSchedule<2, 4, 8, 2, 1, Fp8SimtActivationAccess::TokenPacked
                              Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 8>;
 using C4   = Fp8SimtSchedule<2, 4, 8, 4, 1, Fp8SimtActivationAccess::TokenPacked,
                              Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 8>;
+// Wezgine lever 5 (e4da8f0) raised C8 MinBlocksPerSm 4 -> 8 and gave the new C5/C6/C7 8 too.
+// -DPICKLE_MINBLOCKS_LEGACY=ON restores 4 (what T=5..8 ran with before, via C8) for the A/B.
+#if defined(PICKLE_MINBLOCKS_LEGACY)
+constexpr int kWideMinBlocks = 4;
+#else
+constexpr int kWideMinBlocks = 8;
+#endif
 using C5   = Fp8SimtSchedule<2, 4, 8, 5, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 8>;
+                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous,
+                             kWideMinBlocks>;
 using C6   = Fp8SimtSchedule<2, 4, 8, 6, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 8>;
+                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous,
+                             kWideMinBlocks>;
 using C7   = Fp8SimtSchedule<2, 4, 8, 7, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 8>;
+                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous,
+                             kWideMinBlocks>;
 using C8   = Fp8SimtSchedule<2, 4, 8, 8, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 8>;
+                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous,
+                             kWideMinBlocks>;
 using C16  = Fp8SimtSchedule<8, 8, 8, 16, 1, Fp8SimtActivationAccess::SharedPhase,
                              Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 1>;
 

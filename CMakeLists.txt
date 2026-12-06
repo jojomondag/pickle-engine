@@ -16,6 +16,12 @@ project(qwengine LANGUAGES C CXX CUDA)
 
 option(QWENGINE_BUILD_TESTS "Build qwengine tests" OFF)
 option(QWENGINE_BUILD_BENCH "Build qwengine-bench" ON)
+# A/B switch for wezgine lever 5 (e4da8f0): ON restores the pre-lever MinBlocksPerSm of the
+# gr_up [8192,256] C5..C8 SIMT schedules (8 -> 4). Everything else in that commit stays.
+option(PICKLE_MINBLOCKS_LEGACY "gr_up C5..C8 MinBlocksPerSm=4 (pre-e4da8f0) instead of 8" OFF)
+if(PICKLE_MINBLOCKS_LEGACY)
+  add_compile_definitions(PICKLE_MINBLOCKS_LEGACY=1)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
