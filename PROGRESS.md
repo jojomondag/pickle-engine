@@ -621,7 +621,7 @@ Next: lever #6 (roadmap) — cache-miss TTFT / resume: fix the re-tokenise misma
 the generation end instead of re-prefilling the whole answer (CPU-only, exact). Or second track (b): the
 RAM tier for old KV past 256K, now that the selector is kept.
 
-## Iteration 16 (in progress)
+## Iteration 16 (finished in 17)
 Hypothesis (roadmap lever #6): the cache-miss TTFT — a follow-up turn whose echoed answer does not
 re-tokenise to the generated ids resumes at the prompt-end snapshot and RE-PREFILLS the whole answer.
 Live-log census (basalt-serve.log, requests 53-92): ~half the turns reuse everything (reused = gen end),
@@ -637,7 +637,7 @@ re-tokenisation, not an edited answer): restore the GENERATION-END snapshot and 
 after the echoed answer; seq_ = old seq_[0..gen_end) + prompt[t..] (the engine's own tokens stay canonical).
 Gated so an edited/dropped answer (FIXED_REPLY-style, conv_cache_test) re-prefills as today.
 
-### Iteration 16+17 result: the splice resume works — KEPT (roadmap lever #6 done)
+## Iteration 17 (kept) — the splice resume works, roadmap lever #6 done
 Iteration 16 had the design and a WIP branch; iteration 17 finished it on aidator (commits 2fa46d9..6a0ddd0,
 merged to main). Three bugs between the WIP and a working splice:
 1. The old answer region runs to seq_'s END and so carries the committed turn terminator (the "<|im_end|>"
