@@ -855,6 +855,9 @@ __device__ __forceinline__ unsigned long long warp_merge_top16(unsigned long lon
 __launch_bounds__(256) __global__
     void dflash_topk16_stage1_kernel(const float* __restrict__ logits, std::int32_t vocab,
                                      unsigned long long* __restrict__ tile_ws) {
+    pdl_trigger();  // exp-wz22: PDL chain across the draft block (no-ops in ordinary launches)
+    pdl_wait();
+    logits = pdl_coherent(logits);
     const int tile = static_cast<int>(blockIdx.x);  // 0..kDflashTopkTiles-1
     const int row  = static_cast<int>(blockIdx.y);  // 0..rows-1
     const int warp = static_cast<int>(threadIdx.x) >> 5;  // 0..7
@@ -911,6 +914,12 @@ __launch_bounds__(256) __global__
                                      const std::int32_t* __restrict__ supp_count_dev,
                                      float* __restrict__ out_vals,
                                      std::int32_t* __restrict__ out_ids) {
+    pdl_trigger();
+    pdl_wait();
+    tile_ws        = pdl_coherent(tile_ws);
+    supp_logits    = pdl_coherent(supp_logits);
+    supp_ids       = pdl_coherent(supp_ids);
+    supp_count_dev = pdl_coherent(supp_count_dev);
     const int row  = static_cast<int>(blockIdx.x);
     const int warp = static_cast<int>(threadIdx.x) >> 5;  // 0..7, each warp reduces 8 tiles
     const int lane = static_cast<int>(threadIdx.x) & 31;
@@ -1132,6 +1141,15 @@ __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
     const SamplingConfig* __restrict__ cfg_ptr, std::int32_t slots,
     std::int32_t* __restrict__ drafts_out, DraftDistribution* __restrict__ dists_out,
     float* __restrict__ conf_out, int parallel_sel) {
+    pdl_trigger();
+    pdl_wait();
+    topk_vals    = pdl_coherent(topk_vals);
+    topk_ids     = pdl_coherent(topk_ids);
+    g_proj       = pdl_coherent(g_proj);
+    anchor_dev   = pdl_coherent(anchor_dev);
+    frontier_dev = pdl_coherent(frontier_dev);
+    seq_dev      = pdl_coherent(seq_dev);
+    cfg_ptr      = pdl_coherent(cfg_ptr);
     const int r    = static_cast<int>(threadIdx.x);  // 0..255
     const int cand = r >> 4;                         // 0..15 (16 candidates in parallel!)
     const int sub  = r & 15;                         // 0..15 (16 threads per candidate)
@@ -1413,12 +1431,11 @@ void dflash_topk16(const float* logits, std::int32_t rows, std::int32_t vocab,
                    const std::int32_t* id_map, unsigned long long* tile_ws, float* out_vals,
                    std::int32_t* out_ids, cudaStream_t stream, const float* supp_logits,
                    const std::int32_t* supp_ids, const std::int32_t* supp_count_dev) {
-    dflash_topk16_stage1_kernel<<<dim3(kDflashTopkTiles, unsigned(rows)), 256, 0, stream>>>(
-        logits, vocab, tile_ws);
-    CUDA_CHECK(cudaGetLastError());
-    dflash_topk16_stage2_kernel<<<dim3(unsigned(rows)), 256, 0, stream>>>(
-        tile_ws, id_map, supp_logits, supp_ids, supp_count_dev, out_vals, out_ids);
-    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(df_launch(dflash_topk16_stage1_kernel, dim3(kDflashTopkTiles, unsigned(rows)),
+                         dim3(256), 0, stream, logits, vocab, tile_ws));
+    CUDA_CHECK(df_launch(dflash_topk16_stage2_kernel, dim3(unsigned(rows)), dim3(256), 0, stream,
+                         tile_ws, id_map, supp_logits, supp_ids, supp_count_dev, out_vals,
+                         out_ids));
 }
 
 void dflash_select_candidates(const float* topk_vals, const std::int32_t* topk_ids,
@@ -1428,10 +1445,10 @@ void dflash_select_candidates(const float* topk_vals, const std::int32_t* topk_i
                               const SamplingConfig* config, std::int32_t slots,
                               std::int32_t* drafts_out, DraftDistribution* dists_out,
                               cudaStream_t stream, float* conf_out) {
-    dflash_select_candidates_kernel<<<1, 256, 0, stream>>>(
-        topk_vals, topk_ids, g_proj, pred_cb, succ_cb, anchor_dev, frontier_dev, seq_dev, config,
-        slots, drafts_out, dists_out, conf_out, dflash_parallel_sel() ? 1 : 0);
-    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(df_launch(dflash_select_candidates_kernel, dim3(1), dim3(256), 0, stream, topk_vals,
+                         topk_ids, g_proj, pred_cb, succ_cb, anchor_dev, frontier_dev, seq_dev,
+                         config, slots, drafts_out, dists_out, conf_out,
+                         dflash_parallel_sel() ? 1 : 0));
 }
 
 }  // namespace qwengine::kernels
