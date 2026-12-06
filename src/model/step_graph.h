@@ -48,6 +48,8 @@ class StepRunner {
   // After a prefill: logits of the last prefilled row, sample the first generated token, and
   // (MTP) bridge + draft. `length` = committed tokens (= prompt length).
   StepResult first_token(int32_t length);
+  // PICKLE_PREFILL_TIMING=2: FNV-1a hash of the first-token logits row (exactness checks).
+  [[nodiscard]] uint64_t first_logits_hash() const noexcept { return first_logits_hash_; }
 
   // One decode (k = 0) or verify step: tokens [anchor, drafts[0..k)] at positions
   // rt.position() .. +k. Commits the licensed tokens into the runtime (position/history).
@@ -62,6 +64,7 @@ class StepRunner {
   void warmup_graphs();
 
  private:
+  uint64_t first_logits_hash_ = 0;
   void enqueue_step(int32_t T, cudaStream_t s, bool draft);
   void enqueue_mtp(int32_t T, const float* x_src, cudaStream_t s, bool transition_done);
   void draft_tokens(int32_t rows, const int32_t* positions, int32_t overlay_len,

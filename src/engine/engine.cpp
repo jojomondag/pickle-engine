@@ -41,6 +41,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace qwengine {
 namespace {
@@ -618,6 +619,7 @@ void Engine::Impl::process(RequestState& rq) {
             return;
         }
         local_.computed_prefill_tokens += std::uint64_t(n - reused);
+        const auto t_prefilled = Clock::now();
         // Prompt-end snapshot (a copy of about 75 MB to host). With MTP the first-token pass
         // appends to the MTP layer's state, so the snapshot has to come first. Otherwise that
         // pass only reads the sequence state, and the snapshot waits until the first token is
@@ -630,8 +632,32 @@ void Engine::Impl::process(RequestState& rq) {
             rt_->snapshot_to(state_before.data());
         }
 
+        const auto t_first0            = Clock::now();
         model::StepResult step         = runner_->first_token(n);
         t_first                        = Clock::now();
+        static const bool prefill_timing = [] {
+            const char* e = std::getenv("PICKLE_PREFILL_TIMING");
+            return e != nullptr && (e[0] == '1' || e[0] == '2');
+        }();
+        if (prefill_timing) {
+            const auto ms = [](Clock::time_point a, Clock::time_point b) {
+                return std::chrono::duration<double, std::milli>(b - a).count();
+            };
+            spdlog::info("prefilltime n={} reused={} delta={} begin_to_prefill={:.3f}ms "
+                         "prefill={:.3f}ms pre_first={:.3f}ms first_token={:.3f}ms",
+                         n, reused, n - reused, ms(t_begin, t_prefill), ms(t_prefill, t_prefilled),
+                         ms(t_prefilled, t_first0), ms(t_first0, t_first));
+            if (std::getenv("PICKLE_PREFILL_TIMING")[0] == '2') {
+                // Exactness check: hash of the whole recurrent/snapshot state after the prompt
+                // and of the first-token logits row.
+                std::vector<unsigned char> st(rt_->snapshot_bytes());
+                rt_->snapshot_to(st.data());
+                std::uint64_t h = 1469598103934665603ULL;
+                for (unsigned char c : st) { h ^= c; h *= 1099511628211ULL; }
+                spdlog::info("prefillhash n={} state={:016x} logits={:016x} anchor={}", n, h,
+                             runner_->first_logits_hash(), step.licensed[0]);
+            }
+        }
         result.timings.prefill_seconds = seconds_between(t_prefill, t_first);
         result.timings.prompt_wall_seconds = seconds_between(t_begin, t_first);
         result.timings.first_token_seconds =
