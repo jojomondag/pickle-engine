@@ -714,3 +714,37 @@ Next (iteration 19): levers 1-7 all done. The last kernel lever for the only rem
 us on the T=8 step, risk med (FP32 partial combine; check bit-exactness vs the TILE=16 kernel first).
 Fallbacks: moe_shared width-8 FP8 GEMV shape (-60..110 us serialized, aux stream), or second track (b) the
 RAM tier for old KV past 256K.
+
+## Iteration 19 (in progress)
+Hypothesis (roadmap, last kernel lever for the remaining svg miss 1268 vs 1278, all T=8 rounds):
+moe_down runs at 0.6 TB/s with 128 CTAs on 170 SMs (latency/launch-bound). TILE 16->8 doubles the CTAs;
+expected -120..150 us on the T=8 step. Risk: FP32 partial combine -> check bit-exactness vs TILE=16 first.
+
+### Iteration 19 findings so far (branch iter19-down, commit 1282467)
+TILE 16->8 is STRUCTURALLY IMPOSSIBLE: m16n8k16's M dim = 16 weight rows (g, g+8) and load_w's row+8
+offset is hardcoded; an 8-row block would double weight traffic. The real lever = more CTAs per tile or
+more MLP per CTA. Measured (qwengine-profile, aidator, iters=3, T=8):
+- nuniq (PICKLE_MOE_NUNIQ dump): T=8 slots=64 -> nuniq 12-35, MEAN ~22 (NOT the back-inferred 13-19).
+  Traffic = U x 576 KiB x 40 layers ~ 500 MB/step; at 490-630 us that is 0.8-1.0 TB/s = 128 CTAs x
+  ~8 GB/s per SM. moe_up (4096 CTAs, ~6/SM) also gets ~8.8 GB/s per SM => the PER-SM BW CAP is ~8-9 GB/s;
+  moe_down's ~1.0 TB/s = 128 of 170 SMs x the cap. The "45% of bus" premise was wrong: it is the SM count.
+- Probe 1 PAR=8 (32 warps, 1024 thr): WORSE, moe_down 492->518 (64 regs + spills; more threads != more MLP).
+- Probe 2 G-split (PICKLE_DOWN_SPLIT=2/4): experts partitioned across G CTAs/tile (grid 128xG, 256-thr
+  CTAs PAR=2 -> 3 CTAs/SM), last-arrival combines via ypart global + threadFenceReduction, BIT-EXACT
+  (test parity g=2,4 at T=1/4/8 PASS). G=2: 506 vs 494 (worse); G=4: 608 vs 494 (much worse). Per-CTA BW
+  scales with thread count (~4 GB/s at 256 thr); splitting trades CTA count for per-CTA BW and loses.
+- Probe 3 PF2 (PICKLE_DOWN_PF2): depth-2 prefetch (2 rounds in flight, 106 regs, 0 spills, still 1 CTA/SM):
+  WASH (536 vs 532). In-flight bytes are NOT the limit.
+Bench (results/bench-iter19-down.json, aidator, vs best-aidator iter18): svg 1265 (-0.2%), codegen 1032
+(-0.4%), longcode 1079, chat 651 (-1.1%), prose 594 (-1.3%), prefill 19964 (-0.1%), real 824.1 (-0.15%),
+real_chat 706.2 / real_code 834.7 / real_mixed 949.5, QA 20/20, code 5/5 — all within the same-build noise
+floor; the default path is the baseline instantiation (G=1, PF2=false) by construction. best-aidator: no
+per-metric max beaten, unchanged.
+VERDICT: KEPT as neutral infra (nuniq dump + PICKLE_DOWN_PAR/SPLIT/PF2 gates + the bit-exact split-parity
+test), merged to main (1282467), pushed. The moe_down hypothesis itself is DEAD at this kernel shape: the
+stage sits at the per-SM BW cap (~8-9 GB/s, confirmed by moe_up at ~6 CTAs/SM) x 128 of 170 SMs; only
+fewer bytes (format) or a different overlap could move it — depth (PF2) and CTA count (G-split) do not.
+Durable findings -> docs/RESEARCH.md.
+Next (iteration 20): second track (b) — the RAM tier for old KV past 256K (tools/ramkv/, design in
+RESEARCH.md "Context beyond 256K"): behind a flag, default off, bit-exact vs the all-VRAM path at 250K and
+<2% per step. Main-track levers 1-7 + moe_down are all spent; svg 1265-1268 vs 1278 is inside run noise.

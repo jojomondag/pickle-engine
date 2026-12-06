@@ -410,3 +410,23 @@ reference, tolerance and label, and a new T=2048 case covers the gate boundary +
 
 Lesson: a kernel that grows an env gate must check what its tests assert — the gate changed which path
 runs without changing any signature, so the break was silent (bench never ran ctest).
+
+## Iteration 19: moe_down is at the per-SM bandwidth cap, not a tiling problem (2026-12-06)
+The "moe_down TILE 16->8" lever (COMPETITOR-WINS, from iter18) died on contact with the code and the numbers:
+1. TILE 16->8 is structurally impossible: m16n8k16's M dimension is 16 weight rows (lane g and g+8) and
+   load_w's row+8 partner offset is hardcoded; an 8-row block would read every row twice.
+2. nuniq MEASURED (PICKLE_MOE_NUNIQ): T=8 -> 64 slots route to 12-35 unique experts, MEAN ~22 (the
+   back-inferred 13-19 was too low; the "45% of bus" figure was circular — it assumed U without measuring).
+   Traffic = U x 576 KiB x 40 layers ~ 500 MB/step at 490-630 us = 0.8-1.0 TB/s = 128 CTAs x ~8 GB/s/SM.
+3. The per-SM cap is ~8-9 GB/s: moe_up (4096 CTAs, ~6 resident/SM) also lands at ~8.8 GB/s per SM. So
+   moe_down's ~1.0 TB/s = (128 of 170 SMs) x the cap — the missing SMs, not the tiling, are the gap.
+4. Every structural probe loses or washes (aidator, interleaved, iters=3): PAR=8 (32 warps) 492->518
+   (spills); G-split G=2 (256 CTAs x 256 thr, 3 CTAs/SM, last-arrival combine, bit-exact) 494->506;
+   G-split G=4 (512 CTAs) 494->608 — per-CTA bandwidth scales with thread count (~4 GB/s at 256 thr), so
+   splitting trades CTA count for per-CTA BW and loses; PF2 (depth-2 prefetch, 106 regs, 0 spills, 1 CTA/SM)
+   532->536 WASH — in-flight bytes are not the limit either.
+Kept (neutral, all env-gated off): the nuniq dump, PICKLE_DOWN_PAR/SPLIT/PF2 gates, and a bit-exact
+split-parity test (g=2,4 vs the unsplit kernel at T=1/4/8). What COULD still move moe_down: fewer bytes
+per expert (the format is already NVFP4; the 64 KiB/expert of E4M3 scales is 11% of traffic) or overlapping
+it with something else — not depth, not CTA count. The svg "miss" (1265-1268 vs 1278) is inside the run
+noise floor; accept it or attack acceptance (draft quality), not the T=8 kernel.
