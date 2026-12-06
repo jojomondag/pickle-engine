@@ -4,12 +4,15 @@
 #include "core/model_dims.h"
 #include "kernels/gdn/gdn.h"
 #include "kernels/head/head.h"
+#include "kernels/head/sampling_workspace.h"
 #include "kernels/ple/ple.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <cstdlib>
 #include <stdexcept>
+#include <vector>
 
 namespace qwengine::model {
 namespace k = qwengine::kernels;
@@ -38,6 +41,15 @@ DevLayout dev_layout() {
 }
 
 constexpr int32_t kDraftPositionOffset = 2;
+
+// PICKLE_COUPLE_TRACE device snapshot: q[kStepMaxTokens], then p ids/probs [cols][20], support.
+constexpr std::size_t kTraceQ    = 0;
+constexpr std::size_t kTracePIdx = align_up(sizeof(kernels::DraftDistribution) * kStepMaxTokens);
+constexpr std::size_t kTracePProb =
+    kTracePIdx + align_up(sizeof(int32_t) * kernels::kSamplerCandidateCap * kStepMaxTokens);
+constexpr std::size_t kTracePSup =
+    kTracePProb + align_up(sizeof(float) * kernels::kSamplerCandidateCap * kStepMaxTokens);
+constexpr std::size_t kTraceBytes = kTracePSup + align_up(sizeof(int32_t) * kStepMaxTokens);
 
 }  // namespace
 
@@ -76,6 +88,60 @@ StepRunner::StepRunner(ModelRuntime& rt, bool use_graphs, bool mtp, bool logit_d
     out_mapped_   = reinterpret_cast<StepOutDev*>(static_cast<unsigned char*>(host_.device_ptr()) +
                                                 align_up(sizeof(StepInDev)));
     set_sampling(k::SamplingConfig{});
+    if (const char* tp = std::getenv("PICKLE_COUPLE_TRACE"); tp != nullptr && *tp != '\0') {
+        trace_file_ = std::fopen(tp, "ab");
+        if (trace_file_ == nullptr) throw std::runtime_error("PICKLE_COUPLE_TRACE: cannot open file");
+        trace_dev_ = DeviceBuffer(kTraceBytes);
+        trace_dev_.fill(0);
+    }
+}
+
+void StepRunner::trace_snapshot_q(cudaStream_t s) {
+    if (trace_file_ == nullptr) return;
+    CUDA_CHECK(cudaMemcpyAsync(static_cast<unsigned char*>(trace_dev_.p) + kTraceQ, dists_->next,
+                               sizeof(k::DraftDistribution) * kStepMaxTokens,
+                               cudaMemcpyDeviceToDevice, s));
+}
+
+void StepRunner::trace_snapshot_p(int32_t T, cudaStream_t s) {
+    if (trace_file_ == nullptr) return;
+    Workspace& ws = rt_.ws();
+    const k::SamplingWorkspace w =
+        k::make_sampling_workspace_layout(dims::kVocab, T).bind(ws.accept_ws);
+    auto* b = static_cast<unsigned char*>(trace_dev_.p);
+    CUDA_CHECK(cudaMemcpyAsync(b + kTracePIdx, w.dist_idx,
+                               sizeof(int32_t) * k::kSamplerCandidateCap * std::size_t(T),
+                               cudaMemcpyDeviceToDevice, s));
+    CUDA_CHECK(cudaMemcpyAsync(b + kTracePProb, w.dist_prob,
+                               sizeof(float) * k::kSamplerCandidateCap * std::size_t(T),
+                               cudaMemcpyDeviceToDevice, s));
+    CUDA_CHECK(cudaMemcpyAsync(b + kTracePSup, w.dist_support, sizeof(int32_t) * std::size_t(T),
+                               cudaMemcpyDeviceToDevice, s));
+}
+
+// Record: magic 'CPL1', T, anchor, position, draft_kind, accepted, count, drafts[k],
+// licensed[count], q[k] (DraftDistribution), p_support[T], p_idx[T][20], p_prob[T][20].
+void StepRunner::trace_write(int32_t T, int32_t anchor, const StepResult& r) {
+    if (trace_file_ == nullptr || raw_greedy_) return;
+    const int32_t kk = T - 1;
+    const int32_t hdr[7] = {0x314C5043, T, anchor, in_host_->length, in_host_->draft_kind,
+                            r.accepted, r.count};
+    std::fwrite(hdr, sizeof(hdr), 1, trace_file_);
+    if (T < 2) {  // a plain decode round: header + its token only
+        std::fwrite(r.licensed, sizeof(int32_t), std::size_t(r.count), trace_file_);
+        return;
+    }
+    std::vector<unsigned char> h(kTraceBytes);
+    trace_dev_.copy_to_host(h.data(), kTraceBytes);
+    std::fwrite(in_host_->drafts, sizeof(int32_t), std::size_t(kk), trace_file_);
+    std::fwrite(r.licensed, sizeof(int32_t), std::size_t(r.count), trace_file_);
+    std::fwrite(h.data() + kTraceQ, sizeof(k::DraftDistribution), std::size_t(kk), trace_file_);
+    std::fwrite(h.data() + kTracePSup, sizeof(int32_t), std::size_t(T), trace_file_);
+    std::fwrite(h.data() + kTracePIdx, sizeof(int32_t) * k::kSamplerCandidateCap, std::size_t(T),
+                trace_file_);
+    std::fwrite(h.data() + kTracePProb, sizeof(float) * k::kSamplerCandidateCap, std::size_t(T),
+                trace_file_);
+    std::fflush(trace_file_);
 }
 
 void StepRunner::set_sampling(const k::SamplingConfig& config) {
@@ -289,20 +355,24 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
             step_screened_lm_head_sampled_partial(ws.mix, T, q2.codes, q2.scales, lm.codes,
                                                   lm.scales, dims::kVocab, in_dev_, scratch_,
                                                   config_dev_, ws.accept_ws, ws.accept_ws_bytes, s);
+            trace_snapshot_q(s);
             k::speculative_accept_from_partial_tiles(
                 kScreenSampledTiles, out_dev_->target, in_dev_->drafts, &in_dev_->k, T - 1,
                 dims::kVocab, config_dev_, &out_dev_->length, &out_dev_->anchor, out_dev_->licensed,
                 &out_dev_->licensed_count, &out_dev_->accepted, ws.accept_ws, ws.accept_ws_bytes, s,
                 dists_->next, &in_dev_->draft_kind);
+            trace_snapshot_p(T, s);
             step_set_gdn_commit(out_dev_, st.gdn_control(), s);
         } else {
             CUDA_CHECK(cudaMemcpyAsync(&out_dev_->length, &in_dev_->length, sizeof(int32_t),
                                        cudaMemcpyDeviceToDevice, s));
+            trace_snapshot_q(s);
             k::speculative_accept(out_dev_->target, ws.logits, in_dev_->drafts, &in_dev_->k, T - 1,
                                   dims::kVocab, config_dev_, &out_dev_->length, &out_dev_->anchor,
                                   out_dev_->licensed, &out_dev_->licensed_count,
                                   &out_dev_->accepted, ws.accept_ws, ws.accept_ws_bytes, s,
                                   dists_->next, &in_dev_->draft_kind);
+            trace_snapshot_p(T, s);
             step_set_gdn_commit(out_dev_, st.gdn_control(), s);
         }
         // 7680 fold tiles / 128 = 60 exact tiles/CTA (no tail wave); matches the faster ~255 us
@@ -448,6 +518,7 @@ StepResult StepRunner::step(int32_t anchor, std::span<const int32_t> drafts, boo
     const double secs =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     StepResult r = finish(secs, draft);
+    trace_write(T, anchor, r);
     int32_t processed[kStepMaxTokens];
     processed[0] = anchor;
     for (int32_t j = 0; j < r.accepted; ++j) processed[j + 1] = r.licensed[j];
