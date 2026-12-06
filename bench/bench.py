@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Compare Basalt packs on answer quality (exact-answer questions + executed code tasks) and speed
 (decode per workload, prefill). usage: bench_all.py '{"label": "pack-stem", ...}'"""
-import shutil, json, os, re, signal, statistics, subprocess, sys, tempfile, time, urllib.request, math
+import hashlib, shutil, json, os, re, signal, statistics, subprocess, sys, tempfile, time, urllib.request, math
 from concurrent.futures import ThreadPoolExecutor
 
 B = os.path.expanduser("~/Work/basalt-test")
 PORT = 8095
 CHUNK = os.environ.get("PICKLE_CHUNK", "4096")
 PACKS = {"pickle": "Qwen4-35B-A3B-OpenUncensored-NVFP4-qe"}
-SERVE = sys.argv[1]
-TAG = sys.argv[2] if len(sys.argv) > 2 else "run"
+# Importable (bench/ab-real.py reuses the prompts, the request and the server command): the argv
+# parsing and the run itself only happen when this file is the script.
+SERVE = sys.argv[1] if __name__ == "__main__" else None
+TAG = (sys.argv[2] if len(sys.argv) > 2 else "run") if __name__ == "__main__" else "import"
 PROFILE = "serve"
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "results", f"bench-{TAG}.json")
 
@@ -122,14 +124,18 @@ def stream_speed(prompt, mt):
             "prompt_tokens": usage.get("prompt_tokens", 0), "tokens": ct}
 
 
-def real_stream_speed(prompt, mt, seed):
+def real_stream_speed(prompt, mt, seed, timeout=600):
     # Sampling + thinking: the first token may be a reasoning_content delta, so count the first delta of
     # EITHER channel as the start; completion_tokens already includes the reasoning tokens.
+    # `path` hashes the generated text (both channels): two requests with the same path sampled the
+    # same tokens. `timeout` is a hard wall-clock cap on the whole request.
     body = {"model": "qwen4-35b-a3b", "messages": [{"role": "user", "content": prompt}], "max_tokens": mt,
             "temperature": REAL_TEMP, "top_p": REAL_TOP_P, "seed": seed,
             "stream": True, "stream_options": {"include_usage": True}, "enable_thinking": True}
-    t0 = time.time(); first = None; usage = {}; draft = {"n": 0, "acc": 0}
-    for line in post(body):
+    t0 = time.time(); first = None; usage = {}; draft = {"n": 0, "acc": 0}; h = hashlib.sha1()
+    for line in post(body, timeout=min(timeout, 120)):
+        if time.time() - t0 > timeout:
+            raise TimeoutError(f"request exceeded {timeout}s")
         line = line.decode().strip()
         if not line.startswith("data:") or line.endswith("[DONE]"):
             continue
@@ -145,11 +151,13 @@ def real_stream_speed(prompt, mt, seed):
             delta = ch[0].get("delta") or {}
             if (delta.get("content") or delta.get("reasoning_content")) and first is None:
                 first = time.time()
+            h.update(("r" + (delta.get("reasoning_content") or "") + "c" + (delta.get("content") or "")).encode())
     t1 = time.time()
     ct = usage.get("completion_tokens", 0)
     rt = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens", 0)
     return {"decode": (ct - 1) / (t1 - first) if first and ct > 1 else 0, "ttft": (first or t1) - t0,
-            "tokens": ct, "reasoning": rt, "draft_n": draft["n"], "draft_acc": draft["acc"]}
+            "tokens": ct, "reasoning": rt, "draft_n": draft["n"], "draft_acc": draft["acc"],
+            "path": h.hexdigest()[:16]}
 
 
 def wait_loaded(p):
@@ -166,12 +174,23 @@ def wait_loaded(p):
     return False
 
 
-def bench(label, stem):
+def server_cmd(serve, stem, port):
+    """The exact server command line of the bench (ab-real.py starts its servers with it too)."""
+    return [serve, "--model-dir", f"{B}/ckpt/{stem}", "--dflash-dir", f"{B}/ckpt/Qwen4-35B-A3B-Dflash2", "--ctx", "32768",
+            "--prefill-chunk", CHUNK, "--kv", "k8v8", "--spec", "auto", "--host", "127.0.0.1", "--port", str(port)]
+
+
+def server_env(extra=None):
     # The loop guard stays off: a bench measures what the model writes, to its last token.
     env = dict(os.environ, PICKLE_LOOP_GUARD="0", PATH=f"{B}/venv/bin:/opt/cuda/bin:" + os.environ["PATH"])
+    env.update(extra or {})
+    return env
+
+
+def bench(label, stem):
+    env = server_env()
     log = open(OUT + ".server.log", "w")
-    p = subprocess.Popen([SERVE, "--model-dir", f"{B}/ckpt/{stem}", "--dflash-dir", f"{B}/ckpt/Qwen4-35B-A3B-Dflash2", "--ctx", "32768", "--prefill-chunk", CHUNK, "--kv", "k8v8", "--spec", "auto", "--host", "127.0.0.1", "--port", str(PORT)],
-                         stdout=log, stderr=log, env=env, start_new_session=True)
+    p = subprocess.Popen(server_cmd(SERVE, stem, PORT), stdout=log, stderr=log, env=env, start_new_session=True)
     res = {"pack": stem}
     try:
         if not wait_loaded(p):
@@ -234,20 +253,21 @@ def bench(label, stem):
     return res
 
 
-results = {}
-for label, stem in PACKS.items():
-    r = bench(label, stem)
-    results[label] = r
-    json.dump(results, open(OUT, "w"), indent=1)
-    if "error" in r:
-        print(f"{label:16s} ERROR {r['error']}", flush=True)
-    elif REAL_ONLY:
-        print(f"{label:16s} QA - code -  (real only)  prefill {r['prefill']} tok/s"
-              f"  | REAL chat {r.get('real_chat')} code {r.get('real_code')} mixed {r.get('real_mixed')}"
-              f"  real {r.get('real')} tok/s  mem {r['mem_clock']} profile {r['profile_after']}", flush=True)
-    else:
-        print(f"{label:16s} QA {r['qa']}/{len(QA)}  code {r['code']}/{len(CODE)}  svg {r['svg']}  code-gen {r["codegen"]}"
-              f"  longcode {r.get("longcode")}  chat {r["chat"]}  prose {r['prose']}  prefill {r['prefill']} tok/s"
-              f"  | REAL chat {r.get('real_chat')} code {r.get('real_code')} mixed {r.get('real_mixed')}"
-              f"  real {r.get('real')} tok/s  mem {r['mem_clock']} profile {r['profile_after']}", flush=True)
-print("BENCH_DONE", flush=True)
+if __name__ == "__main__":
+  results = {}
+  for label, stem in PACKS.items():
+      r = bench(label, stem)
+      results[label] = r
+      json.dump(results, open(OUT, "w"), indent=1)
+      if "error" in r:
+          print(f"{label:16s} ERROR {r['error']}", flush=True)
+      elif REAL_ONLY:
+          print(f"{label:16s} QA - code -  (real only)  prefill {r['prefill']} tok/s"
+                f"  | REAL chat {r.get('real_chat')} code {r.get('real_code')} mixed {r.get('real_mixed')}"
+                f"  real {r.get('real')} tok/s  mem {r['mem_clock']} profile {r['profile_after']}", flush=True)
+      else:
+          print(f"{label:16s} QA {r['qa']}/{len(QA)}  code {r['code']}/{len(CODE)}  svg {r['svg']}  code-gen {r["codegen"]}"
+                f"  longcode {r.get("longcode")}  chat {r["chat"]}  prose {r['prose']}  prefill {r['prefill']} tok/s"
+                f"  | REAL chat {r.get('real_chat')} code {r.get('real_code')} mixed {r.get('real_mixed')}"
+                f"  real {r.get('real')} tok/s  mem {r['mem_clock']} profile {r['profile_after']}", flush=True)
+  print("BENCH_DONE", flush=True)
