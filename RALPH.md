@@ -9,9 +9,13 @@ noise. Primary target = real-settings decode; keep a change only if it improves 
 
 Each iteration:
 1. Read docs/NIGHT-ROADMAP.md FIRST (the night's build+test order and keep/drop rules), then docs/RESOURCES.md
-   (the engine's map of its TWO computers — how to use each independently), then docs/LIVING-ARCHITECTURE.md
-   (the living-engine convention: state identity, action ladder r0–r6, gates), then docs/RESEARCH.md,
-   PROGRESS.md and results/best.json. Follow the roadmap's order, one lever per iteration. Pick ONE concrete
+   (the engine's map of its TWO computers — how to use each independently), then docs/RESEARCH-WATCH.md
+   (the research frontier: pending advances the loop tests and tries to implement), then
+   docs/LIVING-ARCHITECTURE.md (the living-engine convention: state identity, action ladder r0–r6, gates),
+   then docs/RESEARCH.md, PROGRESS.md and results/best.json. Follow the roadmap's order, one lever per iteration.
+   **Research-watch rule:** a pending-queue item in RESEARCH-WATCH.md is always a candidate lever; when that
+   queue is empty, do a research scan first (web-search the sources listed there for a new inference-engine
+   advance), append it to the ledger with a verdict, and add its lever. Pick ONE concrete
    hypothesis for the weakest metric
    (the greedy bench is essentially met - aidator SVG 1273/1278, codegen over target; the desktop misses are
    mostly quickshell noise. Aim at decode under sampling+thinking, the way Fast Friend actually runs; the greedy
