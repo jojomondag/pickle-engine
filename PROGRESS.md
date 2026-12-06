@@ -540,7 +540,7 @@ verify (Pass::Verify, T=8) still differs on 60/530 records (first diff rec 470).
 common path needs !overflow with overflow = any warp_count > 256 (the per-warp cap), while the uncapped
 global array never overflows per-warp — so at deep verify the baseline takes the radix-over-every-score
 fallback and the HEAD takes the common path — plus the pipeline's non-deterministic attention reduction
-flips boundary tokens run-to-run (two baseline runs differ at every verify record too). A deterministic
+flips boundary tokens run-to-run (two baseline runs differ at every verify record too). A HEAD self-comparison (two runs of the SAME build) differs on 170 verify records — more than the HEAD-vs-baseline 60 — so the verify divergence is dominated by inherent pipeline non-determinism, not a systematic common-vs-fallback selection difference (forced-fallback vs common also differ by 240, all within that run-to-run noise). A deterministic
 (ballot + prefix-sum) compaction to make the candidate order reproducible did NOT fix the parity and
 cost +7% on the select (640.9 -> 685.1 us), so it was reverted to the atomic.
 Bench (aidator, results/bench-iter14-interleave.json / -interleave2.json):
