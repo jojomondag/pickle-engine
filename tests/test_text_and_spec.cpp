@@ -168,6 +168,52 @@ void test_conf_gamma() {
     std::cout << "  conf_gamma ok\n";
 }
 
+// Yield table (PICKLE_SPEC_YIELD): measured tokens per step millisecond per (source, confidence
+// bucket, width) steer the width; the gate reads, and an unmeasured cell falls back to the model.
+void test_spec_yield() {
+    unsetenv("PICKLE_SPEC_YIELD");
+    engine::SpeculationController on(engine::SpeculationMode::Auto, 7, 7);
+    require(on.yield_enabled(), "the yield table is on by default");
+    setenv("PICKLE_SPEC_YIELD", "0", 1);
+    engine::SpeculationController off(engine::SpeculationMode::Auto, 7, 7);
+    require(!off.yield_enabled(), "PICKLE_SPEC_YIELD=0 disables the yield table");
+    unsetenv("PICKLE_SPEC_YIELD");
+
+    engine::SpeculationController ctrl(engine::SpeculationMode::Auto, 7, 7);
+    const auto shape = [](int width) {
+        return 0.0047 * engine::SpeculationController::kBlockStepShape
+                                   [static_cast<std::size_t>(width - 1)];
+    };
+    std::array<float, 7> conf{};
+    conf.fill(0.9f);
+    for (int i = 0; i < 12; ++i) {  // warm the per-slot confidence, every draft accepted
+        const auto c = ctrl.decide(7, 0, 0.0f, 0, conf.data());
+        require(c.source == engine::SpecSource::Mtp && c.k >= 1, "a block draft is always verified");
+        ctrl.record_step(c.width(), shape(c.width()), 0.0);
+        ctrl.record_mtp_outcome(c.k, c.k);
+    }
+    const int bucket = ctrl.confidence_bucket();
+    require(bucket >= 0 && bucket < engine::SpeculationController::kYieldBuckets, "bucket in range");
+    require(ctrl.yield_samples(engine::SpecSource::Mtp, bucket, 4) == 0,
+            "an unmeasured cell has no samples");
+    require(ctrl.yield_tokens_per_ms(engine::SpecSource::Mtp, bucket, 4) == 0.0,
+            "an unmeasured cell has no yield");
+    // Measure the same bucket: width 4 commits four tokens in 1 ms (4 tok/ms), width 8 commits
+    // eight in 4.7 ms (1.7 tok/ms). The wide choice is what the analytic model would keep.
+    for (int i = 0; i < 10; ++i) {
+        ctrl.record_mtp_outcome(3, 3);
+        ctrl.record_step(4, 0.0010, 0.0);
+        ctrl.record_mtp_outcome(7, 7);
+        ctrl.record_step(8, 0.0047, 0.0);
+    }
+    require(ctrl.yield_samples(engine::SpecSource::Mtp, bucket, 4) == 10, "rounds pair with steps");
+    require(ctrl.yield_tokens_per_ms(engine::SpecSource::Mtp, bucket, 4) > 3.5,
+            "width 4 measured at about 4 tokens/ms");
+    const auto picked = ctrl.decide(7, 0, 0.0f, 0, conf.data());
+    require(picked.k == 3, "the yield table picks the measured four-token step");
+    std::cout << "  spec_yield ok\n";
+}
+
 // QWENGINE_TEST_TOKENIZER_DIR names a tokenizer-compat directory for the tests that need one.
 std::filesystem::path tokenizer_dir() {
     const char* dir = std::getenv("QWENGINE_TEST_TOKENIZER_DIR");
@@ -617,6 +663,7 @@ int main() {
     test_speculation_controller();
     test_round_conf();
     test_conf_gamma();
+    test_spec_yield();
     test_loop_guard_rules();
     test_loop_guard_session_if_present();
     test_qwen4_frontend_if_present();

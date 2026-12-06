@@ -1063,3 +1063,21 @@ Loop paused; no bench running on aidator.
   but the SVG goal (1278) is not met — svg 1236/1269 < 1278 on aidator.
 - **Next**: lever 2 (shared-expert fusion into decode MoE, idle SMs) + lever 3 (SpecWidthPolicy/YieldTable).
   Both specced by Fable, both in flight (deepseek agents).
+
+### Iteration 24 (2026-12-06) — SEIS YieldTable / SpecWidthPolicy (`PICKLE_SPEC_YIELD`, default on)
+Fable's lever 3, research-watch pending queue item #3. The verify width was chosen by the analytic
+model (acceptance estimate / step-latency model, with the gamma 1.25 confidence scaling on top);
+now the controller can choose it from the objective it actually wants, measured tokens per step:
+- `YieldTable` in `src/engine/speculation.*`: cells [source][acceptance bucket 0..4][width 1..8] hold
+  tokens / step ms = (1 + accepted) / (1000 * step seconds), recorded when a round's outcome pairs
+  with its measured step time (running mean for the first rounds, EMA 0.05 after). The bucket bins
+  the round's *observed* acceptance (accepted / offered); decide() predicts that acceptance
+  (mean per-slot estimate, conf-scaled) and reads the matching row.
+- decide() scores every candidate with the cell shrunk toward the analytic model as if the model
+  were 8 pseudo-observations: an unmeasured cell is bit-for-bit the old behaviour, a measured one
+  takes over as it fills. The block-draft 4%-of-full-width margin is skipped once the winning cell
+  has 6 observations (there the measurement decides).
+- Gate `PICKLE_SPEC_YIELD` (default 1; 0 disables, back to the model only). The gamma 1.25
+  confidence controller stays as the prior of every cell.
+- ctest 7/7 (new `test_spec_yield`: gate reads, unmeasured cell falls back, a bucket that measured
+  width 4 at 4 tok/ms over width 8 at 1.7 tok/ms picks 4). Not yet benched on aidator.

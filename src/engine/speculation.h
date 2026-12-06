@@ -67,8 +67,23 @@
 //  Measured on RTX 5090 (2026-12-05, tok/s, always 7 drafts → this rule): chat 470 → ~590,
 //  prose 423 → ~530, SVG and code unchanged (they keep the full width). Re-measure the shape
 //  with PICKLE_SPEC_K=<drafts> (fixed width) and PICKLE_SPEC_STATS=1 (per-width step times).
+//
+// Yield table (SEIS, PICKLE_SPEC_YIELD, default on; =0 disables). The model above optimises the
+// expected tokens per step over an analytic latency and acceptance model; the yield table measures
+// the objective directly. Every recorded round that pairs with its measured step adds
+// tokens / step milliseconds = (1 + accepted) / (1000 T step seconds) to a cell keyed by
+//   (source, confidence bucket, verify width),
+// where the bucket bins the round's *observed* draft acceptance (accepted / offered) into
+// kYieldBuckets bins; decide() predicts that acceptance and reads the matching row, so a measured
+// cell always describes the acceptance level it is used for. A
+// cell is a running mean for its first rounds and an EMA (α = 0.05) after that. decide() scores
+// each candidate with the cell blended toward the analytic model as if the model were
+// kYieldPrior pseudo-observations, so an unmeasured cell is exactly the old behaviour and a
+// measured one takes over as it fills. The full-block margin (4%) is skipped once the winning
+// cell has kYieldTrust observations: there the measurement, not the model, decides.
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -155,6 +170,13 @@ class SpeculationController {
   // before it scales the acceptance estimate (wezgine 2333144 used gamma = 1.25).
   static constexpr double kConfRatioFloor = 0.15, kConfRatioCeil = 2.5;
   static constexpr double kConfGammaFloor = 0.02, kConfGammaCeil = 0.99;
+  // Yield table (PICKLE_SPEC_YIELD): measured tokens per step millisecond per
+  // (source, confidence bucket, width).
+  static constexpr int kYieldBuckets = 5;          // bins of the draft acceptance rate
+  static constexpr double kYieldPrior = 8.0;       // pseudo-samples the analytic model counts as
+  static constexpr double kYieldTrust = 6.0;       // samples a cell needs to outrank the margin
+  static constexpr double kYieldCellAlpha = 0.05;  // EMA once a cell has warmed up
+  static constexpr std::size_t kNoCell = std::size_t(-1);  // not a cell the table keeps
 
   explicit SpeculationController(SpeculationMode mode, int max_mtp = kMaxMtpDrafts,
                                  int max_lookup = kMaxLookupDrafts);
@@ -192,6 +214,13 @@ class SpeculationController {
   double lookup_acceptance(int window) const;                                             // 8/4/2
   double expected_value(SpecSource source, int k, double lookup_token_prob = 0.0) const;
 
+  // Yield table (PICKLE_SPEC_YIELD): measured tokens per millisecond of one step of `width`
+  // drafts from `source` in confidence `bucket` (0 when the cell has no observations).
+  double yield_tokens_per_ms(SpecSource source, int bucket, int width) const;
+  uint64_t yield_samples(SpecSource source, int bucket, int width) const;
+  int confidence_bucket() const { return bucket_; }
+  bool yield_enabled() const { return yield_enabled_; }
+
   SpeculationMode mode() const { return mode_; }
   double conf_gamma() const { return conf_gamma_; }
   const SpecSourceStats& stats(SpecSource s) const { return stats_[size_t(s)]; }
@@ -208,6 +237,10 @@ class SpeculationController {
                          const double* a_override = nullptr) const;
   // MTP positions past `offered` were not offered this round: their weights decay.
   void age_mtp(int offered);
+  // (source, bucket, width) → cell offset, or kNoCell for a cell the table does not keep.
+  static std::size_t yield_cell(SpecSource source, int bucket, int width);
+  static int bucket_of(double mean_acceptance);
+  void record_yield(SpecSource source, int bucket, int width, double tokens, double seconds);
 
   SpeculationMode mode_;
   int max_mtp_;
@@ -236,6 +269,17 @@ class SpeculationController {
                                // confidence ratio (default 1.25; 0 = linear = the iter13 behaviour)
   std::array<double, kMaxModelDrafts> conf_ema_{};
   std::array<uint32_t, kMaxModelDrafts> conf_seen_{};
+  // Yield table (PICKLE_SPEC_YIELD): cells [source (Mtp, Lookup)][bucket][width 1..8] and their
+  // observation counts. pending_* carries the round recorded last to the step time that arrives
+  // with the next record_step().
+  std::array<double, 2 * kYieldBuckets * kMaxWidth> yield_{};
+  std::array<uint32_t, 2 * kYieldBuckets * kMaxWidth> yield_n_{};
+  bool yield_enabled_ = true;
+  int bucket_ = kYieldBuckets - 1;
+  SpecSource pending_source_ = SpecSource::None;
+  int pending_width_ = 0;
+  int pending_bucket_ = 0;
+  double pending_tokens_ = 0.0;
   int since_probe_ = 0;
   bool probe_wider_ = false;  // the direction the next probe tries first
   uint64_t probes_ = 0;

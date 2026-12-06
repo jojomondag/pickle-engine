@@ -66,6 +66,12 @@ SpeculationController::SpeculationController(SpeculationMode mode, int max_mtp, 
   if (const char* dl = std::getenv("PICKLE_DFLASH_LOOKUP"); dl && std::atoi(dl) == 0) {
     dflash_lookup_ = false;
   }
+  // Yield table (SEIS spec policy, default on; PICKLE_SPEC_YIELD=0 disables): pick the width by
+  // measured tokens per step millisecond per (source, confidence bucket, width) instead of by the
+  // analytic acceptance/latency model alone. The model stays the prior of every cell.
+  if (const char* y = std::getenv("PICKLE_SPEC_YIELD"); y && *y && std::atoi(y) == 0) {
+    yield_enabled_ = false;
+  }
   // Wezgine's calibrated confidence scaling (PICKLE_CONF_GAMMA, default 1.25 = wezgine 2333144;
   // 0 = off = the linear iter13 behaviour). Aidator A/B (iter22): gamma 1.25 real 859.2 vs 837.9
   // linear, real_mixed 1028.7 vs 986.2, acceptance chat 0.444 -> 0.457. Desktop confirms (790.1 vs
@@ -119,6 +125,45 @@ double SpeculationController::expected_value(SpecSource source, int k, double lo
   return expected_tokens(source, k, lookup_prob(float(lookup_token_prob), 0)) / step_latency(1 + k);
 }
 
+std::size_t SpeculationController::yield_cell(SpecSource source, int bucket, int width) {
+  if (source == SpecSource::None || width < 1 || width > kMaxWidth) return kNoCell;
+  const int s = source == SpecSource::Mtp ? 0 : 1;
+  const int b = std::clamp(bucket, 0, kYieldBuckets - 1);
+  return std::size_t((s * kYieldBuckets + b) * kMaxWidth + (width - 1));
+}
+
+int SpeculationController::bucket_of(double mean_acceptance) {
+  if (!(mean_acceptance > 0.0)) return 0;
+  return std::clamp(int(mean_acceptance * double(kYieldBuckets)), 0, kYieldBuckets - 1);
+}
+
+double SpeculationController::yield_tokens_per_ms(SpecSource source, int bucket, int width) const {
+  const std::size_t i = yield_cell(source, bucket, width);
+  return i < yield_.size() ? yield_[i] : 0.0;
+}
+
+uint64_t SpeculationController::yield_samples(SpecSource source, int bucket, int width) const {
+  const std::size_t i = yield_cell(source, bucket, width);
+  return i < yield_n_.size() ? yield_n_[i] : 0;
+}
+
+void SpeculationController::record_yield(SpecSource source, int bucket, int width, double tokens,
+                                         double seconds) {
+  const std::size_t i = yield_cell(source, bucket, width);
+  if (i >= yield_.size() || !(seconds > 0.0) || !std::isfinite(seconds) || !(tokens > 0.0) ||
+      !std::isfinite(tokens)) {
+    return;
+  }
+  const double x = tokens / (seconds * 1000.0);  // tokens per millisecond
+  if (yield_n_[i] == 0) {
+    yield_[i] = x;
+  } else {
+    const double alpha = std::max(kYieldCellAlpha, 1.0 / (double(yield_n_[i]) + 1.0));
+    yield_[i] += alpha * (x - yield_[i]);
+  }
+  ++yield_n_[i];
+}
+
 SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_drafts_available,
                                            float lookup_token_prob, int lookup_window,
                                            const float* block_conf) {
@@ -165,6 +210,32 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
                            (source == SpecSource::Mtp && use_round_conf) ? round_a : nullptr) /
            step_latency(1 + k);
   };
+  // Yield table (PICKLE_SPEC_YIELD): the same value, blended toward the measured tokens per step
+  // millisecond of this (source, bucket, width) cell. An unmeasured cell is exactly `value`.
+  if (yield_enabled_) {
+    double mean = p;
+    if (kmtp > 0) {
+      mean = 0.0;
+      for (int i = 0; i < kmtp; ++i) mean += round_a[size_t(i)];
+      mean /= double(kmtp);
+    }
+    bucket_ = bucket_of(mean);
+  }
+  const auto throughput = [&](SpecSource source, int k) {
+    const double model = value(source, k);
+    if (!yield_enabled_ || source == SpecSource::None || k <= 0) return model;
+    const std::size_t cell = yield_cell(source, bucket_, 1 + k);
+    if (cell >= yield_.size()) return model;
+    const double n = double(yield_n_[cell]);
+    if (n <= 0.0) return model;
+    const double measured = yield_[cell] * 1000.0;  // tokens per second
+    return (n * measured + kYieldPrior * model) / (n + kYieldPrior);
+  };
+  const auto yield_trusted = [&](SpecSource source, int k) {
+    if (!yield_enabled_ || source == SpecSource::None || k <= 0) return false;
+    const std::size_t cell = yield_cell(source, bucket_, 1 + k);
+    return cell < yield_n_.size() && double(yield_n_[cell]) >= kYieldTrust;
+  };
 
   if (forced_k_ >= 0) {
     const int k = std::min(forced_k_, kmtp);
@@ -188,22 +259,24 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
   // only pays when most of them are accepted.
   for (int k = 1; k <= std::max(kmtp, klook); ++k) {
     if (k <= kmtp) {
-      const double v = value(SpecSource::Mtp, k);
+      const double v = throughput(SpecSource::Mtp, k);
       if (v > best.value * (1.0 + 1e-9)) best = {SpecSource::Mtp, k, v};
     }
     if (k <= klook) {
-      const double v = value(SpecSource::Lookup, k);
+      const double v = throughput(SpecSource::Lookup, k);
       if (v > best.value * (1.0 + 1e-9)) best = {SpecSource::Lookup, k, v};
     }
   }
   // Block drafts are already computed: always verify at least one, which keeps the acceptance
   // estimates observed.
   if (dflash_mode && best.source == SpecSource::None && kmtp > 0) {
-    best = {SpecSource::Mtp, 1, value(SpecSource::Mtp, 1)};
+    best = {SpecSource::Mtp, 1, throughput(SpecSource::Mtp, 1)};
   }
-  // ... and all of them unless a narrower width promises a clear gain.
-  if (dflash_mode && best.source == SpecSource::Mtp && best.k < kmtp) {
-    const double full = value(SpecSource::Mtp, kmtp);
+  // ... and all of them unless a narrower width promises a clear gain. A cell the yield table has
+  // measured enough stands on its own: there the measurement, not the 4% margin, decides.
+  if (dflash_mode && best.source == SpecSource::Mtp && best.k < kmtp &&
+      !yield_trusted(best.source, best.k)) {
+    const double full = throughput(SpecSource::Mtp, kmtp);
     if (full >= best.value * (1.0 - kBlockFullMargin)) best = {SpecSource::Mtp, kmtp, full};
   }
   // Probe: one draft more or fewer than the best choice, from its source (from plain decode: the
@@ -241,6 +314,15 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
 void SpeculationController::record_step(int T, double seconds, double cpu_seconds) {
   if (T < 1 || T > kMaxWidth || !(seconds > 0.0) || !std::isfinite(seconds)) return;
   if (!(cpu_seconds >= 0.0) || !std::isfinite(cpu_seconds)) cpu_seconds = 0.0;
+  // Yield table: the round whose outcome was recorded last gets the step time that arrives now.
+  if (pending_width_ > 0) {
+    if (T == pending_width_) {
+      record_yield(pending_source_, pending_bucket_, T, pending_tokens_, seconds);
+    }
+    pending_width_ = 0;
+    pending_tokens_ = 0.0;
+    pending_source_ = SpecSource::None;
+  }
   ++measured_[size_t(T - 1)];
   if (block_drafts_) {
     // One level for all widths; the fixed shape carries the differences between them.
@@ -305,6 +387,12 @@ void SpeculationController::record_mtp_outcome(int offered, int accepted) {
   ++s.rounds;
   s.drafts_offered += uint64_t(offered);
   s.drafts_accepted += uint64_t(accepted);
+  if (yield_enabled_) {
+    pending_source_ = SpecSource::Mtp;
+    pending_width_ = 1 + offered;
+    pending_bucket_ = bucket_of(double(accepted) / double(offered));
+    pending_tokens_ = 1.0 + double(accepted);
+  }
 }
 
 void SpeculationController::record_lookup_outcome(int window, int offered, int accepted) {
@@ -319,6 +407,12 @@ void SpeculationController::record_lookup_outcome(int window, int offered, int a
   ++s.rounds;
   s.drafts_offered += uint64_t(offered);
   s.drafts_accepted += uint64_t(accepted);
+  if (yield_enabled_) {
+    pending_source_ = SpecSource::Lookup;
+    pending_width_ = 1 + offered;
+    pending_bucket_ = bucket_of(double(accepted) / double(offered));
+    pending_tokens_ = 1.0 + double(accepted);
+  }
 }
 
 void SpeculationController::record_plain_round() {

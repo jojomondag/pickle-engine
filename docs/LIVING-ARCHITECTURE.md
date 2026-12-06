@@ -176,8 +176,10 @@ confidence. SEIS adds, and **stacks**:
 - **Width-from-cost** — pick the width maximising `yield(bucket,w) / per_row_cost(w)` from
   *measured* per-row cost, not just confidence.
 
-New file `src/spec/spec_policy.h`: a `YieldTable` (host memory, r1 live knob
-`PICKLE_SPEC_YIELD`), the existing `DraftConfidenceController` extended to emit a
+Implemented inside `src/engine/speculation.*` (r1 live knob `PICKLE_SPEC_YIELD`, default
+on): a `YieldTable` of measured tokens per step ms per (source, observed-acceptance bucket,
+width), blended toward the analytic model, and the existing confidence controller as its prior.
+The planned `src/spec/spec_policy.h`, the existing `DraftConfidenceController` extended to emit a
 `DraftSignal {proposed_len, mean_conf, bucket}`, and a `SpecWidthPolicy` selector over a
 pre-captured width set `{8,16,32}` (the *set* is r3 recapture; choosing among widths is
 r1). Greedy output stays bit-identical — verification is exact, width only changes how

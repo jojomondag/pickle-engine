@@ -26,7 +26,7 @@ what is slow). The research watch finds what *could* be fast.
 | Numeric gates vs a frozen reference (KL/argmax/PPL + EOS-termination + vocab audit) | SEIS 2610.04646 | **implemented** | `LIVING-ARCHITECTURE.md` §6, `PICKLE_GATE` |
 | Canonical state identity (6-part hash) | RSInfer 2612.05815 | **implemented** | `tools/pickle-identity`, every result |
 | Action ladder r0–r6 + binding modes | RSInfer | **implemented** | commit convention, `LIVING-ARCHITECTURE.md` §8 |
-| Token-yield-by-bucket speculative policy | SEIS | **specced** | `src/spec/spec_policy.h` (YieldTable + SpecWidthPolicy) |
+| Token-yield-by-bucket speculative policy | SEIS | **implemented** | `SpeculationController`'s YieldTable, `PICKLE_SPEC_YIELD` (default on) |
 | Branching topology + sync | SEIS | **implemented** | Track A (aidator) + Track B (desktop) + merge to main |
 | Self-release of the running engine | our own | **implemented** | `tools/pickle-release` |
 | A8 prefill + screened INT8-TC lm_head + gdn fuse | wezgine | **implemented** | wezgine-boost branch |
@@ -78,8 +78,9 @@ Order matters; the loop works it top-down, but a benchmark finding outranks the 
 1. **Parallel 16-cand DFlash2 selector + splice thresholds** (wezgine lever 4) — highest
    expected value: stacks on the iter13 confidence controller, targets SVG/codegen acceptance.
 2. **MinBlocksPerSm=8 shapes** (wezgine lever 5) — retest vs iter9's step-time cliff fix.
-3. **YieldTable / SpecWidthPolicy** (SEIS spec policy) — the specced `src/spec/` work; makes
-   the speculative controller optimise tokens/step, not confidence.
+3. ~~YieldTable / SpecWidthPolicy (SEIS spec policy)~~ — **implemented**: the controller's
+   `YieldTable` (`PICKLE_SPEC_YIELD`, default on) picks the width by measured tokens per step
+   millisecond per (source, observed-acceptance bucket, width), blended toward the model.
 4. **Online draft distillation** — the fast loop learning draft length from served tokens.
 5. **Learned KV eviction** — after measuring `nuniq` (the open lead).
 
