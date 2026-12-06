@@ -38,9 +38,13 @@ svg 1206, codegen 1022, longcode 1056, chat 655, prose 592, prefill 20085, QA 20
    acceptance. Expected +5..15% on decode-heavy rows.
 3. **gr_down FuseRows 8->4 retest (quick).** iter10 was bench-neutral on aidator; retest under real
    settings. Likely neutral -> drop for good. ~30 min.
+   **DONE (iter13): wash on real (764.1 vs 763.0, noise); fr4 wins svg/codegen, fr8 wins chat/prose;
+   keep 4, lever done. PICKLE_GR_FUSEROWS gate stays.**
 4. **Per-round draft confidence -> verify width (medium, the real SVG/codegen lever).** Branch
    `iter12-round-conf`. Pick T per round from the drafter's own per-position confidences to maximise
    accepted/cost. Greedy output must stay bit-identical. Gated by `PICKLE_ROUND_CONF`.
+   **DONE + KEPT (iter13): the night's biggest win — real 764 -> 824.5 (+8%), svg 1266/1278,
+   codegen 1033/1034 MET, greedy bit-identical, default on (PICKLE_ROUND_CONF=0 disables).**
 5. **Exact faster block scorer at depth (deep, second track, bit-exact).** Branch `iter13-sel-exact`.
    The real long-context limit: scoring costs 2.6->4.5 us per 1K tokens (~8 ms/step at 1M). Fix the
    fallback above 65536 blocks. Verify QW_SEL_DUMP byte-identical at pos 60K/250K/500K. Matters because
