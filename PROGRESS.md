@@ -1369,3 +1369,93 @@ workers: garbage-build bisect, lever 5 (DRY while thinking, desktop GPU), lever 
   (a 95 % CI misses by design 1 in 20), not a logic error. NOT yet run against a real server: the first A/A on
   each machine must show a CI spanning 0 before any verdict from it is trusted.
 - From now on a lever's real-decode verdict comes from ab-real.py, not from two single pickle-bench runs.
+
+(23:15, supervising session. The user's principle for the night: agents do ALL thinking and coding in parallel at
+once; the machines are for what agents cannot do, measuring. So candidates are written now, and the two GPUs only
+ever wait on ready-to-run tests. Two more supervisor workers started, do not duplicate:
+- lever 6 draft-vocab subset: worktree pickle-engine-sup3, branch sup-draft-vocab.
+- lever 5 DRY while thinking: worktree pickle-engine-sup4, branch sup-dry-thinking.
+Still free for the loop's workers: the 16:40 garbage-build bisect, YIELD / SpecWidthPolicy per-metric tuning, W1's
+long-context fix, W2's paired A/B harness, and the research worker that feeds the queue in RESEARCH-WATCH.md.)
+
+(23:12, supervising session, a correction that changes the planning: one `bench/pickle-bench` run takes about
+50-70 s once the build exists (nf1..nf4 on aidator finished 50 s apart; desktop-night runs took 70 s). The 2400 s
+is only the timeout. So GPU time is NOT scarce: each card can do hundreds of runs tonight. Use that: 5-10 repeats
+per side, interleaved A/B (W2's harness), instead of judging on single runs. The real costs are the from-scratch
+build of every new worktree/remote dir (no ccache on either machine; pickle-bench builds while holding the GPU
+lock) and the agents' own coding time.)
+
+### Supervisor worker: same-build noise floor on aidator (nf1..nf5, main @ 2603515)
+
+Five back-to-back `bench/pickle-bench nf1..nf5` runs of the same build on aidator (RTX 5090), remote dir `Work/pickle-engine-nf`, 2026-12-06 23:06-23:11. Each run took about 50 s; total about 5 min. Raw files: results/bench-nf{1..5}.json in worktree pickle-engine-nf (branch sup-noise-floor, not merged).
+
+| metric | nf1 | nf2 | nf3 | nf4 | nf5 | mean | min | max | spread % |
+|---|---|---|---|---|---|---|---|---|---|
+| qa | 20 | 20 | 20 | 20 | 20 | 20 | 20 | 20 | 0.0 |
+| code | 5 | 5 | 5 | 5 | 5 | 5 | 5 | 5 | 0.0 |
+| svg | 1292 | 1289 | 1285 | 1289 | 1288 | 1288.6 | 1285 | 1292 | 0.5 |
+| codegen | 1068 | 1066 | 1064 | 1066 | 1056 | 1064.0 | 1056 | 1068 | 1.1 |
+| longcode | 1071 | 1069 | 1064 | 1064 | 1055 | 1064.6 | 1055 | 1071 | 1.5 |
+| chat | 633 | 631 | 636 | 632 | 612 | 628.8 | 612 | 636 | 3.8 |
+| prose | 604 | 603 | 610 | 610 | 590 | 603.4 | 590 | 610 | 3.3 |
+| prefill | 26026 | 26019 | 26041 | 26036 | 26032 | 26030.8 | 26019 | 26041 | 0.1 |
+| real | 822.9 | 855.6 | 879.8 | 856.1 | 847.3 | 852.3 | 822.9 | 879.8 | 6.7 |
+| real_chat | 668.5 | 701.9 | 743.5 | 702.4 | 681.7 | 699.6 | 668.5 | 743.5 | 10.7 |
+| real_code | 863.0 | 855.6 | 909.2 | 856.0 | 855.5 | 867.9 | 855.5 | 909.2 | 6.2 |
+| real_mixed | 966.0 | 1042.8 | 1007.4 | 1043.4 | 1042.9 | 1020.5 | 966.0 | 1043.4 | 7.6 |
+| real_chat_accept | 0.445 | 0.469 | 0.479 | 0.469 | 0.469 | 0.466 | 0.445 | 0.479 | 7.3 |
+| real_code_accept | 0.549 | 0.552 | 0.569 | 0.552 | 0.552 | 0.555 | 0.549 | 0.569 | 3.6 |
+| real_mixed_accept | 0.617 | 0.652 | 0.646 | 0.652 | 0.652 | 0.644 | 0.617 | 0.652 | 5.4 |
+| real_mixed_reasoning (tokens) | 581 | 441 | 658 | 441 | 441 | 512.4 | 441 | 658 | 42.3 |
+
+Single-run deltas below these floors cannot be judged: svg <0.5 %, prefill <0.1 %, codegen/longcode <1.5 %, chat/prose <4 %, and every real_* metric <7-11 % (real 6.7 %, real_chat 10.7 %); the real_* noise comes from the sampled output changing (accept rate and mixed reasoning length vary run to run; nf2/nf4/nf5 produced identical real_mixed/real_code output, nf1/nf3 did not), so real_* A/B needs paired repeats.
+
+(23:17, supervising session. The user's order: NO test longer than 20 minutes, more short ones instead (now in
+RALPH.md, "Short tests only"). Judged the noise-floor result above: on aidator the greedy metrics repeat to 0.5-1.5 %
+(chat/prose ~4 %) and all five greedy targets are met there (svg 1289, codegen 1064, chat 629, prose 603, prefill
+26031); real_* moves 7-11 % because the sampled path flips, as W2 found. Consequences:
+- real-decode verdicts only from bench/ab-real.py (short setting), greedy verdicts from 5 pickle-bench runs per side.
+- Supervisor worker started now: the A/A run of ab-real.py on aidator (worktree pickle-engine-nf), so the harness is
+  trusted before the first lever needs it. The desktop A/A is still to do (the loop's, when W1 frees the card).
+- New queue candidate for the research list: make the verify-width decision deterministic for a fixed seed (W2
+  infers non-deterministic GPU reductions flip it). If paths stop flipping, A/B resolution goes from 2 % to 0.3 %
+  and every later lever is judged in a third of the time.)
+
+(23:20, supervising session. The desktop A/A of ab-real.py could not run: someone restarted the live server on
+:8090 at ~23:17 and it holds the whole card (27 GB). Rule changed in RALPH.md: at night the server may stay DOWN
+between desktop tests (stop with `PICKLE_BENCH=1 basalt-serve stop` when its log is quiet for 2 min); it must be
+up again from 07:30. Do not restart it after each job. Supervisor worker reruns the desktop A/A now.
+Notes on ab-real.py: default port 8095, it takes ~/.pickle-gpu.lock itself (do NOT wrap it in flock on the same
+file), --out-dir chooses the output folder.)
+
+### Iteration 28, W1 result: track (c) — the RAM tier was WRONG on real prompts; three bugs fixed (branch iter28-tier-prefill, not merged yet)
+- The aidator stall did NOT reproduce on the desktop: same config (tier ON, ctx 524288, hot/cache 128K, 400,170
+  tokens, main 1865b74) prefilled in 20.2 s (19.8K tok/s). The "prefill 2310 tok/s" stats line on aidator was only
+  the two probe requests (11,550 tokens / 5 s); the 400K request never counted a token. W1 guessed a stale
+  binary; the orchestrator checked and that is REFUTED (aidator's binary was built 22:28:42, its ram_gather.cu
+  has the bitmap gather). The aidator stall is still UNEXPLAINED; rerun there on the fixed branch (20-min cap).
+- What the first real-prompt runs did show: tier ON gave garbage answers or crashed at every size. Fixed:
+  1. `ram_gather.cu` sliced the touched-page bitmap by the constant 128 while the launcher shrinks the grid to
+     min(128, max(8, 2T)) CTAs: decode/verify never gathered a cold page (1b36b65).
+  2. `kv_prefix_copy` paired device planes (4 KV + 1 block-key per layer) with mirror planes (4 per layer) by flat
+     index: SIGSEGV in ConversationCache::park and corrupt KV after a restore (896b0cb).
+  3. A prefill chunk that needs more cold pages than the cache holds read recycled slots; attention now checks
+     the slot owner and reads a non-resident page from the pinned mirror (31e7a2d).
+  So iter20/21's "bit-exact at 250K" held for dummy tokens in qwengine-profile only, never for the server path.
+- Recall ladder after the fixes, desktop (5 early facts + 1 at 50 % depth + 1 on the last line; ON hot/cache as noted):
+  | tier | ctx | prompt tok | recall | prefill tok/s | ttft s |
+  |---|---|---|---|---|---|
+  | ON 16K/16K | 131072 | 60,023 | 7/7 | 22,304 | 2.7 |
+  | ON 64K/64K | 262144 | 150,058 | 7/7 | 19,643 | 7.7 |
+  | OFF | 262144 | 150,058 | 7/7 | 22,794 | 6.7 |
+  | ON 128K/128K | 524288 | 300,123 | 7/7 | 18,822 | 16.0 |
+  | OFF | 524288 | 300,123 | 7/7 | 21,802 | 13.9 |
+  | ON 128K/128K | 524288 | 400,170 | 7/7 | 11,442 | 35.1 |
+  | OFF | 524288 | 400,170 | 7/7 | 20,974 | 19.2 |
+  TRACK (c) ANSWER: the model recalls planted facts at 300K and 400K tokens, 7/7, with and without the tier
+  (all-VRAM k8v8 at ctx 524288 fits on a 5090 when nothing else holds the card). Block selection past 256K does
+  not lose early facts on this test (repetitive filler: an easy test, a harder one is still owed).
+- Open on the tier: prefill above hot+cache is 1.8x slower than all-VRAM (mirror reads); warm ttft 1.5-2.5 s vs
+  ~1 s; the "hot" window is the prompt PREFIX, so the newest pages are always cold (a design flaw for decode).
+- Tier OFF checked on one 150K run (same answers, prefill 22,794 vs 23,018 = -1 %, single run). ctest 7/7.
+  Rung r2 (kernel fix behind a flag). Merge decision waits for the aidator greedy runs (attention.cu changed).
