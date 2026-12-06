@@ -309,13 +309,23 @@ __global__ __launch_bounds__(kScoreWarps * 32) void indexer_score_kernel(
                             const bool two = block + 1 < nb_max;
                             if (t0 < tokens) {
                                 float* dst = scores + static_cast<std::int64_t>(t0) * ld + block;
-                                dst[0] = __fdiv_rn(v[0], kScoreDivisor);
-                                if (two) dst[1] = __fdiv_rn(v[1], kScoreDivisor);
+                                if (two && ((ld & 1) == 0)) {
+                                    *reinterpret_cast<float2*>(dst) =
+                                        make_float2(__fdiv_rn(v[0], kScoreDivisor), __fdiv_rn(v[1], kScoreDivisor));
+                                } else {
+                                    dst[0] = __fdiv_rn(v[0], kScoreDivisor);
+                                    if (two) dst[1] = __fdiv_rn(v[1], kScoreDivisor);
+                                }
                             }
                             if (t1 < tokens) {
                                 float* dst = scores + static_cast<std::int64_t>(t1) * ld + block;
-                                dst[0] = __fdiv_rn(v[2], kScoreDivisor);
-                                if (two) dst[1] = __fdiv_rn(v[3], kScoreDivisor);
+                                if (two && ((ld & 1) == 0)) {
+                                    *reinterpret_cast<float2*>(dst) =
+                                        make_float2(__fdiv_rn(v[2], kScoreDivisor), __fdiv_rn(v[3], kScoreDivisor));
+                                } else {
+                                    dst[0] = __fdiv_rn(v[2], kScoreDivisor);
+                                    if (two) dst[1] = __fdiv_rn(v[3], kScoreDivisor);
+                                }
                             }
                         }
                     }
