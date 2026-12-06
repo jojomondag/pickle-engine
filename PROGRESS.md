@@ -1766,3 +1766,61 @@ Answer: the client never asks for thinking off. pi's "off" level is only local, 
   - Also start fast-friend with `--thinking off`, because settings.json defaultThinkingLevel is "medium".
   - Alternative: run basalt-serve with `--no-thinking`. Clients that want thinking can still ask for it per request.
 - Caveat: the aidator replay in "where real turns spend wall time" sent reasoning_effort none, so it did not reproduce this thinking.
+
+(00:40, supervising session, judged the cache-miss diagnosis (branch sup-cache-miss): 81 of 116 real misses are a
+freshly started :8090, i.e. OUR OWN desktop benches, serve scripts and releases; about 18 % of all the time the
+user waited. The reuse logic itself worked in every other case; compaction (31 misses, 11 %) is pi's doing.
+Acted: RALPH.md now forbids daytime restarts of :8090 for benches (release only, batched). Engine lever started
+with the same worker: persist the conversation KV cache across a restart (save on shutdown, restore on start,
+first step: the shared 28K system-prompt prefix), behind a switch, branch sup-kv-persist. This is the first lever
+tonight aimed at a measured share of the user's real wait.)
+
+(00:45, supervising session, judged "why turns think with thinking off": it is the CLIENT CONFIG, not the engine.
+pi's model entry has "reasoning": false, so pi sends no thinking field at all; basalt-serve starts the server
+without --no-thinking, so the template defaults to effort "high" and leaves an open <think>: the model decides per
+turn. Thinking turns are 74.5 % of the 2.32 h of recorded wall time; turning it off is estimated to save ~1.1 h of
+2.3 h. The engine honours "off" on every path when it IS sent. NOT changed: this is the user's choice (speed vs
+answer quality) and goes to the user in the morning summary. Consequence for benches: the user's real turns today
+run with the model free to think, so the real_agent workload needs both variants (thinking free / thinking off);
+the earlier 40-turn replay sent reasoning_effort none and so under-counted thinking.)
+
+### Supervisor worker: ab-real.py clustered bootstrap + A/A rerun
+
+Branch sup-noise-floor (pushed, NOT merged), commits 263d0a9 + fea0017 on top of main 1676435. Ready to merge.
+- bench/ab-real.py: the CI is now a cluster bootstrap. It resamples whole A-runs and B-runs (pairs stratified by prompt inside) and widens the interval for the small run count (n/(n-1), t df=nA+nB-2). The tokens-weighted primary is unchanged. The report prints the flipped runs per side and, for reference, the old pairs-only CI.
+- Self-lock: it now detects an ancestor `flock` on its lock file via /proc/<pid>/fd and runs under it. The first version matched /proc/locks, but on aidator (btrfs) /proc/locks shows device 00:1e while st_dev is 0:35. That run (aa3, first try) waited 17 min on its own parent's lock and blocked the queue, and was killed. New guard --first-server-timeout (default 120 s after taking the lock) exits 3 instead of holding the lock.
+- bench/test_ab_real.py (all pass): simulated A/A with 3 % per-run offsets gives WIN/LOSS in 4.5 % (flip model) and 7.5 % (gaussian) of 200 trials; without the small-n widening it was 10.7 % / 12.7 %. A real +5 % is still WIN in 60/60. Also checks the per-process flip fake, the parent-flock case and the first-server guard. GPU-free dry run on aidator under outer flock without --no-lock: started in 1 s.
+- A/A on aidator, short setting: `flock $HOME/.pickle-gpu.lock timeout 1200 python3 -u bench/ab-real.py --a build/apps/qwengine-serve --b build/apps/qwengine-serve --seeds 8 --rounds 4 --tag aa3|aa4 --no-lock`
+  - aa3: 406 s. Flipped runs A 0/4, B 1/4 (run 2, 798 tok/s). Primary tokens-weighted +0.07 % [-1.66, +1.39], NO DIFFERENCE (old pairs-only CI [-0.67, +0.74]).
+  - aa4: 407 s. No flips, 100 % same path. Primary geomean -0.07 % [-0.47, +0.25], NO DIFFERENCE. The old pairs-only CI [-0.15, -0.00] would have called a LOSS on identical binaries.
+- Smallest difference the short setting resolves: about 0.5 % when no server flips, and about 1.5 to 2 % when one does (half-width 1.5 % measured in aa3, 2.3 % mean in the flip simulation). For sub-1 % levers, use more rounds.
+- Note: aa1/aa2 result JSONs on aidator were deleted by my rsync --delete without --exclude results. Their numbers are in the entry above.
+
+harness trusted on aidator: yes (clustered CI; both reruns span 0)
+
+(00:55, supervising session, judged the ab-real.py fix (branch sup-noise-floor @ fea0017): harness TRUSTED on
+aidator. Bootstrap by server run; two A/A runs span 0 (+0.07 % [-1.66, +1.39] with one flipped server; -0.07 %
+[-0.47, +0.25] with none; the old per-pair CI would have called the second a LOSS on identical binaries). It
+resolves ~0.5 % without flips, ~1.5-2 % with one. Also fixes the self-lock deadlock (which blocked aidator's GPU
+for 17 min at 00:07) and exits if no server starts within 120 s. FOR THE LOOP: merge sup-noise-floor (tooling
+only, bench/ab-real.py + bench/test_ab_real.py) before judging any lever with ab-real.py; a Codex review of the
+statistics is running, its findings will be appended here.)
+
+### Iteration 28, verdict on W1 (aidator, branch iter28-tier-prefill) — MERGED
+- 400K recall on aidator, fixed branch, 114 s in total, NO stall: tier ON 6/7 (prefill 12,668 tok/s, ttft 31.7 s),
+  tier OFF 6/7 (22,120 tok/s, 18.1 s). Both miss the same fact (fact 3: "3" instead of 41); the desktop had 7/7.
+  So the tier loses nothing, but recall at 400K is not perfect on every machine/run. The old stall on unfixed main
+  was not re-run there: bug 3 (recycled slots) is a plausible cause, unproven.
+- Greedy guardrail, 3 pickle-bench runs with the tier off vs main's five (nf1-5): svg 1288 (main 1285-1292),
+  codegen 1062-1063 (1056-1068), chat 635 (612-636), prose 608-609 (590-610), QA 20, code 5, real 821-878 (noise).
+  prefill 25,936-25,948 vs 26,019-26,041 = -0.3 %: real (outside the 0.1 % floor), far inside the 3 % rule; the
+  price of the slot-owner check in attention's load path. Worth removing when the tier is off (next step).
+- Kept: correctness fixes of a default-off feature, no metric >3 % worse. Rung r2. No release run: default
+  behaviour is unchanged and the other session schedules the desktop/server tonight; the next kept lever releases.
+- Track (c) is ANSWERED for this test; track (b) is reopened: the tier is now correct on real prompts but costs
+  1.7-1.8x prefill above hot+cache and its hot window is the prompt prefix instead of the newest tokens.
+- Iteration 28 summary: MinBlocks=8 closed (null), ab-real.py merged (real verdicts now paired), tier fixed.
+  No speed lever was kept. NEXT: (1) tier: make the hot window follow the newest tokens and get the -0.3 % prefill
+  back when the tier is off; (2) a harder recall test (non-repetitive filler, facts at 10/25/50/75 %);
+  (3) main track: deterministic verify-width for a fixed seed, so paired A/Bs resolve 0.3 % instead of 2 %;
+  (4) the supervisor's sup-* levers (shared-expert fold, draft vocab, DRY while thinking) judged with ab-real.py.
