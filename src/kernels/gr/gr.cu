@@ -11,6 +11,7 @@
 #include <cuda_fp8.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace qwengine::kernels {
@@ -607,11 +608,22 @@ void launch_norm_down(const float* X, std::int32_t tokens, const float* hc_norm,
                           scales, Xn, inj, r));
 }
 
+// iter13 A/B gate: PICKLE_GR_FUSEROWS=8 restores the pre-iter10 dispatch (FuseRows=8 at T=7,8).
+// Default (unset) = current main: FuseRows=4 at T=7,8.
+inline int gr_fuserows_override() {
+    static const int v = [] {
+        const char* s = getenv("PICKLE_GR_FUSEROWS");
+        return (s && atoi(s) == 8) ? 8 : 0;
+    }();
+    return v;
+}
+
 template <bool Inject>
 void dispatch_norm_down(const float* X, std::int32_t tokens, const float* hc_norm,
                         const __nv_bfloat16* inject, const std::uint8_t* codes,
                         const __nv_bfloat16* scales, __nv_bfloat16* Xn, float* inj,
                         __nv_bfloat16* r, cudaStream_t stream) {
+    const int fr_override = gr_fuserows_override();
     if (tokens == 1) {
         launch_norm_down<Inject, 1, 4, true>(X, tokens, hc_norm, inject, codes, scales, Xn, inj, r,
                                              stream);
@@ -633,11 +645,19 @@ void dispatch_norm_down(const float* X, std::int32_t tokens, const float* hc_nor
     } else if (tokens == 7) {
         // FuseRows 4 at T=7,8: 64 clusters x4 = 256 CTAs (vs 32x4 = 128 at FuseRows 8) fills the
         // 170 SMs better. Same weight bytes (the dominant cost), 2x L2 X traffic (tiny), 2x parallelism.
-        launch_norm_down<Inject, 7, 4, true>(X, tokens, hc_norm, inject, codes, scales, Xn, inj, r,
-                                             stream);
+        if (fr_override == 8)
+            launch_norm_down<Inject, 7, 8, true>(X, tokens, hc_norm, inject, codes, scales, Xn, inj, r,
+                                                 stream);
+        else
+            launch_norm_down<Inject, 7, 4, true>(X, tokens, hc_norm, inject, codes, scales, Xn, inj, r,
+                                                 stream);
     } else if (tokens == 8) {
-        launch_norm_down<Inject, 8, 4, true>(X, tokens, hc_norm, inject, codes, scales, Xn, inj, r,
-                                             stream);
+        if (fr_override == 8)
+            launch_norm_down<Inject, 8, 8, true>(X, tokens, hc_norm, inject, codes, scales, Xn, inj, r,
+                                                 stream);
+        else
+            launch_norm_down<Inject, 8, 4, true>(X, tokens, hc_norm, inject, codes, scales, Xn, inj, r,
+                                                 stream);
     } else {
         launch_norm_down<Inject, kFuseChunk, 8, false>(X, tokens, hc_norm, inject, codes, scales,
                                                        Xn, inj, r, stream);

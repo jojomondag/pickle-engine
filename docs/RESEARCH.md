@@ -259,3 +259,18 @@ this iteration (sampling + thinking, the way Fast Friend runs) resolved it:
 
 Real-settings baseline now in results/best-aidator.json: real 764.7 (chat 647 / code 781 / mixed 884), tag
 iter12-realbench. This is the keep criterion for every lever after it.
+
+## gr_down FuseRows retest under real settings: a wash, lever done (2026-12-06, iteration 13)
+
+iter10's FuseRows 8->4 at T=7,8 was kept on a profiler wall-clock win (-14..-42 us) but bench-neutral.
+Retested under the real-settings criterion via env gate `PICKLE_GR_FUSEROWS=8` (one build, three aidator
+benches: results/bench-iter13-fr4/fr8/fr8b.json):
+
+- **real (primary): wash.** 764.1 (fr4) vs 763.0 / 762.7 (fr8) — inside the <1% noise floor.
+- **fr8 reproducibly +1.6-1.7% on greedy chat/prose** (645->655, 581->591, identical on both runs):
+  chat/prose DO hit T=7,8 verify rounds (width-7 rounds before the controller narrows), so T=7,8 kernel
+  tuning moves them. fr8's packed-BF16 fast path (uint4, half the L2 X traffic) wins there.
+- **fr4 wins the two miss metrics**: svg 1210 vs 1205/1208, codegen 1024 vs 1020, longcode 1059 vs 1053.
+- Chat/prose are far over target (655/501, 591/413); svg/codegen are the misses. Keep 4.
+
+VERDICT: lever DONE, keep FuseRows=4; the gate stays for future A/Bs. Do not retest again.
