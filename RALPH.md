@@ -63,8 +63,11 @@ Rules: one GPU job per machine at a time (the lock); keep BOTH GPUs busy, e.g. t
 the same candidate on both to confirm it. Compare numbers only within one machine. A lever is kept when it wins on
 aidator and the desktop confirms it (> 5 %, same sign); then merge to `main`, update that machine's best file
 (per-metric best, never a whole-file replacement that lowers a metric), commit, push, `tools/pickle-release`.
-The server on :8090 is still the brain of Fast Friend and the user's local agents by day: it must be up, on the
-released build, whenever no desktop job is running, at the end of every iteration, and from 08:00 (the user gave the loop both machines until 08:00).
+The server on :8090 is the brain of Fast Friend and the user's local agents by DAY. During the night run (until
+07:30) nobody uses it, so it may stay DOWN between desktop tests: do not restart it after every job (each restart
+costs a model load and blocks the next test). Stop it with `PICKLE_BENCH=1 basalt-serve stop`, but only when its log
+(~/.cache/basalt-serve.log) shows no request in the last 2 minutes. From 07:30 it must be up on the released build
+(`basalt-serve start`), and stay up.
 `bench/desktop-night.sh` (the old Track B) is stopped; the orchestrator schedules the desktop itself. The engine is
 ALWAYS EVOLVING against the user's metrics (SVG ≥ 1278, codegen ≥ 1034, chat ≥ 501, prose ≥ 413, prefill ≥ 17447;
 QA ≥ 19/20, code ≥ 4/5; primary = real-settings decode) — find a win, confirm it on real hardware, merge, serve,
