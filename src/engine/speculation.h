@@ -170,7 +170,7 @@ class SpeculationController {
   // before it scales the acceptance estimate (wezgine 2333144 used gamma = 1.25).
   static constexpr double kConfRatioFloor = 0.15, kConfRatioCeil = 2.5;
   static constexpr double kConfGammaFloor = 0.02, kConfGammaCeil = 0.99;
-  // Yield table (PICKLE_SPEC_YIELD): measured tokens per step millisecond per
+  // Yield table (PICKLE_SPEC_YIELD, default off): measured tokens per step millisecond per
   // (source, confidence bucket, width).
   static constexpr int kYieldBuckets = 5;          // bins of the draft acceptance rate
   static constexpr double kYieldPrior = 8.0;       // pseudo-samples the analytic model counts as
@@ -214,7 +214,7 @@ class SpeculationController {
   double lookup_acceptance(int window) const;                                             // 8/4/2
   double expected_value(SpecSource source, int k, double lookup_token_prob = 0.0) const;
 
-  // Yield table (PICKLE_SPEC_YIELD): measured tokens per millisecond of one step of `width`
+  // Yield table (PICKLE_SPEC_YIELD, default off): measured tokens per millisecond of one step of `width`
   // drafts from `source` in confidence `bucket` (0 when the cell has no observations).
   double yield_tokens_per_ms(SpecSource source, int bucket, int width) const;
   uint64_t yield_samples(SpecSource source, int bucket, int width) const;
@@ -274,7 +274,7 @@ class SpeculationController {
   // with the next record_step().
   std::array<double, 2 * kYieldBuckets * kMaxWidth> yield_{};
   std::array<uint32_t, 2 * kYieldBuckets * kMaxWidth> yield_n_{};
-  bool yield_enabled_ = true;
+  bool yield_enabled_ = false;
   int bucket_ = kYieldBuckets - 1;
   SpecSource pending_source_ = SpecSource::None;
   int pending_width_ = 0;

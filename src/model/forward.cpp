@@ -565,14 +565,14 @@ void Forward::moe(const MoeWeights& w, int32_t l, float* X, const StepIo& io, cu
                        ws.moe_prefill, s);
         if (prof_moe) prof.mark_end(s, "moe_experts");
     } else {
-        // PICKLE_MOE_SHARED_FUSE (default 1): the shared expert loses its own aux-stream launch.
+        // PICKLE_MOE_SHARED_FUSE (default 0): the shared expert loses its own aux-stream launch.
         // Its gate|up SwiGLU runs on the main stream (PDL-chained, so no fork/join events) and its
         // [2048,512] down projection rides inside moe_down_combine_decode: each tile's CTA computes
         // the 16 channels its epilogue needs and keeps them in shared memory, so y_shared never
         // goes through DRAM on the decode path. Gate off = the old aux-stream GEMV + join.
         static const bool fuse_shared = [] {
             const char* e = std::getenv("PICKLE_MOE_SHARED_FUSE");
-            return !e || std::atoi(e) != 0;
+            return e && std::atoi(e) != 0;
         }();
         const bool fuse_sh = fuse_shared && !ctx_.dense_bf16 && w.shared_down.codes &&
                              w.shared_down.scales;

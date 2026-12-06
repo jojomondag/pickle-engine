@@ -66,10 +66,10 @@ SpeculationController::SpeculationController(SpeculationMode mode, int max_mtp, 
   if (const char* dl = std::getenv("PICKLE_DFLASH_LOOKUP"); dl && std::atoi(dl) == 0) {
     dflash_lookup_ = false;
   }
-  // Yield table (SEIS spec policy, default on; PICKLE_SPEC_YIELD=0 disables): pick the width by
+  // Yield table (SEIS spec policy, default off; PICKLE_SPEC_YIELD=1 enables): pick the width by
   // measured tokens per step millisecond per (source, confidence bucket, width) instead of by the
   // analytic acceptance/latency model alone. The model stays the prior of every cell.
-  if (const char* y = std::getenv("PICKLE_SPEC_YIELD"); y && *y && std::atoi(y) == 0) {
+  if (const char* y = std::getenv("PICKLE_SPEC_YIELD"); y && *y && std::atoi(y) != 0) {
     yield_enabled_ = false;
   }
   // Wezgine's calibrated confidence scaling (PICKLE_CONF_GAMMA, default 1.25 = wezgine 2333144;
