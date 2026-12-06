@@ -299,3 +299,35 @@ estimates cannot express.
 Data path to remember: selector prob -> StepOutDev.draft_conf (rides the existing step_copy to mapped
 host) -> StepResult.draft_conf -> engine.cpp -> decide(..., block_conf). Six small edits, no new
 buffers, graph-safe.
+
+## QSA block select at depth: the speedup is real, the per-warp cap is the parity trap (2026-12-06, iteration 14)
+
+The QSA indexer's block select was the long-context limit: the radix-select fallback ran on 100% of
+calls at 500K context, every time from per-warp compaction overflow (each warp could hold only 256
+candidate slots, so clustered high scores overflowed a segment). Two fixes, measured on aidator:
+
+- **kBitmapWords 2048 -> 8192** — the common bitmap path now covers nb <= 262144 (1M tokens), so deep
+  contexts stay on the fast path instead of the full radix fallback.
+- **Drop the per-warp 256-slot cap** — one shared-atomic candidate counter (SelectShared.cand_count)
+  hands out slots, so any clustering fits. Select 250K 770 -> 209 us, 500K ~1507 -> 640 us (-58%);
+  T=8 verify @500K 5828 -> 4649 us/step (-20%); fallback share 100% -> ~9%.
+
+Two traps that cost most of the iteration:
+
+1. **The score workspace is only min(tokens, kQueryChunk)=256 rows.** Splitting score and select into
+   two passes (to time them) silently broke parity: every subchunk past the first overwrote rows
+   0..255 before any select ran, so all selects read the LAST subchunk's scores. Score+select must
+   interleave per query subchunk (the baseline's structure). Prefill parity came back the moment it did.
+2. **The per-warp cap is also the parity anchor.** The baseline's common path requires `!overflow`
+   with overflow = any warp_count > 256; the uncapped global array never overflows per-warp. So at deep
+   verify the baseline takes the radix-over-every-score FALLBACK and the new code takes the COMMON path
+   — different selections at the boundary, cascading into longcode -5.3%. A deterministic (ballot +
+   prefix-sum) compaction to make the candidate order reproducible did not fix it and cost +7% on the
+   select, so it was reverted.
+
+Lesson: the fast select is a genuine depth win, but "exactly-but-faster" needs the verify path
+reconciled — give the common path the baseline's per-warp-overflow fallback decision (or prove the
+common selection equals the fallback's at the boundary) before merging. And: a shared workspace reused
+across subchunks forces producer and consumer to interleave, not pipeline.
+
+Status: WIP on iter14-sel-exact (89f88b9), not merged (real -2..-4.4%, longcode -5.3%).

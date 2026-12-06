@@ -512,3 +512,52 @@ nb > 65536); +10% step time at 250K vs 60K, ~+3% interpolated at the user's usua
 reads ~240 GB/s of key bytes, far under the card's bandwidth, so an EXACT faster scorer exists. Make it faster
 at depth, keep selections bit-identical (QW_SEL_DUMP at pos 60K/250K/500K) and no greedy metric >3% worse.
 Measure with qwengine-profile --ctx 524288 --kv4 --pos <60000|250000|500000> on aidator.
+
+### Iteration 14, lever #5 result: exact faster block select at depth — PARTIAL (WIP, not merged)
+Implemented (branch iter14-sel-exact, commit 89f88b9 on top of eaca785/3d5c81b):
+- Profiler: split the QSA stage into 08a1_idx_score / 08a2_idx_select / 08b_qsa_attn
+  (apps/profile/qwengine_profile.cpp); indexer_score_topk refactored into indexer_score_launch +
+  indexer_select_launch (qsa.h) so each phase times separately.
+- Selection dump: QW_SEL_DUMP / QW_SEL_DUMP_ALL (src/model/forward.cpp) writes (cache, T, pass,
+  positions, counts, selected) per indexer call; bench/sel_compare.py diffs two dumps record-wise.
+- Depth census (aidator, x10 layers, us): 60K score 97.8 / select 186.3; 250K 184.5 / 770.2; 500K
+  268.9 / 1544.5. The radix-select fallback ran 46-62% below 256K and 100% at 500K, every time from
+  per-warp compaction overflow (the 256-slot per-warp candidate cap).
+- The fast select: kBitmapWords 2048 -> 8192 (the common bitmap path now covers nb <= 262144 = 1M
+  tokens); the per-warp 256-slot cap is gone — one shared-atomic candidate counter
+  (SelectShared.cand_count) hands out slots so clustered high scores never overflow a segment; the
+  sample-rank target is ~2x512 candidates at any depth.
+- Result: select 250K 770 -> 209 us; 500K ~1507 -> 640 us (-58%); T=8 verify @500K 5828 -> 4649 us
+  /step (-20%); fallback share 100% @500K -> ~9% (1553/17900).
+- Parity break found + fixed: the baseline interleaves score+select inside ONE per-subchunk loop
+  (for begin += kQueryChunk) and the score workspace is only min(tokens, kQueryChunk)=256 rows, so the
+  split version's later subchunks overwrote rows 0..255 before any select ran — every select read the
+  LAST subchunk's scores. Inlining the interleaved per-subchunk loop in indexer_score_topk restored
+  prefill parity: QW_SEL_DUMP_ALL records 0-470 (all prefill + decode) match the baseline
+  value-for-value (the first diff used to be record 0, pos 2051).
+Tests / parity (QW_SEL_DUMP vs the baseline at pos 60K/250K/500K): prefill + decode bit-match; the
+verify (Pass::Verify, T=8) still differs on 60/530 records (first diff rec 470). Cause: the baseline's
+common path needs !overflow with overflow = any warp_count > 256 (the per-warp cap), while the uncapped
+global array never overflows per-warp — so at deep verify the baseline takes the radix-over-every-score
+fallback and the HEAD takes the common path — plus the pipeline's non-deterministic attention reduction
+flips boundary tokens run-to-run (two baseline runs differ at every verify record too). A deterministic
+(ballot + prefix-sum) compaction to make the candidate order reproducible did NOT fix the parity and
+cost +7% on the select (640.9 -> 685.1 us), so it was reverted to the atomic.
+Bench (aidator, results/bench-iter14-interleave.json / -interleave2.json):
+| metric | best iter13 | it14 r1 | it14 r2 |
+| QA / code | 20/5 | 20/5 | 20/5 |
+| svg | 1266 | 1263 | 1264 |
+| codegen | 1033 | 1032 | 1031 |
+| longcode | 1091 | 1034 | 1032 |
+| chat | 650 | 657 | 650 |
+| prose | 593 | 602 | 593 |
+| prefill | 20120 | 19610 | 19473 |
+| real | 824.5 | 787.8 | 807.6 |
+Keep rule: real -2 to -4.4% (a regression, not an improvement) and longcode -5.3% (>3%) — FAILS, so
+NOT merged; branch kept as WIP. svg/codegen/prefill also a touch under best.
+Mechanism: the depth speedup is real and prefill parity is restored, but removing the per-warp cap
+changes the verify path (fallback -> common), which cascades into the longcode generation.
+Durable finding -> docs/RESEARCH.md.
+Next (lever #5, continue): make the HEAD's verify selection bit-identical to the baseline's — give the
+common path the baseline's per-warp-overflow fallback decision, or prove the common-path selection
+equals the fallback's at the boundary — then re-check longcode. The depth speedup should survive.
