@@ -190,7 +190,8 @@ class SpeculationController {
   // position's conditional-acceptance estimate by conf_i / conf_ema_i. nullptr or conf ≤ 0 → old
   // behaviour.
   SpecDecision decide(int mtp_drafts_available, int lookup_drafts_available, float lookup_token_prob,
-                      int lookup_window = 0, const float* block_conf = nullptr);
+                      int lookup_window = 0, const float* block_conf = nullptr,
+                      bool greedy = true);
 
   // Measured wall time of one verify/decode step of width T (1..9) and the time its CPU expert
   // tier worked (summed over the layers).
@@ -274,7 +275,7 @@ class SpeculationController {
   // with the next record_step().
   std::array<double, 2 * kYieldBuckets * kMaxWidth> yield_{};
   std::array<uint32_t, 2 * kYieldBuckets * kMaxWidth> yield_n_{};
-  bool yield_enabled_ = false;
+  bool yield_enabled_ = true;
   int bucket_ = kYieldBuckets - 1;
   SpecSource pending_source_ = SpecSource::None;
   int pending_width_ = 0;

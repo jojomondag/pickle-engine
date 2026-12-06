@@ -750,7 +750,8 @@ void Engine::Impl::process(RequestState& rq) {
             }
             const engine::SpecDecision choice = controller_->decide(
                 until_stop(mtp_drafts.data(), std::min(mtp_available, kmax)), look_n, look_p, 0,
-                rt_->has_dflash() && mtp_available > 0 ? mtp_conf.data() : nullptr);
+                rt_->has_dflash() && mtp_available > 0 ? mtp_conf.data() : nullptr,
+                rq.sampling.temperature <= 0.0f);
             record_timed();
             static const bool kLookupSplice = [] {
                 const char* v = std::getenv("WEZGINE_LOOKUP_SPLICE");

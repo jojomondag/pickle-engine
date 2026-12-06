@@ -69,8 +69,8 @@ SpeculationController::SpeculationController(SpeculationMode mode, int max_mtp, 
   // Yield table (SEIS spec policy, default off; PICKLE_SPEC_YIELD=1 enables): pick the width by
   // measured tokens per step millisecond per (source, confidence bucket, width) instead of by the
   // analytic acceptance/latency model alone. The model stays the prior of every cell.
-  if (const char* y = std::getenv("PICKLE_SPEC_YIELD"); y && *y && std::atoi(y) != 0) {
-    yield_enabled_ = true;
+  if (const char* y = std::getenv("PICKLE_SPEC_YIELD"); y && *y && std::atoi(y) == 0) {
+    yield_enabled_ = false;
   }
   // Wezgine's calibrated confidence scaling (PICKLE_CONF_GAMMA, default 1.25 = wezgine 2333144;
   // 0 = off = the linear iter13 behaviour). Aidator A/B (iter22): gamma 1.25 real 859.2 vs 837.9
@@ -166,7 +166,7 @@ void SpeculationController::record_yield(SpecSource source, int bucket, int widt
 
 SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_drafts_available,
                                            float lookup_token_prob, int lookup_window,
-                                           const float* block_conf) {
+                                           const float* block_conf, bool greedy) {
   const bool use_mtp = mode_ == SpeculationMode::Auto || mode_ == SpeculationMode::Mtp ||
                        mode_ == SpeculationMode::DFlash;
   const bool use_lookup = mode_ == SpeculationMode::Auto || mode_ == SpeculationMode::Lookup ||
@@ -212,7 +212,7 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
   };
   // Yield table (PICKLE_SPEC_YIELD): the same value, blended toward the measured tokens per step
   // millisecond of this (source, bucket, width) cell. An unmeasured cell is exactly `value`.
-  if (yield_enabled_) {
+  if (yield_enabled_ && greedy) {
     double mean = p;
     if (kmtp > 0) {
       mean = 0.0;
@@ -223,7 +223,7 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
   }
   const auto throughput = [&](SpecSource source, int k) {
     const double model = value(source, k);
-    if (!yield_enabled_ || source == SpecSource::None || k <= 0) return model;
+    if (!yield_enabled_ || !greedy || source == SpecSource::None || k <= 0) return model;
     const std::size_t cell = yield_cell(source, bucket_, 1 + k);
     if (cell >= yield_.size()) return model;
     const double n = double(yield_n_[cell]);
@@ -232,7 +232,7 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
     return (n * measured + kYieldPrior * model) / (n + kYieldPrior);
   };
   const auto yield_trusted = [&](SpecSource source, int k) {
-    if (!yield_enabled_ || source == SpecSource::None || k <= 0) return false;
+    if (!yield_enabled_ || !greedy || source == SpecSource::None || k <= 0) return false;
     const std::size_t cell = yield_cell(source, bucket_, 1 + k);
     return cell < yield_n_.size() && double(yield_n_[cell]) >= kYieldTrust;
   };
