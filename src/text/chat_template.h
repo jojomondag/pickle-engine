@@ -32,6 +32,9 @@ struct RenderedChat {
     // User-supplied regions: never parsed as added/special tokens.
     std::vector<text::ByteSpan> literal_spans;
     bool starts_in_reasoning = false;
+    // Byte offset where the LAST CLOSED assistant message ends (its <|im_end|> position), so the
+    // engine can align a follow-up prompt with the previous answer. Absent without one.
+    std::optional<std::size_t> last_assistant_end = std::nullopt;
 };
 
 // Throws RequestError(Cancelled|QueueTimeout) when the control has expired.

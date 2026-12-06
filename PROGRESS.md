@@ -620,3 +620,19 @@ Durable finding -> docs/RESEARCH.md.
 Next: lever #6 (roadmap) — cache-miss TTFT / resume: fix the re-tokenise mismatch so a turn resumes at
 the generation end instead of re-prefilling the whole answer (CPU-only, exact). Or second track (b): the
 RAM tier for old KV past 256K, now that the selector is kept.
+
+## Iteration 16 (in progress)
+Hypothesis (roadmap lever #6): the cache-miss TTFT — a follow-up turn whose echoed answer does not
+re-tokenise to the generated ids resumes at the prompt-end snapshot and RE-PREFILLS the whole answer.
+Live-log census (basalt-serve.log, requests 53-92): ~half the turns reuse everything (reused = gen end),
+the rest re-prefill the whole answer (reused = prompt end). Two mismatch modes, both inside/around the
+answer region with the prompt prefix intact: (A) the client dropped/changed reasoning_content or a tool
+call re-serialised differently -> lcp breaks deep inside the answer; (B) the chat template `| trim`s the
+assistant content/reasoning -> the trailing whitespace token disappears (req62: 873 generated tokens
+re-tokenise to 872). The state at the generation end already holds the answer; re-prefilling it is waste.
+Fix (CPU-only): SPLICE RESUME — when lcp >= last_prompt_len_ (prefix intact), lcp <= newest snapshot, the
+request has a closed assistant message (answer_end_token from the layout + encode_with_boundaries at the
+block's <|im_end|> byte), and decode(old answer region) == decode(new answer region) after trim (a
+re-tokenisation, not an edited answer): restore the GENERATION-END snapshot and prefill only the tokens
+after the echoed answer; seq_ = old seq_[0..gen_end) + prompt[t..] (the engine's own tokens stay canonical).
+Gated so an edited/dropped answer (FIXED_REPLY-style, conv_cache_test) re-prefills as today.

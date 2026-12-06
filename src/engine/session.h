@@ -65,6 +65,10 @@ public:
     // position or 0 when none applies (the caller then resets the sequence).
     std::int32_t restore_best(model::ModelRuntime& rt, std::size_t lcp, std::size_t prompt_len);
 
+    // Restores the snapshot at `position` itself (the splice resume: the generation end, above
+    // what the reuse rule allows); returns the restored position or 0 when there is no such entry.
+    std::int32_t restore_at(model::ModelRuntime& rt, std::int32_t position);
+
     // Snapshots the runtime at rt.position() (> 0). Replaces a snapshot at the same position;
     // otherwise uses a free slot (pinned buffer allocated lazily) or evicts one (see
     // eviction_victim). Returns false when no pinned buffer could be allocated.
@@ -95,6 +99,10 @@ public:
     [[nodiscard]] std::size_t pinned_bytes() const noexcept;
 
 private:
+    // Marks the entry used, restores it into `rt` (skipping the copy back when the device still
+    // holds that exact state) and returns its position.
+    std::int32_t restore_entry(model::ModelRuntime& rt, Entry& entry);
+
     // The snapshot to overwrite when every slot is in use: the least recently used one, sparing
     // the lowest chunk-boundary snapshots (up to half of the slots). A new conversation, or a
     // compacted one, that keeps the same system prompt and tools resumes from those; the turn

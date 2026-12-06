@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -54,6 +55,13 @@ double seconds_between(Clock::time_point a, Clock::time_point b) {
 std::uint64_t ns_between(Clock::time_point a, Clock::time_point b) {
     return static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count());
+}
+
+std::string trim_copy(std::string text) {
+    const auto not_space = [](unsigned char c) { return !std::isspace(c); };
+    text.erase(text.begin(), std::find_if(text.begin(), text.end(), not_space));
+    text.erase(std::find_if(text.rbegin(), text.rend(), not_space).base(), text.end());
+    return text;
 }
 
 constexpr int kMaxLookupDrafts  = engine::SpeculationController::kMaxLookupDrafts;
@@ -504,19 +512,67 @@ void Engine::Impl::process(RequestState& rq) {
 
     // Session reuse.
     std::int32_t reused = 0;
+    // The splice resume (below): the tokens after the echoed answer, and the sequence built from
+    // the conversation's own answer tokens + the new suffix. Empty when the splice did not fire.
+    std::size_t splice_boundary  = 0;
+    std::vector<std::int32_t> spliced;
     try {
         const bool allow_reuse =
             rq.prompt.allow_prefix_reuse && rq.options.execution.allow_prefix_reuse;
         std::optional<std::int32_t> restored;
+        std::size_t resumed_prompt_len = 0;
         if (conversations_) {
             restored = conversations_->prepare(*rt_, *sessions_, seq_, prompt, allow_reuse,
-                                               last_prompt_len_);
+                                               last_prompt_len_, &resumed_prompt_len);
         }
         if (restored) {
             reused = *restored;
         } else if (allow_reuse) {
             const std::size_t lcp = engine::common_prefix(seq_, prompt);
-            reused                = sessions_->restore_best(*rt_, lcp, prompt.size());
+            // Splice resume: the client re-tokenised the previous answer differently, so the lcp
+            // breaks inside the answer region even though the conversation continues. The state at
+            // the generation end already holds the answer: keep it (the engine's own tokens stay
+            // canonical) and prefill only the tokens after the echoed answer, instead of
+            // re-prefilling the whole answer. Requires the prompt prefix to be intact, a closed
+            // assistant message to align with, and the answer text to still match (a
+            // re-tokenisation, not an edited answer).
+            const std::size_t floor_len =
+                resumed_prompt_len ? resumed_prompt_len : last_prompt_len_;
+            const auto newest = sessions_->newest_position();
+            if (newest && *newest > 0 && lcp >= floor_len &&
+                static_cast<std::size_t>(*newest) >= lcp && rq.prompt.answer_end_token &&
+                seq_.size() >= floor_len) {
+                const std::size_t boundary = *rq.prompt.answer_end_token;
+                if (boundary >= floor_len && boundary < prompt.size()) {
+                    const std::vector<std::int32_t> old_answer(
+                        seq_.begin() + static_cast<std::ptrdiff_t>(floor_len), seq_.end());
+                    const std::vector<std::int32_t> new_answer(
+                        prompt.begin() + static_cast<std::ptrdiff_t>(floor_len),
+                        prompt.begin() + static_cast<std::ptrdiff_t>(boundary));
+                    const std::string old_text = frontend.decode(old_answer, false);
+                    const std::string new_text = frontend.decode(new_answer, false);
+                    const std::int32_t at =
+                        trim_copy(old_text) == trim_copy(new_text)
+                            ? sessions_->restore_at(*rt_, *newest)
+                            : 0;
+                    if (at > 0) {
+                        reused  = at;
+                        splice_boundary = boundary;
+                        spliced.assign(seq_.begin(),
+                                       seq_.begin() + static_cast<std::ptrdiff_t>(at));
+                        spliced.insert(spliced.end(),
+                                       prompt.begin() + static_cast<std::ptrdiff_t>(boundary),
+                                       prompt.end());
+                        spdlog::info("spliced resume: kept {} tokens of the conversation, "
+                                     "re-prefilling {} of {}",
+                                     static_cast<long>(at), prompt.size() - boundary,
+                                     prompt.size());
+                    }
+                }
+            }
+            if (spliced.empty()) {
+                reused = sessions_->restore_best(*rt_, lcp, prompt.size());
+            }
         }
         if (reused == 0) {
             rt_->reset_sequence();
@@ -524,16 +580,25 @@ void Engine::Impl::process(RequestState& rq) {
         } else {
             ++local_.snapshot_restores;
             sessions_->drop_above(reused);
-            rt_->reset_dflash_supplement(
-                std::span<const std::int32_t>(prompt).subspan(0, std::size_t(reused)));
-            spdlog::info("reused {} tokens", reused);
+            const std::span<const std::int32_t> seed =
+                spliced.empty()
+                    ? std::span<const std::int32_t>(prompt).subspan(0, std::size_t(reused))
+                    : std::span<const std::int32_t>(spliced).subspan(0, std::size_t(reused));
+            rt_->reset_dflash_supplement(seed);
+            if (spliced.empty()) spdlog::info("reused {} tokens", reused);
         }
     } catch (...) {
         seq_.clear();
         sessions_->clear();
         throw;
     }
-    seq_.assign(prompt.begin(), prompt.end());
+    if (!spliced.empty()) {
+        seq_ = std::move(spliced);
+    } else {
+        seq_.assign(prompt.begin(), prompt.end());
+    }
+    const std::size_t prefill_offset =
+        spliced.empty() ? static_cast<std::size_t>(reused) : splice_boundary;
     last_prompt_len_            = prompt.size();
     result.reused_prompt_tokens = static_cast<std::uint32_t>(reused);
     ++local_.requests;
@@ -604,8 +669,7 @@ void Engine::Impl::process(RequestState& rq) {
             if (rq.cancelled.load() && position < n) throw PrefillCancelled{position};
         };
         try {
-            rt_->prefill(std::span<const std::int32_t>(prompt).subspan(std::size_t(reused)),
-                         &hooks);
+            rt_->prefill(std::span<const std::int32_t>(prompt).subspan(prefill_offset), &hooks);
         } catch (const PrefillCancelled& cancelled) {
             seq_.resize(std::size_t(cancelled.position) + 1);
             sessions_->drop_above(cancelled.position);
@@ -617,7 +681,7 @@ void Engine::Impl::process(RequestState& rq) {
             rq.finish(std::move(result));
             return;
         }
-        local_.computed_prefill_tokens += std::uint64_t(n - reused);
+        local_.computed_prefill_tokens += std::uint64_t(n - prefill_offset);
         // Prompt-end snapshot (a copy of about 75 MB to host). With MTP the first-token pass
         // appends to the MTP layer's state, so the snapshot has to come first. Otherwise that
         // pass only reads the sequence state, and the snapshot waits until the first token is

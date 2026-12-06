@@ -184,6 +184,11 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
     result.starts_in_reasoning = layout.starts_in_reasoning;
     result.text                = std::move(output.text);
     result.literal_spans       = std::move(output.literal_spans);
+    for (const auto& message : layout.messages) {
+        if (message.role == ChatRole::Assistant && message.closed) {
+            result.last_assistant_end = message.content_end;  // the last closed one wins
+        }
+    }
     return result;
 }
 

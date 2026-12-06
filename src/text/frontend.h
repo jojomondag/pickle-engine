@@ -6,11 +6,13 @@
 
 #include <qwengine/types.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
-#include <string>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -35,6 +37,10 @@ struct PreparedText {
     std::string rendered; // empty for prepare_tokens()
     std::vector<TokenId> token_ids;
     bool starts_in_reasoning = false;
+    // Token index where the LAST CLOSED assistant message ends (the first token at or after its
+    // <|im_end|>), so a follow-up prompt can be spliced against the previous answer instead of
+    // re-prefilling it. Absent without a closed assistant message.
+    std::optional<std::size_t> answer_end_token = std::nullopt;
     // Present iff the request declared tools; drives the streaming tool-call decoder.
     std::shared_ptr<const ToolCallOutputContract> tool_call_output;
     bool allow_prefix_reuse = true;

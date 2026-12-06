@@ -6,6 +6,7 @@
 #include "text/frontend.h"
 #include "text/loop_guard.h"
 #include "text/output_session.h"
+#include "text/tokenizer.h"
 
 #include <algorithm>
 #include <array>
@@ -468,7 +469,36 @@ void test_qwen4_frontend_if_present() {
         require(r_gp.temperature == 0.0F && r_gp.presence_penalty == 1.5F,
                 "explicit presence_penalty with temperature=0 must be respected");
     }
-    std::cout << "  qwen4 frontend + reasoning + tool-call parsing ok\n";
+    // 5. answer_end_token: the token index where the last closed assistant message ends, so a
+    // follow-up prompt can be spliced against the previous answer instead of re-prefilling it.
+    {
+        PromptInput in_one;
+        in_one.messages.push_back({ChatRole::User, "Hello!"});
+        auto p_one = fe.prepare(in_one);
+        require(!p_one.answer_end_token, "a user-only prompt has no closed assistant message");
+
+        PromptInput in_two;
+        in_two.messages.push_back({ChatRole::User, "What is the answer?"});
+        in_two.messages.push_back({ChatRole::Assistant, "The answer is 42.", "Let me see."});
+        in_two.messages.push_back({ChatRole::User, "Thanks!"});
+        auto p_two = fe.prepare(in_two);
+        require(p_two.answer_end_token && *p_two.answer_end_token < p_two.token_ids.size(),
+                "a conversation with an assistant turn has an answer boundary");
+        const std::size_t t = *p_two.answer_end_token;
+        require(fe.tokenizer().is_special_token(p_two.token_ids[t]),
+                "the answer boundary token is the message end marker");
+        const std::string body =
+            fe.decode(std::span<const TokenId>(p_two.token_ids.data(), t), false);
+        require(body.ends_with("The answer is 42."),
+                "the answer region ends with the assistant content");
+        const std::string tail =
+            fe.decode(std::span<const TokenId>(p_two.token_ids.data() + static_cast<long>(t),
+                                              p_two.token_ids.size() - t),
+                      false);
+        require(tail.find("Thanks!") != std::string::npos,
+                "the tokens after the answer boundary hold the next user turn");
+    }
+    std::cout << "  qwen4 frontend + reasoning + tool-call parsing + answer boundary ok\n";
 }
 
 }  // namespace

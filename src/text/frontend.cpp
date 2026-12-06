@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <fstream>
 #include <stdexcept>
 
@@ -266,7 +267,21 @@ PreparedText Frontend::prepare(PromptInput input, const PreparationControl& cont
     RenderedChat rendered      = impl_->render(input, control);
     const auto rendered_at     = Clock::now();
     result.starts_in_reasoning = rendered.starts_in_reasoning;
-    result.token_ids = impl_->encode(rendered, static_cast<std::size_t>(impl_->max_context) + 1U);
+    std::vector<std::size_t> byte_boundaries;
+    if (rendered.last_assistant_end) byte_boundaries.push_back(*rendered.last_assistant_end);
+    BoundaryEncodedText encoded = impl_->tokenizer->encode_with_boundaries(
+        rendered.text, byte_boundaries, EncodeOptions{.max_tokens = static_cast<std::size_t>(
+                                                     impl_->max_context) + 1U},
+        rendered.literal_spans);
+    result.token_ids.assign(encoded.input_ids.begin(), encoded.input_ids.end());
+    if (rendered.last_assistant_end && !encoded.boundaries.empty()) {
+        const TokenBoundaryResult& boundary = encoded.boundaries.front();
+        if (boundary.exact_frontier) {
+            result.answer_end_token = *boundary.exact_frontier;
+        } else if (boundary.stable_frontier > 0) {
+            result.answer_end_token = boundary.stable_frontier;
+        }
+    }
     check_preparation_control(control, "tokenization");
     if (result.token_ids.size() > impl_->max_context) {
         throw_context_length_exceeded(result.token_ids.size(), impl_->max_context);

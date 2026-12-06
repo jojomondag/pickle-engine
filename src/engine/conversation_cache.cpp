@@ -201,7 +201,8 @@ std::optional<std::int32_t> ConversationCache::prepare(model::ModelRuntime& rt,
                                                        std::vector<std::int32_t>& seq,
                                                        std::span<const std::int32_t> prompt,
                                                        bool allow_reuse,
-                                                       std::size_t last_prompt_len) {
+                                                       std::size_t last_prompt_len,
+                                                       std::size_t* resumed_prompt_len) {
     const std::size_t lcp     = common_prefix(seq, prompt);
     const std::int32_t cur    = allow_reuse ? store.best_position(lcp, prompt.size()) : 0;
     const std::int32_t newest = store.newest_position().value_or(0);
@@ -243,6 +244,7 @@ std::optional<std::int32_t> ConversationCache::prepare(model::ModelRuntime& rt,
     if (target->id != resident_id && common_prefix(target->seq, prompt) >= target->prompt_len) {
         // The prompt continues the parked conversation: it becomes the current sequence again.
         seq = std::move(target->seq);
+        if (resumed_prompt_len) *resumed_prompt_len = target->prompt_len;
         for (auto& b : store.adopt(std::move(target->entries))) spare_.push_back(std::move(b));
         release_chunks(target->chunks);
         parked_.erase(parked_.begin() + (target - parked_.data()));

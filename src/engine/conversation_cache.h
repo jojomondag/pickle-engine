@@ -49,10 +49,13 @@ public:
     //  - 0: the caller resets the sequence (store and seq are empty),
     //  - nullopt: apply the normal SessionStore reuse to `seq`/`store` (which may now hold a
     //    parked conversation that the prompt continues).
+    // `resumed_prompt_len` (when given) is set to the parked conversation's prompt length on the
+    // nullopt+swap outcome, so the caller knows which prompt started `seq`.
     std::optional<std::int32_t> prepare(model::ModelRuntime& rt, SessionStore& store,
                                         std::vector<std::int32_t>& seq,
                                         std::span<const std::int32_t> prompt, bool allow_reuse,
-                                        std::size_t last_prompt_len);
+                                        std::size_t last_prompt_len,
+                                        std::size_t* resumed_prompt_len = nullptr);
 
     // Between requests: grows the pools so that parking the current sequence later is only a
     // device-to-host copy (no pinned allocation on the next request's critical path). Skipped

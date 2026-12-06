@@ -88,7 +88,17 @@ std::int32_t SessionStore::restore_best(model::ModelRuntime& rt, std::size_t lcp
     for (const Entry& e : entries_) positions.push_back(e.position);
     const auto index = select_snapshot(positions, lcp, prompt_len);
     if (!index) return 0;
-    Entry& entry   = entries_[*index];
+    return restore_entry(rt, entries_[*index]);
+}
+
+std::int32_t SessionStore::restore_at(model::ModelRuntime& rt, std::int32_t position) {
+    for (Entry& entry : entries_) {
+        if (entry.position == position) return restore_entry(rt, entry);
+    }
+    return 0;
+}
+
+std::int32_t SessionStore::restore_entry(model::ModelRuntime& rt, Entry& entry) {
     entry.last_use = ++clock_;
     // The usual case in a conversation: the prompt continues exactly where the last answer
     // ended, the device still holds that state, and the copy back from host is skipped.
