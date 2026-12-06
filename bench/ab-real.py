@@ -89,6 +89,7 @@ def start_server(serve, env_extra, port, logpath, timeout, cmd_fn):
     if port_answers(port):
         raise RuntimeError(f"port {port} already answers before start (a stale server?)")
     logf = open(logpath, "w")
+    _first_server.append(1)
     p = subprocess.Popen(cmd_fn(serve, port), stdout=logf, stderr=logf, env=bench.server_env(env_extra),
                          start_new_session=True)
     _live.append(p)
@@ -412,25 +413,47 @@ def print_report(s, runs, args):
 
 # ---------------------------------------------------------------- main
 def lock_holder_ancestor(path):
-    """PID of an ancestor of this process that holds a flock on `path` (from /proc/locks), else None.
-    `flock FILE cmd` keeps the lock in the flock process, which is our parent or grandparent."""
+    """PID of an ancestor of this process that has `path` open (the `flock FILE cmd` wrapper keeps its
+    lock fd open in the flock process, our parent or grandparent), else None. Uses /proc/<pid>/fd, not
+    /proc/locks: on btrfs /proc/locks shows the superblock's device, not st_dev (aidator: 00:1e vs 0:35),
+    so a device match there silently fails (that hung an A/A on aidator for 17 min, iter28)."""
     try:
-        st = os.stat(path)
-        dev = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
-        holders = set()
-        for line in open("/proc/locks"):
-            f = line.split()
-            # "N: FLOCK  ADVISORY  WRITE <pid> <maj:min:ino> 0 EOF"; waiters carry a "->" and are skipped
-            if len(f) >= 6 and f[1] == "FLOCK" and f[5] == dev and f[4].isdigit():
-                holders.add(int(f[4]))
+        want = os.path.realpath(path)
         pid = os.getppid()
         while pid > 1:
-            if pid in holders:
-                return pid
+            try:
+                for fd in os.listdir(f"/proc/{pid}/fd"):
+                    try:
+                        if os.readlink(f"/proc/{pid}/fd/{fd}") == want:
+                            return pid
+                    except OSError:
+                        pass
+            except OSError:
+                pass
             pid = int(open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[1])
     except Exception:
         return None
     return None
+
+
+_first_server = []
+
+
+def first_server_guard(seconds):
+    """Once this process holds (or runs under) the GPU lock, the first server must be started within
+    `seconds`; else exit with an error instead of sitting on the lock and blocking the queue."""
+    import threading
+
+    def fire():
+        if not _first_server:
+            print(f"ERROR: no server started within {seconds:.0f}s of taking the GPU lock; exiting so the "
+                  f"lock queue moves on", file=sys.stderr, flush=True)
+            kill_all()
+            os._exit(3)
+    t = threading.Timer(seconds, fire)
+    t.daemon = True
+    t.start()
+    return t
 
 
 def parse_env(items):
@@ -464,6 +487,8 @@ def main(argv=None):
     ap.add_argument("--bootstrap", type=int, default=10000)
     ap.add_argument("--no-lock", action="store_true", help="do not take the GPU lock (use when a parent `flock ~/.pickle-gpu.lock` holds it; "
                     "detected automatically too)")
+    ap.add_argument("--first-server-timeout", type=float, default=120.0,
+                    help="exit with an error if no server was started this long after taking the lock (default 120)")
     ap.add_argument("--lock-file", default=os.path.expanduser("~/.pickle-gpu.lock"))
     ap.add_argument("--allow-live", action="store_true", help="run even while the live server answers on :8090")
     ap.add_argument("--no-gpu-tools", action="store_true", help="skip lact/nvidia-smi (tests)")
@@ -507,6 +532,7 @@ def main(argv=None):
             else:
                 log(f"waiting for the GPU lock {args.lock_file} ...")
                 fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    first_server_guard(args.first_server_timeout)
 
     bench.PORT = args.port               # bench.post() reads the module global at call time
     stem = args.pack

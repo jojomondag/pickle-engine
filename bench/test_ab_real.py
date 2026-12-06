@@ -268,6 +268,20 @@ def main():
     except subprocess.TimeoutExpired:
         check(False, "hung waiting for its own parent's lock")
 
+    print("\n8. first-server guard: no server started within the limit -> exit 3, not sit on the lock")
+    code = (f"import importlib.util,sys,time; s=importlib.util.spec_from_file_location('ab',{AB!r}); "
+            "ab=importlib.util.module_from_spec(s); s.loader.exec_module(ab); "
+            "ab.start_server=lambda *a,**k: time.sleep(60); "
+            f"sys.exit(ab.main(['--a',{fake!r},'--b',{fake!r},'--rounds','1','--seeds','1','--tag','guard','--port','{base_port + 7}',"
+            f"'--no-lock','--allow-live','--no-gpu-tools','--out-dir',{tmp!r},'--first-server-timeout','2']))")
+    t0 = time.time()
+    try:
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+        check(p.returncode == 3 and "no server started within" in p.stderr and time.time() - t0 < 15,
+              f"guard fired (rc {p.returncode}, {time.time() - t0:.1f}s)")
+    except subprocess.TimeoutExpired:
+        check(False, "guard did not fire")
+
     print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED'}  (artifacts in {tmp})")
     return 1 if FAILS else 0
 
