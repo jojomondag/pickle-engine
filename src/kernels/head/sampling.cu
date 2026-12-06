@@ -241,6 +241,23 @@ void sample(const float* logits, std::int32_t T, std::int32_t token_domain,
                   workspace, workspace_bytes, stream, "sample");
 }
 
+void sample_from_partial_tiles(std::int32_t num_tiles, std::int32_t T, std::int32_t token_domain,
+                               const SamplingConfig* config, const std::int32_t* positions,
+                               std::int32_t purpose, std::int32_t* out, void* workspace,
+                               std::size_t workspace_bytes, cudaStream_t stream) {
+    if (T == 0) { return; }
+    check_route(token_domain, T, "sample_from_partial_tiles");
+    const SamplingWorkspaceLayout layout = make_sampling_workspace_layout(token_domain, T);
+    if (workspace_bytes < layout.bytes) {
+        throw std::invalid_argument("sample_from_partial_tiles: workspace too small");
+    }
+    const SamplingWorkspace scratch = layout.bind(workspace);
+    const dim3 final_grid(1u, static_cast<unsigned int>(T));
+    sampling_finalize_sample_kernel<<<final_grid, kSamplerGroupBlock, 0, stream>>>(
+        out, config, positions, purpose, token_domain, num_tiles, scratch, DraftArgs{});
+    CUDA_CHECK(cudaGetLastError());
+}
+
 void sample_drafts(const float* logits, std::int32_t rows, std::int32_t token_domain,
                    std::int32_t row_stride, const std::int32_t* id_map, const SamplingConfig* config,
                    const std::int32_t* positions, std::int32_t position_offset,

@@ -79,6 +79,11 @@ void sample(const float* logits, std::int32_t T, std::int32_t token_domain,
             const SamplingConfig* config, const std::int32_t* positions, std::int32_t purpose,
             std::int32_t* out, void* workspace, std::size_t workspace_bytes, cudaStream_t stream);
 
+void sample_from_partial_tiles(std::int32_t num_tiles, std::int32_t T, std::int32_t token_domain,
+                               const SamplingConfig* config, const std::int32_t* positions,
+                               std::int32_t purpose, std::int32_t* out, void* workspace,
+                               std::size_t workspace_bytes, cudaStream_t stream);
+
 // The truncated distribution a draft token was drawn from (token ids, descending probability).
 // n == 0: the draft is a fixed choice (an argmax or a looked-up token), a one-hot proposal.
 inline constexpr std::int32_t kDraftSupport = 20;
@@ -162,6 +167,14 @@ void speculative_accept(const std::int32_t* target_tokens, const float* logits,
                         std::int32_t* accepted, void* workspace, std::size_t workspace_bytes,
                         cudaStream_t stream, const DraftDistribution* draft_dist = nullptr,
                         const std::int32_t* draft_kind = nullptr);
+
+void speculative_accept_from_partial_tiles(
+    std::int32_t num_tiles, const std::int32_t* target_tokens, const std::int32_t* drafts,
+    const std::int32_t* current_extent, std::int32_t k, std::int32_t token_domain,
+    const SamplingConfig* config, std::int32_t* length, std::int32_t* anchor,
+    std::int32_t* licensed_tokens, std::int32_t* licensed_count, std::int32_t* accepted,
+    void* workspace, std::size_t workspace_bytes, cudaStream_t stream,
+    const DraftDistribution* draft_dist = nullptr, const std::int32_t* draft_kind = nullptr);
 
 /**
  * MTP round transition after acceptance (k = verify width - 1, A = clamp(*accepted, 0, k)):

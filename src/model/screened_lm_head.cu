@@ -17,6 +17,8 @@
 #include "core/model_dims.h"
 #include "kernels/common/pdl.cuh"
 #include "kernels/common/score_id_order.cuh"
+#include "kernels/head/sampling_device.cuh"
+#include "kernels/head/sampling_workspace.h"
 
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
@@ -146,7 +148,7 @@ __launch_bounds__(256) __global__
   q2_scales[(std::int64_t(ti) * kGroups + g) * 8 + gID] = *reinterpret_cast<const std::uint32_t*>(&hs);
 }
 
-template <int T>
+template <int T, int TopPerCta = 2>
 __launch_bounds__(256, 3) __global__
     void screen_q2_stage1_mma_kernel(const __nv_bfloat16* __restrict__ mix,
                                      const uint2* __restrict__ q2_codes,
@@ -311,20 +313,52 @@ __launch_bounds__(256, 3) __global__
 
   if (tid < T) {
     const int tc = tid;
-    float c1_s = -INFINITY, c2_s = -INFINITY;
-    std::int32_t c1_id = tile_start * 16, c2_id = tile_start * 16;
-    for (int i = 0; i < 64; ++i) {
-      const float s1 = red_s1[tc][i];
-      const std::int32_t i1 = red_id1[tc][i];
-      if (s1 > c1_s) { c2_s = c1_s; c2_id = c1_id; c1_s = s1; c1_id = i1; }
-      else if (s1 > c2_s) { c2_s = s1; c2_id = i1; }
-      const float s2 = red_s2[tc][i];
-      const std::int32_t i2 = red_id2[tc][i];
-      if (s2 > c1_s) { c2_s = c1_s; c2_id = c1_id; c1_s = s2; c1_id = i2; }
-      else if (s2 > c2_s) { c2_s = s2; c2_id = i2; }
+    if constexpr (TopPerCta == 2) {
+      float c1_s = -INFINITY, c2_s = -INFINITY;
+      std::int32_t c1_id = tile_start * 16, c2_id = tile_start * 16;
+      for (int i = 0; i < 64; ++i) {
+        const float s1 = red_s1[tc][i];
+        const std::int32_t i1 = red_id1[tc][i];
+        if (s1 > c1_s) { c2_s = c1_s; c2_id = c1_id; c1_s = s1; c1_id = i1; }
+        else if (s1 > c2_s) { c2_s = s1; c2_id = i1; }
+        const float s2 = red_s2[tc][i];
+        const std::int32_t i2 = red_id2[tc][i];
+        if (s2 > c1_s) { c2_s = c1_s; c2_id = c1_id; c1_s = s2; c1_id = i2; }
+        else if (s2 > c2_s) { c2_s = s2; c2_id = i2; }
+      }
+      scratch->screen_ids[tc][int(blockIdx.x) * 2 + 0] = c1_id;
+      scratch->screen_ids[tc][int(blockIdx.x) * 2 + 1] = c2_id;
+    } else {
+      float cs[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
+      std::int32_t ci[4] = {-1, -1, -1, -1};
+      auto insert = [&](float sc, std::int32_t id) {
+        if (id < 0 || !(sc > cs[3])) return;
+        for (int k = 0; k < 4; ++k) {
+          if (ci[k] == id) return;
+        }
+        if (sc > cs[0]) {
+          cs[3] = cs[2]; ci[3] = ci[2];
+          cs[2] = cs[1]; ci[2] = ci[1];
+          cs[1] = cs[0]; ci[1] = ci[0];
+          cs[0] = sc;    ci[0] = id;
+        } else if (sc > cs[1]) {
+          cs[3] = cs[2]; ci[3] = ci[2];
+          cs[2] = cs[1]; ci[2] = ci[1];
+          cs[1] = sc;    ci[1] = id;
+        } else if (sc > cs[2]) {
+          cs[3] = cs[2]; ci[3] = ci[2];
+          cs[2] = sc;    ci[2] = id;
+        } else {
+          cs[3] = sc;    ci[3] = id;
+        }
+      };
+      for (int i = 0; i < 64; ++i) {
+        insert(red_s1[tc][i], red_id1[tc][i]);
+        insert(red_s2[tc][i], red_id2[tc][i]);
+      }
+      const int base = int(blockIdx.x) * 4;
+      for (int k = 0; k < 4; ++k) scratch->screen_ids[tc][base + k] = ci[k];
     }
-    scratch->screen_ids[tc][int(blockIdx.x) * 2 + 0] = c1_id;
-    scratch->screen_ids[tc][int(blockIdx.x) * 2 + 1] = c2_id;
   }
 }
 
@@ -482,6 +516,130 @@ void launch_screened(const __nv_bfloat16* mix, const std::uint8_t* q2_codes,
                                  config, do_mtp_transition ? 1 : 0));
 }
 
+template <int T>
+__launch_bounds__(256) __global__
+    void screen_fp8_stage2_sampled_kernel(const __nv_bfloat16* __restrict__ mix,
+                                          const std::uint8_t* __restrict__ lm_codes,
+                                          const __nv_bfloat16* __restrict__ lm_scales,
+                                          const StepInDev* __restrict__ in,
+                                          StepScratch* __restrict__ scratch,
+                                          const kernels::SamplingConfig* __restrict__ config,
+                                          kernels::SamplingWorkspace workspace) {
+  __shared__ unsigned long long tile_keys[16];
+  kernels::pdl_wait();
+  kernels::pdl_trigger();
+  mix     = kernels::pdl_coherent(mix);
+  in      = kernels::pdl_coherent(in);
+  scratch = kernels::pdl_coherent(scratch);
+  config  = kernels::pdl_coherent(config);
+
+  const int col  = int(blockIdx.y);
+  const int tile = int(blockIdx.x);
+  if constexpr (T > 1) {
+    int extent = in->k;
+    if (extent < 0) extent = 0;
+    if (extent > T - 1) extent = T - 1;
+    if (col > extent) return;
+  }
+  if (tile == 0 && threadIdx.x == 0) {
+    workspace.group_done[col] = 0;
+    if (col == 0) *workspace.speculative_finalize_count = 0;
+  }
+
+  const kernels::SamplingConfig cfg = *config;
+  const int warp = int(threadIdx.x) >> 5;
+  const int lane = int(threadIdx.x) & 31;
+  const __nv_bfloat16* xrow = mix + std::int64_t(col) * kHidden;
+
+#pragma unroll
+  for (int sub = 0; sub < 2; ++sub) {
+    const int slot = warp * 2 + sub;
+    const int r    = tile * 16 + slot;
+    std::int32_t tok = -1;
+    if (r < kScreenSampledCands) {
+      tok = scratch->screen_ids[col][r];
+    } else if constexpr (T > 1) {
+      const int d = r - kScreenSampledCands;
+      if (d < T - 1) {
+        const std::int32_t cand = in->drafts[d];
+        bool dup = false;
+        for (int j = lane; j < kScreenSampledCands; j += 32) {
+          if (scratch->screen_ids[col][j] == cand) dup = true;
+        }
+        if (lane < d && in->drafts[lane] == cand) dup = true;
+        if (!__any_sync(0xffffffffu, dup)) tok = cand;
+      }
+    }
+
+    unsigned long long my_key = 0ull;
+    if (tok >= 0) {
+      const std::uint8_t* wrow = lm_codes + std::int64_t(tok) * kHidden;
+      const float scale        = __bfloat162float(lm_scales[tok]);
+      float acc = 0.0f;
+#pragma unroll
+      for (int c = 0; c < 4; ++c) {
+        const int offset = (c * 32 + lane) * 16;
+        const uint4 wq   = __ldg(reinterpret_cast<const uint4*>(wrow + offset));
+        const uint4 xv0  = *reinterpret_cast<const uint4*>(xrow + offset);
+        const uint4 xv1  = *reinterpret_cast<const uint4*>(xrow + offset + 8);
+        const auto* xb0  = reinterpret_cast<const __nv_bfloat16*>(&xv0);
+        const auto* xb1  = reinterpret_cast<const __nv_bfloat16*>(&xv1);
+        const std::uint32_t words[4] = {wq.x, wq.y, wq.z, wq.w};
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+          __nv_fp8x2_e4m3 lo, hi;
+          lo.__x = static_cast<__nv_fp8x2_storage_t>(words[i] & 0xffffu);
+          hi.__x = static_cast<__nv_fp8x2_storage_t>(words[i] >> 16);
+          const float2 a = static_cast<float2>(lo);
+          const float2 b = static_cast<float2>(hi);
+          const __nv_bfloat16* xb = (i < 2) ? (xb0 + i * 4) : (xb1 + (i - 2) * 4);
+          acc = fmaf(a.x, __bfloat162float(xb[0]), acc);
+          acc = fmaf(a.y, __bfloat162float(xb[1]), acc);
+          acc = fmaf(b.x, __bfloat162float(xb[2]), acc);
+          acc = fmaf(b.y, __bfloat162float(xb[3]), acc);
+        }
+      }
+      const float raw_logit = warp_sum_32(acc) * scale;
+      if (lane == 0) {
+        const float adj = kernels::sampling_adjusted_logit(
+            raw_logit, tok, cfg, T > 1 ? in->drafts : nullptr, T > 1 ? col : 0);
+        my_key = kernels::sampling_sort_key(adj, tok);
+      }
+    }
+    if (lane == 0) tile_keys[slot] = my_key;
+  }
+  __syncthreads();
+
+  if (warp == 0) {
+    unsigned long long k = (lane < 16) ? tile_keys[lane] : 0ull;
+    k = kernels::sampling_warp_sort32_desc(k, lane);
+    if (lane < kernels::kSamplerCandidateCap) {
+      workspace.partial_keys[kernels::sampling_partial_offset(workspace, col, tile, lane)] = k;
+    }
+  }
+}
+
+template <int T>
+void launch_screened_sampled(const __nv_bfloat16* mix, const std::uint8_t* q2_codes,
+                             const std::uint16_t* q2_scales, const std::uint8_t* lm_codes,
+                             const __nv_bfloat16* lm_scales, std::int32_t vocab,
+                             const StepInDev* in, StepScratch* scratch,
+                             const kernels::SamplingConfig* config, void* sample_ws,
+                             std::size_t sample_ws_bytes, cudaStream_t s) {
+  const kernels::SamplingWorkspaceLayout layout = kernels::make_sampling_workspace_layout(vocab, T);
+  if (sample_ws_bytes < layout.bytes) {
+    throw std::invalid_argument("step_screened_lm_head_sampled_partial: workspace too small");
+  }
+  const kernels::SamplingWorkspace ws = layout.bind(sample_ws);
+  CUDA_CHECK(kernels::pdl_launch(
+      screen_q2_stage1_mma_kernel<T, 4>, dim3(kScreenCtas), dim3(256), 0, s, mix,
+      reinterpret_cast<const uint2*>(q2_codes),
+      reinterpret_cast<const std::uint32_t*>(q2_scales), vocab, scratch));
+  CUDA_CHECK(kernels::pdl_launch(
+      screen_fp8_stage2_sampled_kernel<T>, dim3(kScreenSampledTiles, T), dim3(256), 0, s, mix,
+      lm_codes, lm_scales, in, scratch, config, ws));
+}
+
 }  // namespace
 
 void build_lm_head_q2_proxy(const std::uint8_t* lm_codes, const __nv_bfloat16* lm_scales,
@@ -523,6 +681,25 @@ void step_screened_lm_head_greedy_verify_accept(
     case 7: launch_screened<7>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, out, scratch, gdn_control, config, do_mtp_transition, s); break;
     case 8: launch_screened<8>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, out, scratch, gdn_control, config, do_mtp_transition, s); break;
     default: throw std::invalid_argument("step_screened_lm_head_greedy_verify_accept: invalid T");
+  }
+}
+
+void step_screened_lm_head_sampled_partial(
+    const __nv_bfloat16* mix, std::int32_t T, const std::uint8_t* q2_codes,
+    const std::uint16_t* q2_scales, const std::uint8_t* lm_codes, const __nv_bfloat16* lm_scales,
+    std::int32_t vocab, const StepInDev* in, StepScratch* scratch,
+    const kernels::SamplingConfig* config, void* sample_ws, std::size_t sample_ws_bytes,
+    cudaStream_t s) {
+  switch (T) {
+    case 1: launch_screened_sampled<1>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, scratch, config, sample_ws, sample_ws_bytes, s); break;
+    case 2: launch_screened_sampled<2>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, scratch, config, sample_ws, sample_ws_bytes, s); break;
+    case 3: launch_screened_sampled<3>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, scratch, config, sample_ws, sample_ws_bytes, s); break;
+    case 4: launch_screened_sampled<4>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, scratch, config, sample_ws, sample_ws_bytes, s); break;
+    case 5: launch_screened_sampled<5>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, scratch, config, sample_ws, sample_ws_bytes, s); break;
+    case 6: launch_screened_sampled<6>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, scratch, config, sample_ws, sample_ws_bytes, s); break;
+    case 7: launch_screened_sampled<7>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, scratch, config, sample_ws, sample_ws_bytes, s); break;
+    case 8: launch_screened_sampled<8>(mix, q2_codes, q2_scales, lm_codes, lm_scales, vocab, in, scratch, config, sample_ws, sample_ws_bytes, s); break;
+    default: throw std::invalid_argument("step_screened_lm_head_sampled_partial: invalid T");
   }
 }
 

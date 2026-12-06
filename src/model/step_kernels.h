@@ -17,6 +17,8 @@ inline constexpr int32_t kStepMaxTokens = dims::kMaxStepTokens;
 inline constexpr int32_t kMtpDrafts = 3;
 inline constexpr int32_t kScreenCtas = 170;
 inline constexpr int32_t kScreenCands = kScreenCtas * 2;
+inline constexpr int32_t kScreenSampledCands = kScreenCtas * 4;
+inline constexpr int32_t kScreenSampledTiles = (kScreenSampledCands + kStepMaxTokens + 15) / 16;
 
 // Device-resident step inputs, refreshed from device-mapped host memory at the start of every graph.
 struct alignas(16) StepInDev {
@@ -52,7 +54,7 @@ struct alignas(16) StepScratch {
   int32_t accept_done;                    // fused greedy verify column barrier (reset to 0)
   int32_t argmax_done[kStepMaxTokens];    // fused greedy argmax CTA barrier (reset to 0)
   unsigned long long argmax_key[kStepMaxTokens];  // fused greedy argmax winning key (reset to 0)
-  int32_t screen_ids[kStepMaxTokens][kScreenCands];
+  int32_t screen_ids[kStepMaxTokens][kScreenSampledCands];
   float screen_scores[kStepMaxTokens][kScreenCands];
   int32_t screen_top_ids[kStepMaxTokens][64];
 };
@@ -161,5 +163,12 @@ void step_screened_lm_head_greedy_verify_accept(
     std::int32_t vocab, const StepInDev* in, StepOutDev* out, StepScratch* scratch,
     kernels::GdnStepControl* gdn_control, const kernels::SamplingConfig* config,
     bool do_mtp_transition, cudaStream_t s);
+
+void step_screened_lm_head_sampled_partial(
+    const __nv_bfloat16* mix, std::int32_t T, const std::uint8_t* q2_codes,
+    const std::uint16_t* q2_scales, const std::uint8_t* lm_codes, const __nv_bfloat16* lm_scales,
+    std::int32_t vocab, const StepInDev* in, StepScratch* scratch,
+    const kernels::SamplingConfig* config, void* sample_ws, std::size_t sample_ws_bytes,
+    cudaStream_t s);
 
 }  // namespace qwengine::model

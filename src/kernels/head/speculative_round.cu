@@ -359,4 +359,25 @@ void speculative_accept(const std::int32_t* target_tokens, const float* logits,
     CUDA_CHECK(cudaGetLastError());
 }
 
+void speculative_accept_from_partial_tiles(
+    std::int32_t num_tiles, const std::int32_t* target_tokens, const std::int32_t* drafts,
+    const std::int32_t* current_extent, std::int32_t k, std::int32_t token_domain,
+    const SamplingConfig* config, std::int32_t* length, std::int32_t* anchor,
+    std::int32_t* licensed_tokens, std::int32_t* licensed_count, std::int32_t* accepted,
+    void* workspace, std::size_t workspace_bytes, cudaStream_t stream,
+    const DraftDistribution* draft_dist, const std::int32_t* draft_kind) {
+    check_drafts(token_domain, k, "speculative_accept_from_partial_tiles");
+    const std::int32_t cols              = k + 1;
+    const SamplingWorkspaceLayout layout = make_sampling_workspace_layout(token_domain, cols);
+    if (workspace_bytes < layout.bytes) {
+        throw std::invalid_argument("speculative_accept_from_partial_tiles: workspace too small");
+    }
+    const SamplingWorkspace scratch = layout.bind(workspace);
+    const dim3 final_grid(1u, static_cast<unsigned int>(cols));
+    speculative_sampling_group_finalize_kernel<<<final_grid, kSamplerGroupBlock, 0, stream>>>(
+        target_tokens, drafts, current_extent, length, anchor, licensed_tokens, licensed_count,
+        accepted, config, token_domain, k, num_tiles, scratch, draft_dist, draft_kind);
+    CUDA_CHECK(cudaGetLastError());
+}
+
 } // namespace qwengine::kernels
