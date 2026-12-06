@@ -555,20 +555,26 @@ void Engine::Impl::process(RequestState& rq) {
                         prompt.begin() + static_cast<std::ptrdiff_t>(boundary));
                     const std::string old_text = frontend.decode(old_answer, false);
                     const std::string new_text = frontend.decode(new_answer, false);
-                    // Two relations count as "the same answer": the re-tokenisation matches
-                    // exactly (after trimming - the template trims the answer), or the client
-                    // dropped the reasoning (the new region equals the old answer text after the
-                    // first </think>, the reasoning simply staying in the restored KV).
+                    // Both regions start at the assistant header ("<|im_start|>assistant\n<think>");
+                    // compare the bodies. Two relations count as "the same answer": the body
+                    // re-tokenises to the same text (after trimming - the template trims the
+                    // answer), or the client dropped the reasoning (old body = reasoning +
+                    // </think> + content, new body = </think> + content; the reasoning simply
+                    // stays in the restored KV).
+                    const auto body_of = [](const std::string& t) {
+                        const std::size_t k = t.find("<think>");
+                        return k == std::string::npos ? t : t.substr(k + 7);
+                    };
+                    const std::string old_body = body_of(old_text);
+                    const std::string new_body = body_of(new_text);
                     const auto trimmed = [](std::string s) { return trim_copy(std::move(s)); };
-                    const std::string old_trimmed = trimmed(old_text);
-                    const std::string new_trimmed = trimmed(new_text);
-                    bool same_text               = old_trimmed == new_trimmed;
-                    std::size_t reasoning_len    = 0;
+                    bool same_text            = trimmed(old_body) == trimmed(new_body);
+                    std::size_t reasoning_len = 0;
                     if (!same_text) {
-                        const std::size_t close = old_text.find("</think>");
+                        const std::size_t close = old_body.find("</think>");
                         if (close != std::string::npos) {
-                            reasoning_len = close + 8;
-                            same_text     = trimmed(old_text.substr(reasoning_len)) == new_trimmed;
+                            reasoning_len = close;
+                            same_text     = trimmed(old_body.substr(close)) == trimmed(new_body);
                         }
                     }
                     const std::int32_t at =

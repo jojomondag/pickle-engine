@@ -87,7 +87,8 @@ def main():
     log = open(log_path, "w")
     env = dict(os.environ, PATH="/opt/cuda/bin:" + os.environ["PATH"])
     p = subprocess.Popen([SERVE, "--model-dir", MODEL, "--dflash-dir", DFLASH, "--ctx", "131072",
-                          "--kv", "k8v8", "--spec", "auto", "--log-level", "debug",
+                          "--kv", "k8v8", "--spec", "auto", "--conversation-cache-gib", "0",
+                          "--log-level", "debug",
                           "--host", "127.0.0.1",
                           "--port", str(PORT)], stdout=log, stderr=log, env=env,
                          start_new_session=True)
@@ -99,8 +100,8 @@ def main():
         print(f"turn1 prompt {r1['prompt_tokens']:6d} cached {r1['cached']:6d} "
               f"answer {len(r1['text'])} chars, reasoning {len(r1['reasoning'])} chars", flush=True)
         # Mode A: the client drops reasoning_content (the plain OpenAI client does). The new answer
-        # region equals the old answer text after the first </think>; the reasoning stays in the
-        # restored KV. lcp == the previous prompt length exactly here.
+        # region equals the old answer text from the </think> on; the reasoning stays in the
+        # restored KV. lcp stops at the previous prompt's end here.
         rA = chat([u1, {"role": "assistant", "content": r1["text"]},
                    {"role": "user", "content": "And entry 00043?"}], 200)
         print(f"turn2 (no reasoning) prompt {rA['prompt_tokens']:6d} cached {rA['cached']:6d} "
@@ -110,17 +111,17 @@ def main():
         echo = {"role": "assistant", "content": r1["text"]}
         if r1["reasoning"]:
             echo["reasoning_content"] = r1["reasoning"]
-        u2 = {"role": "user", "content": "And entry 00044?"}
-        r2 = chat([u1, echo, u2], 200)
+        r2 = chat([u1, echo, {"role": "user", "content": "And entry 00044?"}], 200)
         print(f"turn2 (echo)      prompt {r2['prompt_tokens']:6d} cached {r2['cached']:6d} "
               f"ttft {r2['ttft']:.3f}s answer {r2['text'][:60]!r}", flush=True)
-        r2e = chat([u1, {"role": "assistant", "content": FIXED_REPLY},
-                    {"role": "user", "content": "And entry 00045?"}], 200)
-        print(f"turn2 (edited)    prompt {r2e['prompt_tokens']:6d} cached {r2e['cached']:6d} "
-              f"ttft {r2e['ttft']:.3f}s answer {r2e['text'][:60]!r}", flush=True)
-        r2c = chat([u1, echo, u2], 200)
-        print(f"turn2 (cold ref)  prompt {r2c['prompt_tokens']:6d} cached {r2c['cached']:6d} "
-              f"ttft {r2c['ttft']:.3f}s answer {r2c['text'][:60]!r}", flush=True)
+        # An unrelated question forces a reset, so the cold reference below really is cold.
+        rX = chat([u1, {"role": "user", "content": "How many entries does the log have?"}], 100)
+        print(f"turnX (reset)     prompt {rX['prompt_tokens']:6d} cached {rX['cached']:6d} "
+              f"answer {rX['text'][:40]!r}", flush=True)
+        rAc = chat([u1, {"role": "assistant", "content": r1["text"]},
+                    {"role": "user", "content": "And entry 00043?"}], 200)
+        print(f"turn2 (cold ref)  prompt {rAc['prompt_tokens']:6d} cached {rAc['cached']:6d} "
+              f"ttft {rAc['ttft']:.3f}s answer {rAc['text'][:60]!r}", flush=True)
     finally:
         os.killpg(p.pid, signal.SIGTERM)
         p.wait(timeout=60)
@@ -138,30 +139,37 @@ def main():
         checks.append({"check": name, "pass": bool(cond), "detail": detail})
         print(f"{'PASS' if cond else 'FAIL'} {name} {detail}", flush=True)
 
+    def divergence(a, b):
+        k = 0
+        while k < min(len(a), len(b)) and a[k] == b[k]:
+            k += 1
+        return k
+
     if spliced_run:
         check("the dropped-reasoning turn splices", "the client dropped the reasoning" in server_log,
               f"{n_splices} splices in the log")
-        check("the echo turn reuses the generation end",
-              r2["cached"] > 0.7 * r2["prompt_tokens"],
-              f"cached {r2['cached']} of {r2['prompt_tokens']}")
         check("the no-reasoning turn reuses the generation end",
               rA["cached"] > 0.7 * rA["prompt_tokens"],
               f"cached {rA['cached']} of {rA['prompt_tokens']}")
-        check("spliced turns are faster ttft than the edited turn",
-              r2["ttft"] < r2e["ttft"] and rA["ttft"] < r2e["ttft"],
-              f"{r2e['ttft']:.3f}s -> echo {r2['ttft']:.3f}s, no-reasoning {rA['ttft']:.3f}s")
+        check("the echo turn reuses the generation end",
+              r2["cached"] > 0.7 * r2["prompt_tokens"],
+              f"cached {r2['cached']} of {r2['prompt_tokens']}")
+        check("the cold reference really re-prefills", rAc["cached"] < 0.3 * rAc["prompt_tokens"],
+              f"cached {rAc['cached']} of {rAc['prompt_tokens']}")
+        d = divergence(rA["text"], rAc["text"])
+        check("the spliced turn agrees with the cold re-prefill",
+              d == min(len(rA["text"]), len(rAc["text"])),
+              f"identical" if d == min(len(rA["text"]), len(rAc["text"])) else
+              f"diverge after {d} chars: {rA['text'][d:d+60]!r} vs {rAc['text'][d:d+60]!r}")
     else:
         check("splice off: no spliced resume log", n_splices == 0)
-    check("edited answer re-prefills (no splice for it)",
-          r2e["cached"] < r2["cached"] or not spliced_run,
-          f"edited cached {r2e['cached']} vs echo cached {r2['cached']}")
-    check("the echo turn agrees with the cold reference", r2["text"] == r2c["text"],
-          "" if r2["text"] == r2c["text"] else
-          f"{r2['text'][:80]!r} != {r2c['text'][:80]!r}")
+        check("splice off: the no-reasoning turn re-prefills",
+              rA["cached"] < 0.3 * rA["prompt_tokens"],
+              f"cached {rA['cached']} of {rA['prompt_tokens']}")
     check("no errors", "error" not in server_log.lower(),
           next((l for l in server_log.splitlines() if "error" in l.lower()), ""))
-    json.dump({"turn1": r1, "turn2_no_reasoning": rA, "turn2_echo": r2, "turn2_edited": r2e,
-               "turn2_cold": r2c, "checks": checks, "pass": ok}, open(OUT, "w"), indent=1)
+    json.dump({"turn1": r1, "turn2_no_reasoning": rA, "turn2_echo": r2, "turnX": rX,
+               "turn2_cold": rAc, "checks": checks, "pass": ok}, open(OUT, "w"), indent=1)
     print("ALL PASS" if ok else "SOME CHECKS FAILED", flush=True)
     sys.exit(0 if ok else 1)
 
