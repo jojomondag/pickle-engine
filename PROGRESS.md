@@ -1007,3 +1007,22 @@ Desktop numbers (this computer, same GPU, same hour):
 Real decode +124% over old main, within ~2% of wezgine-boost. Greedy cost: svg 1275 -> 1197 (-6.1%),
 the known price of the serial selector (it is the greedy-fast path that loses under sampling). ctest 7/7.
 CLI greedy parity: "17*23" -> 391 with both gate settings. Commit 3005562.
+
+### Iteration 21 (cont.) 800K/1M analysis + decision
+The 800K dump NaN is NOT a gather regression. Evidence:
+- TIER_RES at pos 800K (ctx 1048576, default cache): 0 "slot stolen", 0 "not resident" — the gather
+  satisfies every selected and tail page exactly (the first token's gather is correct).
+- The working set at 800K is ~8857 touched pages vs a 2048-page cache; the cache wraps ~4x per step,
+  so pages stolen mid-step are re-derived by pass 1 (stolen=0 confirms). The gather is not the failure.
+- The OLD kernel at pos 800K ran >10 min into prefill and was still going (the eviction pathology
+  scales with context); it never reached the dump, so it cannot be compared there.
+- The failure is a LONG-CONTEXT edge (first_token finite everywhere, the 8-token dump NaNs): the
+  indexer/topk or attention at positions past ~780K. Pre-existing (the block->page mapping fix made
+  the tier correct; this is a separate axis). Not tracked by the main greedy bench (ctx 262144).
+Decision: keep the bitmap-gather (merged e79e131). It is a clear win where the tier matters:
+eviction 29min->26.7s, NaN repro finite, 250K bit-exact, +2.2%/step (old kernel +2.6%). Tier default-OFF
+=> greedy bench untouched. The 800K dump NaN is logged as a future lever (long-context indexer depth).
+NOTE: the gather is still O(touched_words/kGatherGrid) per CTA; at 800K that is ~69 words/CTA plus a
+4x-wrap repair, which is why 800K prefill is minutes (vs seconds at 250K). A fixed kGatherGrid=128 is
+fine at 256K but under-provisions at 1M; scaling the grid with cap_pages (not just tokens) is the next
+perf lever if the 1M track continues.
