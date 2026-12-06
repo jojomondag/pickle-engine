@@ -1131,3 +1131,15 @@ now the controller can choose it from the objective it actually wants, measured 
 - **bucket=4 test**: svg 1250 (<1278), codegen 1125, chat 683, prose 606, real 821.4. Worse.
 - **Released :8090 = 1109bd3.** ctest 7/7.
 - **Next**: lever 4 (MinBlocks=8 isolated A/B), lever 5 (DRY/no-repeat), or tune YIELD further.
+
+## Iteration 24 (in progress)
+Plan: (1) KEEP-RULE REPAIR for iter23's YIELD lever: the yield table is greedy-only (decide() uses
+it only when temperature<=0), so the kept "svg 1290" build was never judged on the PRIMARY criterion
+(real, sampling). Its real was ~850 vs best 859.2 (-1.1%, inside noise but unproven). Fix: let the
+yield table also steer SAMPLING rounds (bucket_ computed from the running acceptance `pooled_`), so
+real is judged on the same build. Gate PICKLE_YIELD_SAMPLED (default on; =0 = greedy-only = old).
+(2) bench/bench.py: PICKLE_REAL_ONLY=1 skips QA/code/greedy/prefill (fast A/B); pickle-bench updates
+best.json/best-aidator.json to the per-metric max instead of full replacement.
+Hypothesis: sampled yield = flat-or-better real (the table only overrides widths where measured
+tokens/ms beats the model), svg keeps 1290. Keep rule: real >= ~857 (noise), no greedy metric >3%
+below per-metric best, QA >= 19, code >= 4.
