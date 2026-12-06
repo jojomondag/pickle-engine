@@ -636,3 +636,41 @@ block's <|im_end|> byte), and decode(old answer region) == decode(new answer reg
 re-tokenisation, not an edited answer): restore the GENERATION-END snapshot and prefill only the tokens
 after the echoed answer; seq_ = old seq_[0..gen_end) + prompt[t..] (the engine's own tokens stay canonical).
 Gated so an edited/dropped answer (FIXED_REPLY-style, conv_cache_test) re-prefills as today.
+
+### Iteration 16+17 result: the splice resume works — KEPT (roadmap lever #6 done)
+Iteration 16 had the design and a WIP branch; iteration 17 finished it on aidator (commits 2fa46d9..6a0ddd0,
+merged to main). Three bugs between the WIP and a working splice:
+1. The old answer region runs to seq_'s END and so carries the committed turn terminator (the "<|im_end|>"
+   the model generated as the stop token); the new region stops at answer_end_token, BEFORE the message's
+   "<|im_end|>". The trimmed-text comparison failed on that trailing token alone ("differs at 605"). Fix:
+   strip trailing "<|im_end|>" from the old side before comparing (both relations).
+2. `seq_ = std::move(spliced)` empties `spliced`, and prefill_offset/cached_prompt/progress were computed
+   from the moved-from vector: the client-facing reuse count was 4260 (an OLD-sequence position, past the
+   answer) instead of the prompt-space count, and the OpenAI layer rejected it (reused > prompt_tokens).
+   Fix: capture `do_splice` before the move; report cached_prompt = splice_boundary (3910) and subtract the
+   device/prompt offset (reused - splice_boundary) from progress positions.
+3. select_snapshot's `limit = lcp - 1` excluded a snapshot sitting exactly at the lcp. A snapshot at p holds
+   the state of [0..p) (position_ = tokens consumed; the next token is written at p), so it is reusable at
+   p == lcp. With lcp-1 a FULL ECHO turn (the answer re-tokenises to exactly the canonical tokens up to the
+   generation end) re-prefilled the whole 725-token answer instead of reusing the generation end. Fix:
+   limit = min(lcp, prompt_len - 1) (the prompt_len - 1 margin stays: the first-token pass needs a prompt).
+Also: serve now sets the default logger, so engine lines (splice check, conversation cache, state check)
+honour --log-level (the engine logs through the default logger; ablate already did this).
+resume_test.py A/B (bench/resume_test.py, PICKLE_SPLICE_RESUME gate + PICKLE_RESUME_CACHE_GIB): ALL PASS in
+all four configs (cache off/on x gate off/on, aidator). Numbers (cache off, aidator):
+- mode A (client drops reasoning): cached 3910/3930, prefill 0.019 s, ttft 0.061 s client-side — the splice
+  keeps the generation end and re-prefills only the 20 tokens after the echoed answer (cold reference:
+  0.211 s ttft, full re-prefill). The dropped reasoning stays in the restored KV (the canonical conversation).
+- full echo: cached 4260/4279 (was 3554 = the u1 boundary before fix 3), prefill 0.019 s, ttft 0.056 s.
+- cache ON (the real server's config): splice 3913/3933, echo 4382/4401, all checks pass. The spliced turn's
+  answer diverges from the literal-echo cold reference after ~29-51 chars (different contexts: canonical
+  reasoning in the KV vs the client's reasoning-less echo) — the test checks the entry's facts instead.
+Bench (results/bench-iter17-resume.json, vs best-aidator iter15-sel): svg 1266 (-0.2%), codegen 1032 (-0.4%),
+longcode 1080 (-0.4%), chat 651 (-1.1%), prose 594 (-1.3%), prefill 19972 (+0.1%), real 824.1 (= best),
+QA 20/20, code 5/5 — bench-neutral as expected (the workloads are single-request; the win is follow-up TTFT,
+which the resume test measures). best-aidator real_chat/real_code bumped to the per-metric max.
+Pre-existing, NOT from this work: tests/test_nvfp4_moe fails on aidator (prefill rel RMSE 0.179 vs 6e-2
+tolerance, deterministic; identical sources on main) — the bench never ran unit tests, so it went unnoticed
+since iter6's merge. Next iteration should look at it (tolerance or the oracle).
+Durable findings -> docs/RESEARCH.md. Next: roadmap lever #7 (suffix-lookup in DFlash mode, PICKLE_DFLASH_LOOKUP,
+cheap) or the second track (b) RAM tier for old KV past 256K; also the test_nvfp4_moe fix.
