@@ -539,6 +539,11 @@ void Engine::Impl::process(RequestState& rq) {
             const std::size_t floor_len =
                 resumed_prompt_len ? resumed_prompt_len : last_prompt_len_;
             const auto newest = sessions_->newest_position();
+            spdlog::debug("splice check: lcp={} floor={} newest={} answer_end_token={} seq={} "
+                          "prompt={}",
+                          lcp, floor_len, static_cast<long>(newest.value_or(-1)),
+                          rq.prompt.answer_end_token.value_or(static_cast<std::size_t>(-1)),
+                          seq_.size(), prompt.size());
             static const int splice_resume = [] {
                 const char* v = std::getenv("PICKLE_SPLICE_RESUME");
                 return v != nullptr ? std::atoi(v) : 1;
