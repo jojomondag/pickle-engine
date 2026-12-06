@@ -177,7 +177,7 @@ void test_spec_yield() {
     setenv("PICKLE_SPEC_YIELD", "1", 1);
     engine::SpeculationController on(engine::SpeculationMode::Auto, 7, 7);
     require(on.yield_enabled(), "PICKLE_SPEC_YIELD=1 enables the yield table");
-    unsetenv("PICKLE_SPEC_YIELD");
+    setenv("PICKLE_SPEC_YIELD", "1", 1);
 
     engine::SpeculationController ctrl(engine::SpeculationMode::Auto, 7, 7);
     const auto shape = [](int width) {
