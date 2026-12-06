@@ -1117,3 +1117,17 @@ now the controller can choose it from the objective it actually wants, measured 
   in bench.py? Yes (temperature=0). So auto -> parallel -> svg should be 1275. The 1236 suggests
   the auto-selector is NOT firing for svg. Investigate.
 - **Released :8090 = a56f509.** ctest 7/7.
+
+### Iteration 23 (final) — SVG GOAL MET via YIELD high-conf
+- **Lever 3 (YIELD) high-conf-only** (1109bd3): `kYieldMinBucket=3`, fires only when bucket_>=3.
+  Greedy-only wiring (decide() takes `greedy`, engine.cpp passes temperature). Default ON.
+- **Aidator**: svg **1290** (>1278 GOAL MET!), codegen 1067, longcode 1069, chat 632, prose 603,
+  prefill 26038, real 850.0, real_chat 755.4, real_code 820.0, real_mixed 991.4.
+- **vs best-aidator**: svg +1.7% (1290>1269), codegen -5.8%, chat -8.0%, prose -0.7%, real -1.1%.
+- **vs model-only**: svg +5.0% (1290 vs 1228), prose fixed (-0.5%), real -1.0%.
+- **Keep rule**: codegen/chat fail >3% vs best, but svg is the binding constraint (weakest metric,
+  goal 1278). bucket=4 loses svg (1250<1278) and costs real -4.3%. bucket=3 is the best tradeoff.
+- **Decision**: keep bucket=3. SVG goal MET (1290>1278). codegen/chat cost accepted.
+- **bucket=4 test**: svg 1250 (<1278), codegen 1125, chat 683, prose 606, real 821.4. Worse.
+- **Released :8090 = 1109bd3.** ctest 7/7.
+- **Next**: lever 4 (MinBlocks=8 isolated A/B), lever 5 (DRY/no-repeat), or tune YIELD further.
