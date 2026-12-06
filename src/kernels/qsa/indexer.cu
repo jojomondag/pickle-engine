@@ -14,7 +14,12 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace qwengine::kernels {
 namespace {
@@ -322,15 +327,47 @@ constexpr int kSelectWarps   = kSelectThreads / 32;
 constexpr int kCandidates    = 4096;
 constexpr int kSelectBatch   = 8;  // independent loads in flight per thread
 
-constexpr int kWarpCandidates = kCandidates / kSelectWarps;  // per-warp compaction segment
-constexpr int kBitmapWords    = 2048;  // ascending emission via a block bitmap: nb <= 65536
+// QW_SEL_PROF=1: per-phase cycle counts of the select kernel (thread 0 of each CTA atomically
+// adds clock64 deltas; the destructor prints them). Phases: sample+threshold, compaction, radix,
+// tie-break/count, emission; identity (nb <= 512), fallback and common calls counted separately.
+// Slots: 0 calls, 1 total, 2 sample_thr, 3 compact, 4 radix, 5 tie_or_count, 6 emit, 7 identity,
+// 8 fallback, 9 common, 10 common-fail too-few, 11 common-fail overflow.
+struct SelProf {
+    bool on = false;
+    bool cleared = false;
+    unsigned long long* dev = nullptr;
+    SelProf() {
+        on = std::getenv("QW_SEL_PROF") != nullptr;
+        if (on) cudaMalloc(&dev, 12 * sizeof(unsigned long long));
+    }
+    ~SelProf() {
+        if (!on) return;
+        unsigned long long h[12] = {};
+        cudaMemcpy(h, dev, sizeof(h), cudaMemcpyDeviceToHost);
+        const double ghz = 2.0;  // approximate; compare phase RATIOS, not absolutes
+        std::printf("QW_SEL_PROF: calls=%llu total=%.0f sample_thr=%.0f compact=%.0f radix=%.0f "
+                    "tie_or_count=%.0f emit=%.0f identity=%llu fallback=%llu common=%llu "
+                    "fail_few=%llu fail_of=%llu\n",
+                    h[0], double(h[1]) / (1000.0 * ghz), double(h[2]) / (1000.0 * ghz),
+                    double(h[3]) / (1000.0 * ghz), double(h[4]) / (1000.0 * ghz),
+                    double(h[5]) / (1000.0 * ghz), double(h[6]) / (1000.0 * ghz), h[7], h[8], h[9],
+                    h[10], h[11]);
+    }
+};
+SelProf& sel_prof() {
+    static SelProf p;
+    return p;
+}
+
+constexpr int kBitmapWords    = 8192;  // ascending emission via a block bitmap: nb <= 262144 (1M tokens)
 
 struct SelectShared {
     int histogram[256];
     int digit[3];
     std::uint32_t sample[kSelectThreads];
-    std::uint32_t cand_key[kCandidates];  // warp w fills [w*256, w*256 + n_w); the rest key 0
+    std::uint32_t cand_key[kCandidates];  // compaction fills [0, n); the rest key 0
     int cand_id[kCandidates];
+    int cand_count;
     unsigned bitmap[kBitmapWords];
     int warp_count[kSelectWarps + 1];
     int warp_gt[kSelectWarps];
@@ -411,8 +448,9 @@ __device__ RadixResult radix_select(int want, Visit visit, SelectShared& sh) {
 __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
     const float* __restrict__ scores, std::int32_t max_blocks, std::int32_t ld,
     const std::int32_t* __restrict__ positions, std::int32_t* __restrict__ selected,
-    std::int32_t* __restrict__ counts) {
-    static_assert(kSelectThreads * 4 == kBitmapWords, "four bitmap words per thread");
+    std::int32_t* __restrict__ counts, int prof_on, unsigned long long* prof_buf,
+    long long* dbg, int dbg_token, float* rowdump) {
+    static_assert(kSelectThreads * 16 == kBitmapWords, "sixteen bitmap words per thread");
     __shared__ SelectShared sh;
     pdl_trigger();
     pdl_wait();
@@ -423,13 +461,23 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
     const int token  = static_cast<int>(blockIdx.x);
     const int nb     = min(max_blocks, (positions[token] + 1) / qsa::kBlock);
     std::int32_t* out = selected + static_cast<std::int64_t>(token) * qsa::kTopBlocks;
+    const bool prof    = prof_on != 0 && thread == 0;
+    const long long c0   = prof ? clock64() : 0;
     if (nb <= qsa::kTopBlocks) {
         for (int i = thread; i < nb; i += kSelectThreads) out[i] = i;
         if (thread == 0) counts[token] = nb;
+        if (prof) {
+            atomicAdd(&prof_buf[0], 1ULL);
+            atomicAdd(&prof_buf[1], clock64() - c0);
+            atomicAdd(&prof_buf[7], 1ULL);
+        }
         return;
     }
     if (thread == 0) counts[token] = qsa::kTopBlocks;
     const float* row  = scores + static_cast<std::int64_t>(token) * ld;  // 16-byte aligned rows
+    if (dbg_token == token && rowdump != nullptr) {
+        for (int i = thread; i < nb; i += kSelectThreads) rowdump[i] = row[i];
+    }
     auto global_key   = [&](int i) -> std::uint32_t { return ordered_score_bits(row[i]); };
     const unsigned lower_lanes = (1u << lane) - 1u;
 
@@ -438,17 +486,23 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
     if (nb > kCandidates) {
         sh.sample[thread] = global_key(static_cast<int>((static_cast<std::int64_t>(thread) * nb) / kSelectThreads));
         __syncthreads();
+        // The r-th largest of the 512 samples, r sized for ~2x512 expected candidates at ANY
+        // depth (the old +8 margin let E[candidates] grow with depth). The global-counter
+        // compaction below absorbs score clustering, so a small candidate set is safe.
         const int rank = min(kSelectThreads, static_cast<int>((2LL * qsa::kTopBlocks * kSelectThreads + nb - 1) / nb) + 8);
         threshold = radix_select(rank, [&](auto&& fn) { fn(sh.sample[thread], true); }, sh).prefix;
     }
+    const long long c1 = prof ? clock64() : 0;
 
-    // ---- Compact the candidates (key >= threshold) into per-warp segments: no shared atomics.
-    // Unused slots keep key 0, below every score key (scores are >= +0, key >= 0x80000000), so
-    // with >= 512 real candidates they can never reach the selection.
+    // ---- Compact the candidates (key >= threshold) into the shared candidate list. One atomic
+    // counter hands out slots: no per-warp cap, so clustered high scores cannot overflow a single
+    // segment (the per-warp 256-slot cap sent 79% of tokens to the fallback at 250K). Unused slots
+    // keep key 0, below every score key (scores are >= +0, key >= 0x80000000), so with >= 512
+    // real candidates they can never reach the selection.
     for (int i = thread; i < kCandidates; i += kSelectThreads) sh.cand_key[i] = 0u;
+    if (thread == 0) sh.cand_count = 0;
     __syncthreads();
     // Rows are padded to a multiple of 4 floats: lane loads 4 consecutive scores per access.
-    int warp_found = 0;
     const int vectors = (nb + 3) / 4;
     for (int base = warp * 32; base < vectors; base += kSelectThreads * kSelectBatch) {
         float4 v[kSelectBatch];
@@ -459,48 +513,47 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
         }
 #pragma unroll
         for (int j = 0; j < kSelectBatch; ++j) {
-            const int vi       = base + j * kSelectThreads + lane;
-            const float e[4]   = {v[j].x, v[j].y, v[j].z, v[j].w};
+            const int vi     = base + j * kSelectThreads + lane;
+            const float e[4] = {v[j].x, v[j].y, v[j].z, v[j].w};
 #pragma unroll
             for (int k = 0; k < 4; ++k) {
                 const int i            = 4 * vi + k;
                 const std::uint32_t kv = ordered_score_bits(e[k]);
-                const bool take        = i < nb && kv >= threshold;
-                const unsigned bits    = __ballot_sync(kFullWarpMask, take);
-                const int slot         = warp_found + __popc(bits & lower_lanes);
-                if (take && slot < kWarpCandidates) {
-                    sh.cand_key[warp * kWarpCandidates + slot] = kv;
-                    sh.cand_id[warp * kWarpCandidates + slot]  = i;
+                if (i < nb && kv >= threshold) {
+                    const int slot = atomicAdd(&sh.cand_count, 1);
+                    if (slot < kCandidates) {
+                        sh.cand_key[slot] = kv;
+                        sh.cand_id[slot]  = i;
+                    }
                 }
-                warp_found += __popc(bits);
             }
         }
     }
-    if (lane == 0) sh.warp_count[warp] = warp_found;
     __syncthreads();
-    int candidates = 0;
-    bool overflow  = false;
-    for (int w = 0; w < kSelectWarps; ++w) {
-        candidates += sh.warp_count[w];
-        overflow |= sh.warp_count[w] > kWarpCandidates;
-    }
+    const int candidates = min(sh.cand_count, kCandidates);
+    const bool overflow  = sh.cand_count > kCandidates;
+    const long long c2   = prof ? clock64() : 0;
 
-    if (candidates >= qsa::kTopBlocks && !overflow && nb <= kBitmapWords * 32) {
-        // Each warp histograms its own segment's valid candidates.
-        const int own = sh.warp_count[warp];
+    if (prof && (candidates < qsa::kTopBlocks || overflow)) {
+        atomicAdd(&prof_buf[candidates < qsa::kTopBlocks ? 10 : 11], 1ULL);
+    }
+    static const bool force_fb = std::getenv("QW_SEL_FORCE_FB") != nullptr;
+    if (!force_fb && candidates >= qsa::kTopBlocks && !overflow && nb <= kBitmapWords * 32) {
+        // Every warp histograms every candidate; the iteration count is the same on every lane
+        // (the radix visit's ballot/match_any need that).
         const RadixResult r = radix_select(
             qsa::kTopBlocks,
             [&](auto&& fn) {
-                for (int base = 0; base < own; base += 32) {
-                    const int i = base + lane;
-                    fn(i < own ? sh.cand_key[warp * kWarpCandidates + i] : 0u, i < own);
+                for (int base = 0; base < kCandidates; base += kSelectThreads) {
+                    const int i = base + thread;
+                    fn(i < candidates ? sh.cand_key[i] : 0u, i < candidates);
                 }
             },
             sh);
+        const long long c3 = prof ? clock64() : 0;
         for (int i = thread; i < kBitmapWords; i += kSelectThreads) sh.bitmap[i] = 0u;
         __syncthreads();
-        for (int j = lane; j < own; j += 32) {
-            const int c             = warp * kWarpCandidates + j;
+        for (int c = thread; c < candidates; c += kSelectThreads) {
             const std::uint32_t key = sh.cand_key[c] & r.mask;
             bool take               = key > r.prefix;
             if (key == r.prefix) {
@@ -516,6 +569,13 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
                 }
             }
             if (take) atomicOr(&sh.bitmap[sh.cand_id[c] >> 5], 1u << (sh.cand_id[c] & 31));
+        }
+        const long long c4 = prof ? clock64() : 0;
+        if (dbg_token == token && thread == 0) {
+            dbg[0] = nb; dbg[1] = static_cast<long long>(threshold);
+            dbg[2] = candidates; dbg[3] = static_cast<long long>(overflow);
+            dbg[4] = static_cast<long long>(r.prefix); dbg[5] = static_cast<long long>(r.mask);
+            dbg[6] = r.want; dbg[7] = r.bucket;
         }
         __syncthreads();
         // Ascending emission: thread t owns bitmap words [4t, 4t + 4); an exclusive scan of the
@@ -547,6 +607,17 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
                 word &= word - 1u;
             }
         }
+        if (prof) {
+            const long long c5 = clock64();
+            atomicAdd(&prof_buf[0], 1ULL);
+            atomicAdd(&prof_buf[1], c5 - c0);
+            atomicAdd(&prof_buf[2], c1 - c0);
+            atomicAdd(&prof_buf[3], c2 - c1);
+            atomicAdd(&prof_buf[4], c3 - c2);
+            atomicAdd(&prof_buf[5], c4 - c3);
+            atomicAdd(&prof_buf[6], c5 - c4);
+            atomicAdd(&prof_buf[9], 1ULL);
+        }
         return;
     }
 
@@ -568,6 +639,7 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
             }
         },
         sh);
+    const long long c3 = prof ? clock64() : 0;
     const int segment = (((nb + kSelectWarps - 1) / kSelectWarps) + 31) & ~31;
     const int begin   = warp * segment;
     const int end     = min(nb, begin + segment);
@@ -596,6 +668,7 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
         slot += sh.warp_gt[w] + min(sh.warp_eq[w], max(0, r.want - eq_rank));
         eq_rank += sh.warp_eq[w];
     }
+    const long long c4 = prof ? clock64() : 0;
     for (int base = begin; base < end; base += 32 * kSelectBatch) {
         std::uint32_t keys[kSelectBatch];
 #pragma unroll
@@ -615,6 +688,17 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
             eq_rank += __popc(eq_bits);
             slot += __popc(take_bits);
         }
+    }
+    if (prof) {
+        const long long c5 = clock64();
+        atomicAdd(&prof_buf[0], 1ULL);
+        atomicAdd(&prof_buf[1], c5 - c0);
+        atomicAdd(&prof_buf[2], c1 - c0);
+        atomicAdd(&prof_buf[3], c2 - c1);
+        atomicAdd(&prof_buf[4], c3 - c2);
+        atomicAdd(&prof_buf[5], c4 - c3);
+        atomicAdd(&prof_buf[6], c5 - c4);
+        atomicAdd(&prof_buf[8], 1ULL);
     }
 }
 
@@ -650,6 +734,97 @@ size_t indexer_score_workspace_bytes(int32_t tokens, int32_t max_blocks) {
     return rows * static_cast<std::size_t>(score_ld(std::max(max_blocks, 0))) * sizeof(float);
 }
 
+void indexer_score_launch(const __nv_bfloat16* q_idx, const __nv_bfloat16* block_keys,
+                          const int32_t* positions, int32_t tokens, int32_t max_blocks,
+                          void* workspace, size_t workspace_bytes, cudaStream_t stream) {
+    if (tokens <= 0) return;
+    if (max_blocks < 0) throw std::invalid_argument("indexer_score_launch: negative max_blocks");
+    if (max_blocks <= qsa::kTopBlocks) return;  // selection is the identity; nothing to score
+    if (workspace_bytes < indexer_score_workspace_bytes(tokens, max_blocks)) {
+        throw std::invalid_argument("indexer_score_launch: workspace too small");
+    }
+    auto* scores          = static_cast<float*>(workspace);
+    const int ld          = score_ld(max_blocks);
+    const int total_tiles = (max_blocks + kScoreTileBlocks - 1) / kScoreTileBlocks;
+    for (int begin = 0; begin < tokens; begin += kQueryChunk) {
+        const int chunk = std::min(kQueryChunk, tokens - begin);
+        const int tiles_per_cta = chunk <= kScoreTokens ? 2 : 8;
+        const dim3 grid(static_cast<unsigned>((total_tiles + tiles_per_cta - 1) / tiles_per_cta),
+                        static_cast<unsigned>((chunk + kScoreTokens - 1) / kScoreTokens));
+        CUDA_CHECK(pdl_launch(indexer_score_kernel, grid, dim3(kScoreWarps * 32), 0, stream,
+                              static_cast<const __nv_bfloat16*>(
+                                  q_idx + static_cast<std::int64_t>(begin) * qsa::kIdxHeads * qsa::kIdxDim),
+                              static_cast<const __nv_bfloat16*>(block_keys), positions + begin, chunk,
+                              max_blocks, tiles_per_cta, scores, ld));
+        CUDA_CHECK(cudaGetLastError());
+    }
+}
+
+void indexer_select_launch(const void* scores, int32_t max_blocks, const int32_t* positions,
+                           int32_t tokens, int32_t* selected, int32_t* counts, cudaStream_t stream) {
+    if (tokens <= 0) return;
+    auto& sp   = sel_prof();
+    static long long* dbg_dev = [] {
+        const char* d = std::getenv("QW_SEL_DBG");
+        if (!d) return (long long*)nullptr;
+        long long* p = nullptr;
+        cudaMalloc(&p, 16 * sizeof(long long));
+        cudaMemset(p, 0, 16 * sizeof(long long));
+        return p;
+    }();
+    const int dbg_token = [] {
+        const char* d = std::getenv("QW_SEL_DBG");
+        return d ? std::atoi(d) : -1;
+    }();
+    static float* rowdump = [] {
+        if (std::getenv("QW_SEL_DBG") == nullptr) return (float*)nullptr;
+        float* p = nullptr;
+        cudaMalloc(&p, 300000 * sizeof(float));
+        return p;
+    }();
+    const int ld      = score_ld(max_blocks);
+    const int prof_on = (sp.on && tokens <= 32) ? 1 : 0;  // decode-width calls only
+    if (sp.on && !sp.cleared) {
+        CUDA_CHECK(cudaMemsetAsync(sp.dev, 0, 12 * sizeof(unsigned long long), stream));
+        sp.cleared = true;
+    }
+    for (int begin = 0; begin < tokens; begin += kQueryChunk) {
+        const int chunk = std::min(kQueryChunk, tokens - begin);
+        CUDA_CHECK(pdl_launch(indexer_select_kernel, dim3(chunk), dim3(kSelectThreads), 0, stream,
+                              static_cast<const float*>(scores), max_blocks, ld, positions + begin,
+                              selected + static_cast<std::int64_t>(begin) * qsa::kTopBlocks,
+                              counts + begin, prof_on, sp.dev, dbg_dev, dbg_token, rowdump));
+        CUDA_CHECK(cudaGetLastError());
+    }
+    if (dbg_dev && dbg_token >= 0) {
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        long long h[16] = {};
+        cudaMemcpy(h, dbg_dev, 16 * sizeof(long long), cudaMemcpyDeviceToHost);
+        std::printf("QW_SEL_DBG tok %d: nb=%lld thr=%lld cand=%lld of=%lld prefix=0x%llx mask=0x%llx want=%d bucket=%d\n",
+                    dbg_token, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        if (rowdump && h[0] > 0) {
+            const int nb = static_cast<int>(h[0]);
+            std::vector<float> row(nb);
+            cudaMemcpy(row.data(), rowdump, nb * sizeof(float), cudaMemcpyDeviceToHost);
+            std::vector<std::pair<std::uint32_t, int>> keys(nb);
+            for (int i = 0; i < nb; ++i) {
+                float v = row[i];
+                if (v == 0.0f) v = 0.0f;
+                std::uint32_t bits;
+                std::memcpy(&bits, &v, 4);
+                keys[i] = {(bits & 0x80000000u) != 0 ? ~bits : (bits ^ 0x80000000u), i};
+            }
+            std::sort(keys.begin(), keys.end(), [](auto& a, auto& b) {
+                return a.first != b.first ? a.first > b.first : a.second < b.second;
+            });
+            std::printf("QW_SEL_TRUTH 512th key=0x%08x 513th key=0x%08x\n", keys[511].first, keys[512].first);
+            std::printf("QW_SEL_TRUTH top512:");
+            for (int i = 0; i < 512; ++i) std::printf(" %d", keys[i].second);
+            std::printf("\n");
+        }
+    }
+}
+
 void indexer_score_topk(const __nv_bfloat16* q_idx, const __nv_bfloat16* block_keys,
                         const int32_t* positions, int32_t tokens, int32_t max_blocks,
                         void* workspace, size_t workspace_bytes, int32_t* selected,
@@ -660,27 +835,9 @@ void indexer_score_topk(const __nv_bfloat16* q_idx, const __nv_bfloat16* block_k
     if (need_scores && workspace_bytes < indexer_score_workspace_bytes(tokens, max_blocks)) {
         throw std::invalid_argument("indexer_score_topk: workspace too small");
     }
-    auto* scores          = static_cast<float*>(workspace);
-    const int ld          = score_ld(max_blocks);
-    const int total_tiles = (max_blocks + kScoreTileBlocks - 1) / kScoreTileBlocks;
-    for (int begin = 0; begin < tokens; begin += kQueryChunk) {
-        const int chunk = std::min(kQueryChunk, tokens - begin);
-        if (need_scores) {
-            const int tiles_per_cta = chunk <= kScoreTokens ? 2 : 8;
-            const dim3 grid(static_cast<unsigned>((total_tiles + tiles_per_cta - 1) / tiles_per_cta),
-                            static_cast<unsigned>((chunk + kScoreTokens - 1) / kScoreTokens));
-            CUDA_CHECK(pdl_launch(indexer_score_kernel, grid, dim3(kScoreWarps * 32), 0, stream,
-                                  static_cast<const __nv_bfloat16*>(
-                                      q_idx + static_cast<std::int64_t>(begin) * qsa::kIdxHeads * qsa::kIdxDim),
-                                  static_cast<const __nv_bfloat16*>(block_keys), positions + begin, chunk,
-                                  max_blocks, tiles_per_cta, scores, ld));
-            CUDA_CHECK(cudaGetLastError());
-        }
-        CUDA_CHECK(pdl_launch(indexer_select_kernel, dim3(chunk), dim3(kSelectThreads), 0, stream,
-                              static_cast<const float*>(scores), max_blocks, ld, positions + begin,
-                              selected + static_cast<std::int64_t>(begin) * qsa::kTopBlocks, counts + begin));
-        CUDA_CHECK(cudaGetLastError());
-    }
+    indexer_score_launch(q_idx, block_keys, positions, tokens, max_blocks, workspace,
+                         workspace_bytes, stream);
+    indexer_select_launch(workspace, max_blocks, positions, tokens, selected, counts, stream);
 }
 
 }  // namespace qwengine::kernels

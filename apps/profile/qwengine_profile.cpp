@@ -139,9 +139,15 @@ void profile_step_breakdown(ModelRuntime& rt, int32_t T, int iters) {
                     k::indexer_prepare(ws.idx, io.positions, T, qw.idx_q_norm.data, qw.idx_k_norm.data,
                                        qst.ring, qst.block_keys, ws.q_idx, s);
                 });
-                us["08_qsa_score_attn_x10"] += timer.measure_us(s, [&] {
-                    k::indexer_score_topk(ws.q_idx, qst.block_keys, io.positions, T, st.max_blocks(),
-                                          ws.score_ws, ws.score_ws_bytes, ws.selected, ws.counts, s);
+                us["08a1_idx_score_x10"] += timer.measure_us(s, [&] {
+                    k::indexer_score_launch(ws.q_idx, qst.block_keys, io.positions, T, st.max_blocks(),
+                                            ws.score_ws, ws.score_ws_bytes, s);
+                });
+                us["08a2_idx_select_x10"] += timer.measure_us(s, [&] {
+                    k::indexer_select_launch(ws.score_ws, st.max_blocks(), io.positions, T, ws.selected,
+                                             ws.counts, s);
+                });
+                us["08b_qsa_attn_x10"] += timer.measure_us(s, [&] {
                     k::qsa_attention(qst.kv, ws.q, ws.qkv, io.positions, ws.selected, ws.counts, T,
                                      ws.attn_ws, ws.attn_ws_bytes, ws.attn, s);
                 });

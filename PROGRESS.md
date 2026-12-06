@@ -504,3 +504,11 @@ confidence says when the trailing drafts are weak; verifying fewer tokens then c
 and the accepted/drafted ratio climbs (svg/codegen keep full width only when the confidences earn it).
 Durable finding -> docs/RESEARCH.md. Next: lever #5, exact faster block scorer at depth (second
 track, bit-exact, QW_SEL_DUMP parity at pos 60K/250K/500K).
+
+## Iteration 14 (in progress)
+Hypothesis (roadmap lever #5, second track): block scoring/selection in src/kernels/qsa/indexer.cu is the real
+long-context limit — cost 2.6 us per 1K tokens below 256K, 4.5 us above (full radix-select fallback whenever
+nb > 65536); +10% step time at 250K vs 60K, ~+3% interpolated at the user's usual ~110-130K prompts. Scoring
+reads ~240 GB/s of key bytes, far under the card's bandwidth, so an EXACT faster scorer exists. Make it faster
+at depth, keep selections bit-identical (QW_SEL_DUMP at pos 60K/250K/500K) and no greedy metric >3% worse.
+Measure with qwengine-profile --ctx 524288 --kv4 --pos <60000|250000|500000> on aidator.

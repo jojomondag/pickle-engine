@@ -141,6 +141,13 @@ void indexer_score_topk(const __nv_bfloat16* q_idx, const __nv_bfloat16* block_k
                         const int32_t* positions, int32_t tokens, int32_t max_blocks,
                         void* workspace, size_t workspace_bytes, int32_t* selected,
                         int32_t* counts, cudaStream_t stream);
+// The two phases of indexer_score_topk separately (profiling): score writes the scores workspace,
+// select reads it. indexer_score_topk runs both, in this order.
+void indexer_score_launch(const __nv_bfloat16* q_idx, const __nv_bfloat16* block_keys,
+                          const int32_t* positions, int32_t tokens, int32_t max_blocks,
+                          void* workspace, size_t workspace_bytes, cudaStream_t stream);
+void indexer_select_launch(const void* scores, int32_t max_blocks, const int32_t* positions,
+                           int32_t tokens, int32_t* selected, int32_t* counts, cudaStream_t stream);
 
 // ---------------------------------------------------------------------------------------------
 // 5. Sparse attention.
