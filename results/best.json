@@ -1,10 +1,14 @@
 {
- "qa": 20,
- "code": 5,
- "svg": 1275,
- "codegen": 1047,
- "chat": 478,
- "prose": 371,
- "prefill": 13132,
- "tag": "baseline"
+  "qa": 20,
+  "code": 5,
+  "svg": 1275,
+  "codegen": 1047,
+  "chat": 612,
+  "prose": 540,
+  "prefill": 23132,
+  "real": 695.6,
+  "real_chat": 587.5,
+  "real_code": 652.0,
+  "real_mixed": 878.8,
+  "tag": "desktop-final (2026-12-06, wezgine+vision engine)"
 }
