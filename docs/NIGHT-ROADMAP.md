@@ -87,3 +87,25 @@ tier (second track b), acceptance/draft quality, or accepting the noise.
   (median of last runs vs first runs), counted only if >5% and same sign as aidator.
 - If `real` did not move beyond noise on aidator, the night did NOT boost performance, whatever the
   greedy rows say.
+
+## Post-noon queue: wezgine cross-ref (2026-12-06 ~11:00)
+
+Wezter forked our `8279d33` and proved five levers on the same hardware class
+(full analysis + cherry-pick plan in `docs/CROSS-REF-WEZGINE.md`; his repo is
+git remote `wezgine`). After iteration 21 lands, take these IN THIS ORDER,
+one lever per iteration, same keep rules:
+
+1. **FP8 A8 prefill + kSnapshotInterval 16384** — cherry-pick `a491b88`,
+   `145a93b`, `4a43aaa` from `wezgine/main`. Expect prefill up big (+30 % on
+   his box), decode untouched.
+2. **INT8-TC screened 2-bit lm_head** — cherry-pick `7b6e1b7`, `8b5be6a`,
+   `cf55d55`. Reverses our iter11 drop with a quality-preserving
+   implementation (-200 µs/step, Think +15.4 % sampled). Parity: QA 20/20,
+   code 5/5.
+3. **gdn_gating fuse + inline gdn.ab** — cherry-pick `1b82677`, `ed7b98c`.
+   Bit-exact launch-count win.
+4. **Parallel DFlash2 selector + splice thresholds** (`2333144`, `1f141da`)
+   ON TOP of iter13's conf controller — stack, don't replace.
+5. **MinBlocksPerSm=8 shapes** (`43acb32`, `0bc39be`) retest vs iter9.
+
+Conflicts expected in `src/model/forward.cpp` (both sides edited it).
