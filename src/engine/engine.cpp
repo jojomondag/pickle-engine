@@ -28,6 +28,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <filesystem>
@@ -645,6 +646,15 @@ void Engine::Impl::process(RequestState& rq) {
         std::copy(std::begin(step.mtp_drafts), std::end(step.mtp_drafts), mtp_drafts.begin());
         std::copy(std::begin(step.mtp_conf), std::end(step.mtp_conf), mtp_conf.begin());
         int mtp_available = step.mtp_count;
+        if (const char* tv = std::getenv("PICKLE_TRACE_STEPS"); tv != nullptr && std::atoi(tv) > 0) {
+            std::string line = fmt::format("steptrace first anchor={} d=", anchor);
+            for (int i = 0; i < step.mtp_count && i < model::kStepMaxTokens; ++i) {
+                std::uint32_t bits = 0;
+                std::memcpy(&bits, &step.mtp_conf[i], sizeof(bits));
+                line += fmt::format("{}:{:08x},", step.mtp_drafts[i], bits);
+            }
+            spdlog::info("{}", line);
+        }
         decision          = feed(std::span<const TokenId>(&anchor, 1));
         if (!snapshot_before_first_token) {
             if (!state_before.empty()) {
@@ -829,6 +839,27 @@ void Engine::Impl::process(RequestState& rq) {
                     spec_trace += static_cast<char>('0' + r.accepted);
                     spec_trace += choice.source == engine::SpecSource::Lookup ? 'L' : ' ';
                 }
+            }
+            // PICKLE_TRACE_STEPS=<n> (diagnostic): the first n rounds of every request, with the
+            // drafts offered, the licensed tokens and the bit pattern of the next round's draft
+            // confidences, so two servers can be compared bit for bit (sup-fast-path).
+            static const int kTraceSteps = [] {
+                const char* v = std::getenv("PICKLE_TRACE_STEPS");
+                return (v != nullptr && *v) ? std::atoi(v) : 0;
+            }();
+            if (kTraceSteps > 0 && result.speculative.rounds < std::uint64_t(kTraceSteps)) {
+                std::string line = fmt::format("steptrace {} k={} acc={} d=", result.speculative.rounds,
+                                               choice.k, r.accepted);
+                for (const auto t : drafts) line += fmt::format("{},", t);
+                line += " l=";
+                for (const auto t : r.tokens()) line += fmt::format("{},", t);
+                line += " c=";
+                for (int i = 0; i < r.mtp_count && i < model::kStepMaxTokens; ++i) {
+                    std::uint32_t bits = 0;
+                    std::memcpy(&bits, &r.mtp_conf[i], sizeof(bits));
+                    line += fmt::format("{:08x},", bits);
+                }
+                spdlog::info("{}", line);
             }
             if (look_n > 0) lookup_.observe(r.tokens());
             ++result.speculative.rounds;
