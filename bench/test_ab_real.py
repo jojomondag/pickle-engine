@@ -146,7 +146,7 @@ def main():
     pt, lo, hi = ab.bootstrap(pts, ab.stat_geomean, 2000)
     check(1.04 < lo < pt < hi < 1.06, f"bootstrap CI brackets the geomean ({lo:.4f} < {pt:.4f} < {hi:.4f})")
     check(ab.verdict(1.05, 1.02, 1.08)[1] == "WIN" and ab.verdict(0.95, 0.9, 0.98)[1] == "LOSS"
-          and ab.verdict(1.0, 0.99, 1.01)[1] == "NO", "verdict WIN / LOSS / NO DIFFERENCE")
+          and ab.verdict(1.0, 0.99, 1.01)[1] == "INCONCLUSIVE", "verdict WIN / LOSS / INCONCLUSIVE")
     check("B vs A: +5.0% [+2.0, +8.0] -> WIN" == ab.verdict(1.05, 1.02, 1.08)[0], "verdict line format")
 
     tmp = tempfile.mkdtemp(prefix="ab-real-test-")
@@ -158,7 +158,7 @@ def main():
     p, res, piddir = run_ab(tmp, "aa", [], base_port)
     s = res.get("summary", {})
     check(p.returncode == 0, "exit 0")
-    check(s.get("verdict") == "NO", f"A/A verdict NO DIFFERENCE ({s.get('verdict_line')})")
+    check(s.get("verdict") == "INCONCLUSIVE", f"A/A verdict INCONCLUSIVE ({s.get('verdict_line')})")
     check(s.get("same_path_frac", 0) == 1.0, "A/A same token path on every pair")
     check(s.get("primary") == "geomean_pair_ratio", "primary = geomean pair ratio")
     check(res["meta"]["order"] == list("ABBAABBA"), "meta order ABBA")
@@ -219,17 +219,18 @@ def main():
     check(bool(pids) and not any(alive(x) for x in pids), "hung server killed")
 
     print("\n6. clustered noise: per-run offsets must not fake a WIN/LOSS")
-    def synth(rng, mode, delta=0.0, rounds=4, nseed=8):
+    def synth(rng, mode, delta=0.0, rounds=4, nseed=8, drift=0.0):
         prompts = ["chat", "code", "mixed"]; seeds = list(range(1, nseed + 1)); recs = []
         base = {(k, s): 800 * math.exp(0.08 * rng.gauss(0, 1)) for k in prompts for s in seeds}
         for i, side in enumerate(ab.run_order(rounds)):
+            off_drift = math.exp(drift * i / (2 * rounds - 1))   # slow drift across the session
             if mode == "gauss":
                 off, flip = math.exp(0.03 * rng.gauss(0, 1)), False
             else:                                   # the aidator picture: ~1/3 of servers flip, +3 %
                 flip = rng.random() < 0.35; off = 1.03 if flip else 1.0
             for s in seeds:
                 for k in prompts:
-                    v = base[(k, s)] * off * math.exp(0.003 * rng.gauss(0, 1)) * (1 + delta if side == "B" else 1)
+                    v = base[(k, s)] * off * off_drift * math.exp(0.003 * rng.gauss(0, 1)) * (1 + delta if side == "B" else 1)
                     recs.append(dict(side=side, run=i, prompt=k, seed=s, decode=v, tokens=1500, draft_n=0, draft_acc=0,
                                      path=(f"f{i}" if flip else "c") + k + str(s)))
         return recs, prompts, seeds
@@ -238,8 +239,17 @@ def main():
         n = 200; bad = 0
         for _ in range(n):
             r, pr, sd = synth(rng, mode)
-            bad += ab.summarize(r, pr, sd, n_boot=300)[0]["verdict"] != "NO"
+            bad += ab.summarize(r, pr, sd, n_boot=300)[0]["verdict"] in ("WIN", "LOSS")
         check(bad / n <= 0.08, f"A/A with per-run offsets ({mode}, 3 %): WIN/LOSS in {100 * bad / n:.1f}% of {n} (<= ~5 %)")
+    n = 200; bad = 0
+    for _ in range(n):
+        r, pr, sd = synth(rng, "flip", drift=0.04)
+        bad += ab.summarize(r, pr, sd, n_boot=300)[0]["verdict"] in ("WIN", "LOSS")
+    check(bad / n <= 0.08, f"A/A with flips + 4 % slow drift over the session: WIN/LOSS in {100 * bad / n:.1f}% of {n}")
+    r, pr, sd = synth(random.Random(3), "flip")
+    r[5]["decode"] = 0
+    sm = ab.summarize(r, pr, sd, n_boot=200)[0]
+    check(sm["verdict"] == "INVALID" and "INVALID" in sm["verdict_line"], "a failed request makes the verdict INVALID")
     n = 60; win = 0
     for _ in range(n):
         r, pr, sd = synth(rng, "flip", delta=0.05)
@@ -253,7 +263,7 @@ def main():
                             env_b=["FAKE_FLIP_P=0.4", "FAKE_PATH_SD=0.08"], seeds=8)
     s = res.get("summary", {})
     check(p.returncode == 0 and "runs flipped off the canonical token path" in p.stdout, "report prints flipped runs per side")
-    check(s.get("verdict") == "NO", f"fake A/A with per-server flips: NO DIFFERENCE ({s.get('verdict_line')})")
+    check(s.get("verdict") == "INCONCLUSIVE", f"fake A/A with per-server flips: INCONCLUSIVE ({s.get('verdict_line')})")
     check(no_survivors(piddir), "no server alive after exit")
 
     print("\n7. started under a parent flock on its own lock file: no self-deadlock")
@@ -268,6 +278,18 @@ def main():
     except subprocess.TimeoutExpired:
         check(False, "hung waiting for its own parent's lock")
 
+    print("\n7b. ancestor has the lock file open but someone else holds the lock: refuse, do not run unlocked")
+    holder = subprocess.Popen(["flock", lockf, "sleep", "30"])
+    time.sleep(0.5)
+    try:
+        p = subprocess.run(["bash", "-c", f"exec 9>>{lockf}; {sys.executable} {AB} --a {fake} --b {fake} --rounds 1 --seeds 1 "
+                            f"--tag lk2 --port {base_port + 8} --lock-file {lockf} --allow-live --no-gpu-tools --out-dir {tmp}; exit $?"],
+                           capture_output=True, text=True, env=dict(os.environ, FAKE_PIDDIR=piddir), timeout=20)
+        check(p.returncode != 0 and "not the proven lock holder" in p.stderr, f"refused (rc {p.returncode})")
+    except subprocess.TimeoutExpired:
+        check(False, "hung instead of refusing")
+    holder.kill(); holder.wait()
+
     print("\n8. first-server guard: no server started within the limit -> exit 3, not sit on the lock")
     code = (f"import importlib.util,sys,time; s=importlib.util.spec_from_file_location('ab',{AB!r}); "
             "ab=importlib.util.module_from_spec(s); s.loader.exec_module(ab); "
@@ -277,7 +299,7 @@ def main():
     t0 = time.time()
     try:
         p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
-        check(p.returncode == 3 and "no server started within" in p.stderr and time.time() - t0 < 15,
+        check(p.returncode == 3 and "no server loaded within" in p.stderr and time.time() - t0 < 15,
               f"guard fired (rc {p.returncode}, {time.time() - t0:.1f}s)")
     except subprocess.TimeoutExpired:
         check(False, "guard did not fire")
