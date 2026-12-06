@@ -147,7 +147,7 @@ __launch_bounds__(256) __global__
 }
 
 template <int T>
-__launch_bounds__(256, 4) __global__
+__launch_bounds__(256, 3) __global__
     void screen_q2_stage1_mma_kernel(const __nv_bfloat16* __restrict__ mix,
                                      const uint2* __restrict__ q2_codes,
                                      const std::uint32_t* __restrict__ q2_scales,
