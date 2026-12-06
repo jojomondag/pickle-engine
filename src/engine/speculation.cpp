@@ -260,7 +260,18 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
     if (!yield_enabled_ || !(greedy || yield_sampled_) || bucket_ < kYieldMinBucket ||
         source == SpecSource::None || k <= 0) return false;
     const std::size_t cell = yield_cell(source, bucket_, 1 + k);
-    return cell < yield_n_.size() && double(yield_n_[cell]) >= kYieldTrust;
+    if (cell >= yield_n_.size() || double(yield_n_[cell]) < kYieldTrust) return false;
+    // A trusted cell skips the 4% full-width margin, so it must clear the same margins as an
+    // override (the measured-over-model margin and the wrong-bucket check).
+    const double model = value(source, k);
+    const double measured = yield_[cell] * 1000.0;
+    if (measured < model * (1.0 + yield_margin_)) return false;
+    const double a_pred = expected_tokens(source, k, p,
+                                          (source == SpecSource::Mtp && use_round_conf)
+                                              ? round_a : nullptr);
+    if (last_offered_ > 0 && a_pred > 0.0 &&
+        double(last_accept_) / double(last_offered_) > a_pred + bucket_margin_) return false;
+    return true;
   };
 
   if (forced_k_ >= 0) {

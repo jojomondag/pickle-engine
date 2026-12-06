@@ -6,10 +6,10 @@
  "longcode": 1150,
  "chat": 692,
  "prose": 615,
- "prefill": 25982,
- "real": 838.0,
- "real_chat": 686.7,
- "real_code": 854.0,
- "real_mixed": 1003.6,
- "tag": "wezgine-boost-noinline + iter22 gamma125c (conf-gamma 1.25) + iter24-ys svg 1290 + iter24-ys-ond + iter24-ys-ond2 + iter24-ys-ond3 + iter24-ys-off2 + iter24-ym5 + iter24-ym0 + iter24-ym0b + iter24-ys-off3 + iter24-ys-off4"
+ "prefill": 25971,
+ "real": 767.7,
+ "real_chat": 662.1,
+ "real_code": 755.1,
+ "real_mixed": 904.8,
+ "tag": "wezgine-boost-noinline + iter22 gamma125c (conf-gamma 1.25) + iter24-ys svg 1290 + iter24-ys-ond + iter24-ys-ond2 + iter24-ys-ond3 + iter24-ys-off2 + iter24-ym5 + iter24-ym0 + iter24-ym0b + iter24-ys-off3 + iter24-ys-off4 + iter24-bm10 + iter24-bm0"
 }
