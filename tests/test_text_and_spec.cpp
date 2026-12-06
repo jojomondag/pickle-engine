@@ -172,12 +172,12 @@ void test_conf_gamma() {
 // bucket, width) steer the width; the gate reads, and an unmeasured cell falls back to the model.
 void test_spec_yield() {
     unsetenv("PICKLE_SPEC_YIELD");
-    engine::SpeculationController on(engine::SpeculationMode::Auto, 7, 7);
-    require(on.yield_enabled(), "the yield table is on by default");
-    setenv("PICKLE_SPEC_YIELD", "0", 1);
     engine::SpeculationController off(engine::SpeculationMode::Auto, 7, 7);
-    require(!off.yield_enabled(), "PICKLE_SPEC_YIELD=0 disables the yield table");
-    unsetenv("PICKLE_SPEC_YIELD");
+    require(!off.yield_enabled(), "the yield table is off by default");
+    setenv("PICKLE_SPEC_YIELD", "1", 1);
+    engine::SpeculationController on(engine::SpeculationMode::Auto, 7, 7);
+    require(on.yield_enabled(), "PICKLE_SPEC_YIELD=1 enables the yield table");
+    setenv("PICKLE_SPEC_YIELD", "1", 1);
 
     engine::SpeculationController ctrl(engine::SpeculationMode::Auto, 7, 7);
     const auto shape = [](int width) {

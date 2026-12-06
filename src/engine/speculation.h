@@ -275,7 +275,7 @@ class SpeculationController {
   // with the next record_step().
   std::array<double, 2 * kYieldBuckets * kMaxWidth> yield_{};
   std::array<uint32_t, 2 * kYieldBuckets * kMaxWidth> yield_n_{};
-  bool yield_enabled_ = true;
+  bool yield_enabled_ = false;
   int bucket_ = kYieldBuckets - 1;
   SpecSource pending_source_ = SpecSource::None;
   int pending_width_ = 0;
