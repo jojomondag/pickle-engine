@@ -8,7 +8,8 @@ The greedy bench is the GUARDRAIL, not the prize: the user feels decode under Fa
 noise. Primary target = real-settings decode; keep a change only if it improves that with no greedy metric >3% worse.
 
 Each iteration:
-1. Read docs/NIGHT-ROADMAP.md FIRST (the night's build+test order and keep/drop rules), then docs/RESEARCH.md,
+1. Read docs/NIGHT-ROADMAP.md FIRST (the night's build+test order and keep/drop rules), then docs/LIVING-ARCHITECTURE.md
+   (the living-engine convention: state identity, action ladder r0–r6, gates), then docs/RESEARCH.md,
    PROGRESS.md and results/best.json. Follow the roadmap's order, one lever per iteration. Pick ONE concrete
    hypothesis for the weakest metric
    (the greedy bench is essentially met - aidator SVG 1273/1278, codegen over target; the desktop misses are
@@ -25,7 +26,9 @@ Each iteration:
 4. Keep it only if quality holds and the target metric improves without making another metric >3% worse:
    merge to main, update that machine's best file (copy the new numbers), commit, `git push`. Otherwise drop the branch.
 5. Append to PROGRESS.md: hypothesis, change, numbers before/after, kept or dropped, and the next idea.
-   Also add durable findings to docs/RESEARCH.md.
+   Also record the lever's **action-ladder rung** (r0–r6, from docs/LIVING-ARCHITECTURE.md §8) and the
+   **pickle-identity** before/after (`tools/pickle-identity`), plus the **gate** results (KL/argmax/PPL/termination)
+   once the gate lands. Also add durable findings to docs/RESEARCH.md.
 
 Second track (user request 2026-12-06): context beyond 256K. Read "Context beyond 256K" in docs/RESEARCH.md
 first; tools are in tools/ramkv/. Work it in this order, one hypothesis per iteration like the main track:

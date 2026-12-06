@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# pickle-identity — canonical state identity (RSInfer §4.3, SHA256[:16]).
+#
+#   Identity(I) = SHA256[:16]( Fsrc, Ccfg, Dlock, Ttopo, Aweights, Phw )
+#
+#   Fsrc    source tree   — git tree hash (+ working-tree diff when dirty)
+#   Ccfg    config        — model config.json + the canonical PICKLE_* knobs
+#   Dlock   dep locks     — build type
+#   Ttopo   topology      — GPU devices + bus ids
+#   Aweights weights      — safetensors index + file sizes (a manifest, not the bytes)
+#   Phw     hardware      — driver, max SM clock, memory
+#
+# Every trial and revert is pinned to an exact identity; revert = restore identity.
+# NOTE: Phw is machine-scoped — aidator and desktop get different identities for the
+# same code. That is correct (RSInfer includes hardware); cross-machine comparison
+# uses metrics, not identity.
+#
+# Usage: tools/pickle-identity [repo-dir]
+#   env: PICKLE_MODEL_DIR (default the NVFP4 checkpoint)
+set -euo pipefail
+repo="${1:-$PWD}"
+MODEL="${PICKLE_MODEL_DIR:-$HOME/Work/basalt-test/ckpt/Qwen4-35B-A3B-OpenUncensored-NVFP4-qe}"
+cd "$repo"
+
+h() { sha256sum | cut -c1-16; }
+
+# --- Fsrc -------------------------------------------------------------------
+if git rev-parse HEAD >/dev/null 2>&1; then
+  fsrc="tree:$(git rev-parse 'HEAD^{tree}')"
+  diff="$(git status --porcelain 2>/dev/null)"
+  [ -n "$diff" ] && fsrc="$fsrc+dirty:$(printf '%s' "$diff" | h)"
+else
+  fsrc="tree:nogit:$(find src apps bench tests -type f -exec sha256sum {} + 2>/dev/null | sort | h)"
+fi
+
+# --- Ccfg -------------------------------------------------------------------
+ccfg="cfg:"
+[ -f "$MODEL/config.json" ] && ccfg="$ccfg$(h < "$MODEL/config.json")" || ccfg="$ccfg:none"
+knobs="$(env | grep -E '^PICKLE_' | sort || true)"
+ccfg="$ccfg+knobs:$(printf '%s' "$knobs" | h)"
+
+# --- Dlock ------------------------------------------------------------------
+dlock="lock:${CMAKE_BUILD_TYPE:-Release}"
+
+# --- Ttopo ------------------------------------------------------------------
+ttopo="topo:$(nvidia-smi --query-gpu=name,pci.bus_id --format=csv,noheader 2>/dev/null | h)"
+
+# --- Aweights ---------------------------------------------------------------
+# A manifest: the index json(s) + the per-file sizes. Cheap, stable, content-ish.
+aweights="wts:"
+if ls "$MODEL"/*.safetensors >/dev/null 2>&1; then
+  aweights="$aweights$( { cat "$MODEL"/*.json 2>/dev/null; ls -l "$MODEL"/*.safetensors | awk '{print $5, $NF}'; } | h)"
+else
+  aweights="$aweights:none"
+fi
+
+# --- Phw --------------------------------------------------------------------
+phw="hw:$(nvidia-smi --query-gpu=driver_version,clocks.max.sm,memory.total --format=csv,noheader 2>/dev/null | h)"
+
+# --- combine ----------------------------------------------------------------
+identity="$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$fsrc" "$ccfg" "$dlock" "$ttopo" "$aweights" "$phw" | sha256sum | cut -c1-16)"
+
+echo "$identity"
+{
+  echo "Fsrc     $fsrc"
+  echo "Ccfg     $ccfg"
+  echo "Dlock    $dlock"
+  echo "Ttopo    $ttopo"
+  echo "Aweights $aweights"
+  echo "Phw      $phw"
+} >&2

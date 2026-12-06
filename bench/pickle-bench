@@ -28,6 +28,19 @@ exec 9>"$HOME/.pickle-gpu.lock"; flock 9   # one GPU job at a time on this machi
 [[ -d build ]] || cmake --preset release -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc > results/build-$tag.log 2>&1
 if ! cmake --build build -j 16 >> results/build-$tag.log 2>&1; then echo "BUILD FAILED, last lines:"; grep -E "error|Error" results/build-$tag.log | head -n 20; exit 1; fi
 python3 bench/bench.py "$PWD/build/apps/qwengine-serve" "$tag" 2>&1 | grep -E "QA|ERROR|Traceback|Error" ; rc=${PIPESTATUS[0]}
+# record the canonical state identity with the result (RSInfer-style, docs/LIVING-ARCHITECTURE.md §7)
+if [[ -x tools/pickle-identity ]]; then
+  ident="$(tools/pickle-identity 2>/dev/null || true)"
+  [[ -n "$ident" ]] && python3 - "$tag" "$ident" <<'PY'
+import json, sys
+tag, ident = sys.argv[1], sys.argv[2]
+f = f"results/bench-{tag}.json"
+try:
+    d = json.load(open(f)); d["identity"] = ident; json.dump(d, open(f, "w"), indent=1)
+except Exception:
+    pass
+PY
+fi
 # give the GPU back before the caller's next model request
 [[ $had_ff == 1 ]] && { "$HOME/.local/bin/basalt-serve" start >/dev/null 2>&1; for _ in $(seq 60); do curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null && break; sleep 1; done; }
 # each machine compares with its own best: aidator has no LACT memory overclock, so its numbers run lower
