@@ -54,6 +54,10 @@ svg 1206, codegen 1022, longcode 1056, chat 655, prose 592, prefill 20085, QA 20
    -0.7%; real flat (824.1 vs 824.5); merged, best-aidator tag iter15-sel.**
 6. **Cache-miss TTFT / resume (medium, CPU-only, exact).** Branch `iter14-resume`. Fix the re-tokenise
    mismatch so a turn resumes at the generation end instead of re-prefilling the whole answer.
+   **DONE + KEPT (iter16+17, branch iter16-resume): splice resume works — mode A (client drops reasoning)
+   cached 3910/3930 + full echo 4260/4279, prefill 0.019 s, ttft 0.061 s vs 0.211 s cold; three traps fixed
+   (im_end strip on the old side, move-before-read of `spliced`, snapshot at p == lcp reusable); resume_test.py
+   A/B passes cache-off/on x gate-off/on; bench neutral (real 824.1 = best, QA 20/20, code 5/5).**
 7. **Suffix-lookup in DFlash mode (cheap, only if the night has time).** Branch `iter15-lookup`,
    `PICKLE_DFLASH_LOOKUP`. Lookup is OFF in DFlash mode (engine.cpp ~657); allow it on long matches.
 

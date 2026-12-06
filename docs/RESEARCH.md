@@ -360,3 +360,26 @@ before blaming the structural changes. The uniformity requirement ("same iterati
 is satisfiable from shared-memory scalars: candidates, words_needed are uniform by construction.
 
 Status: KEPT, merged to main (branch iter14-sel-exact). best-aidator tag iter15-sel.
+
+## Splice resume: the three traps between a design and a working cache-miss TTFT (iteration 17)
+The census (2026-12-05, real server log): ~half the follow-up turns reuse everything (reused = generation
+end), the rest re-prefill the WHOLE answer (reused = prompt end). Causes: mode A — a plain OpenAI client
+drops `reasoning_content` on re-send, so the re-rendered prompt lacks the reasoning tokens; mode B — the
+template trims, so a re-sent answer re-tokenises a token shorter. The splice resume keeps the engine's
+canonical tokens (restore the generation-end snapshot, prefill only the tokens after the echoed answer)
+whenever decode(old answer region) == decode(new answer region) after trim. Three traps, all found by the
+aidator log (serve must set the default logger first — the engine logs through it, and `--log-level debug`
+showed nothing):
+1. Region alignment: the old region runs to seq_'s END and carries the committed "<|im_end|>" (the generated
+   stop token); the new region stops at answer_end_token, BEFORE the message's "<|im_end|>". Compare with the
+   old side's trailing "<|im_end|>" stripped, or the trimmed-text check fails on that one token.
+2. Move-before-read: `seq_ = std::move(spliced)` leaves `spliced` empty; everything derived from it (the
+   prefill offset, the client-facing reuse count, progress positions) must be computed BEFORE the move, and
+   the reuse count is in PROMPT space (splice_boundary), not old-sequence space (the generation end) — the
+   OpenAI layer rejects reused > prompt_tokens otherwise.
+3. Snapshot semantics: a snapshot at position p holds the state of tokens [0..p) (position_ = tokens
+   consumed; the next token is written at p), so a snapshot at p == lcp is reusable — `limit = lcp - 1`
+   excluded exactly the generation-end snapshot on a full echo, the most common well-formed turn.
+The spliced turn's context is the canonical conversation (the dropped reasoning stays in the KV), so it can
+phrase an answer differently from a literal-echo cold reference — same facts, different words. That is the
+design, not a bug: the engine's own tokens stay canonical across turns.
