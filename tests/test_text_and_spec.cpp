@@ -149,6 +149,10 @@ void test_conf_gamma() {
     tail[6] = 0.05f;
     const int narrow = ctrl.decide(7, 0, 0.0f, 0, tail.data()).k;
     require(narrow < full, "unconfident trailing drafts narrow the width under gamma");
+    // The DEFAULT is now gamma 1.25 (no env at all): a fresh controller must pick it up.
+    unsetenv("PICKLE_CONF_GAMMA");
+    engine::SpeculationController dflt(engine::SpeculationMode::Auto, 7, 7);
+    require(dflt.conf_gamma() == 1.25, "default gamma is wezgine's 1.25");
     // Gamma off: the linear scaling, still valid (PICKLE_CONF_GAMMA=0).
     setenv("PICKLE_CONF_GAMMA", "0", 1);
     engine::SpeculationController lin(engine::SpeculationMode::Auto, 7, 7);
