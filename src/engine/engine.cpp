@@ -284,6 +284,7 @@ std::string dir_identity(const std::filesystem::path& dir) {
     std::vector<std::string> parts;
     std::error_code ec;
     for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+        if (!e.is_regular_file(ec)) continue;
         const std::string name = e.path().filename().string();
         if (name.ends_with(".safetensors")) {
             parts.push_back(name + ":" + std::to_string(e.file_size(ec)));
