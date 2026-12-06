@@ -68,6 +68,13 @@ svg 1206, codegen 1022, longcode 1056, chat 655, prose 592, prefill 20085, QA 20
 
 ## Deferred to a later night
 - RAM tier for old KV past 256K (only after lever 5 is kept) and the real-text quality check >256K.
+  **NOW UNLOCKED (lever 5 kept): this is iteration 20's track** (tools/ramkv/, design in RESEARCH.md).
+
+## Post-night (2026-12-06, iter19): levers 1-7 + moe_down tiling are SPENT
+moe_down TILE 16->8 is structurally impossible (m16 M-dim) and every replacement probe (PAR=8, G-split
+2/4, depth-2 prefetch) loses or washes: the stage sits at the per-SM BW cap (~8-9 GB/s) x 128 of 170 SMs
+(nuniq ~22 measured). svg 1265-1268 vs 1278 is inside the run noise floor. Remaining directions: the RAM
+tier (second track b), acceptance/draft quality, or accepting the noise.
 - Selector-lattice top-k drafting (deep; PROGRESS.md records draft acceptance is not a lever tonight).
 
 ## End-of-night verification (did performance actually get boosted?)
