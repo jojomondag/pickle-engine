@@ -796,47 +796,10 @@ void Forward::dflash_draft_block(const int32_t* anchor_dev, const int32_t* pos0_
         throw std::logic_error("dflash_draft_block: DFlash2 is not loaded");
     }
     Workspace& ws           = *ctx_.ws;
-    ModelState& st          = *ctx_.state;
     const DFlashWeights& df = *ctx_.dflash;
-    const DFlashConfig& cfg = df.config();
-    constexpr int32_t B     = k::kDflashBlockSize;
     constexpr int32_t S     = k::kDflashDraftSlots;
 
-    k::dflash_embed_block(ctx_.weights->embedding().device, anchor_dev, cfg.mask_token_id,
-                          df.layer(0).input_layernorm, B, cfg.rms_norm_eps, ws.dflash_x,
-                          ws.dflash_n, pos0_dev, add_count_dev, ws.dflash_frontier, s);
-
-    for (int32_t l = 0; l < k::kDflashLayers; ++l) {
-        const auto& L = df.layer(l);
-        dense(ws.dflash_n, B, L.attention_conv.kernel_projection,
-              k::linear_store_bf16(ws.dflash_conv_proj), s);
-        k::dflash_conv_prepare(ws.dflash_n, ws.dflash_conv_proj, L.attention_conv.base_kernel, B,
-                               ws.dflash_conv_in, s);
-        dense(ws.dflash_conv_in, B, L.qkv_proj, k::linear_store_bf16(ws.dflash_qkv), s);
-        k::dflash_qk_norm_rope(ws.dflash_qkv, L.q_norm, L.k_norm, ws.dflash_frontier, B,
-                               cfg.rms_norm_eps, ws.dflash_q, ws.dflash_k, ws.dflash_v, s);
-        k::dflash_swa_attention(ws.dflash_q, ws.dflash_k, ws.dflash_v, st.dflash_k_ring(l),
-                                st.dflash_v_ring(l), ws.dflash_frontier, B, cfg.sliding_window,
-                                k::kDflashRingCapacity, cfg.is_causal, ws.dflash_attn_out,
-                                ws.dflash_attn_ws, s);
-        dense(ws.dflash_attn_out, B, L.o_proj, k::linear_store_bf16(ws.dflash_sub_out), s);
-        k::dflash_conv_finish_add_rmsnorm(ws.dflash_sub_out, ws.dflash_conv_proj,
-                                          L.attention_conv.base_kernel, ws.dflash_x,
-                                          L.post_attention_layernorm, B, 0, cfg.rms_norm_eps,
-                                          ws.dflash_n, s);
-
-        dense(ws.dflash_n, B, L.mlp_conv.kernel_projection,
-              k::linear_store_bf16(ws.dflash_conv_proj), s);
-        k::dflash_conv_prepare(ws.dflash_n, ws.dflash_conv_proj, L.mlp_conv.base_kernel, B,
-                               ws.dflash_conv_in, s);
-        dense(ws.dflash_conv_in, B, L.gate_up_proj, k::linear_swiglu(ws.dflash_mlp_h), s);
-        dense(ws.dflash_mlp_h, B, L.down_proj, k::linear_store_bf16(ws.dflash_sub_out), s);
-        const bool last_layer          = (l + 1 == k::kDflashLayers);
-        const __nv_bfloat16* next_norm = last_layer ? df.norm() : df.layer(l + 1).input_layernorm;
-        k::dflash_conv_finish_add_rmsnorm(ws.dflash_sub_out, ws.dflash_conv_proj,
-                                          L.mlp_conv.base_kernel, ws.dflash_x, next_norm, B,
-                                          last_layer ? 1 : 0, cfg.rms_norm_eps, ws.dflash_n, s);
-    }
+    dflash_draft_forward(anchor_dev, pos0_dev, add_count_dev, s);
 
     // ws.dflash_n[0..6] now holds the 7 final normalized mask hidden states.
     const bool use_short = use_draft_head && ctx_.weights->draft_head().codes != nullptr;
@@ -889,6 +852,54 @@ void Forward::dflash_draft_block(const int32_t* anchor_dev, const int32_t* pos0_
                                 df.selector().predecessor_codebook,
                                 df.selector().successor_codebook, anchor_dev, ws.dflash_frontier,
                                 seq_dev, sampling_cfg, S, drafts_out, dists_out, s, conf_out);
+}
+
+void Forward::dflash_draft_forward(const int32_t* anchor_dev, const int32_t* pos0_dev,
+                                   const int32_t* add_count_dev, cudaStream_t s) {
+    if (!ctx_.dflash || !ctx_.dflash->loaded()) {
+        throw std::logic_error("dflash_draft_forward: DFlash2 is not loaded");
+    }
+    Workspace& ws           = *ctx_.ws;
+    ModelState& st          = *ctx_.state;
+    const DFlashWeights& df = *ctx_.dflash;
+    const DFlashConfig& cfg = df.config();
+    constexpr int32_t B     = k::kDflashBlockSize;
+
+    k::dflash_embed_block(ctx_.weights->embedding().device, anchor_dev, cfg.mask_token_id,
+                          df.layer(0).input_layernorm, B, cfg.rms_norm_eps, ws.dflash_x,
+                          ws.dflash_n, pos0_dev, add_count_dev, ws.dflash_frontier, s);
+
+    for (int32_t l = 0; l < k::kDflashLayers; ++l) {
+        const auto& L = df.layer(l);
+        dense(ws.dflash_n, B, L.attention_conv.kernel_projection,
+              k::linear_store_bf16(ws.dflash_conv_proj), s);
+        k::dflash_conv_prepare(ws.dflash_n, ws.dflash_conv_proj, L.attention_conv.base_kernel, B,
+                               ws.dflash_conv_in, s);
+        dense(ws.dflash_conv_in, B, L.qkv_proj, k::linear_store_bf16(ws.dflash_qkv), s);
+        k::dflash_qk_norm_rope(ws.dflash_qkv, L.q_norm, L.k_norm, ws.dflash_frontier, B,
+                               cfg.rms_norm_eps, ws.dflash_q, ws.dflash_k, ws.dflash_v, s);
+        k::dflash_swa_attention(ws.dflash_q, ws.dflash_k, ws.dflash_v, st.dflash_k_ring(l),
+                                st.dflash_v_ring(l), ws.dflash_frontier, B, cfg.sliding_window,
+                                k::kDflashRingCapacity, cfg.is_causal, ws.dflash_attn_out,
+                                ws.dflash_attn_ws, s);
+        dense(ws.dflash_attn_out, B, L.o_proj, k::linear_store_bf16(ws.dflash_sub_out), s);
+        k::dflash_conv_finish_add_rmsnorm(ws.dflash_sub_out, ws.dflash_conv_proj,
+                                          L.attention_conv.base_kernel, ws.dflash_x,
+                                          L.post_attention_layernorm, B, 0, cfg.rms_norm_eps,
+                                          ws.dflash_n, s);
+
+        dense(ws.dflash_n, B, L.mlp_conv.kernel_projection,
+              k::linear_store_bf16(ws.dflash_conv_proj), s);
+        k::dflash_conv_prepare(ws.dflash_n, ws.dflash_conv_proj, L.mlp_conv.base_kernel, B,
+                               ws.dflash_conv_in, s);
+        dense(ws.dflash_conv_in, B, L.gate_up_proj, k::linear_swiglu(ws.dflash_mlp_h), s);
+        dense(ws.dflash_mlp_h, B, L.down_proj, k::linear_store_bf16(ws.dflash_sub_out), s);
+        const bool last_layer          = (l + 1 == k::kDflashLayers);
+        const __nv_bfloat16* next_norm = last_layer ? df.norm() : df.layer(l + 1).input_layernorm;
+        k::dflash_conv_finish_add_rmsnorm(ws.dflash_sub_out, ws.dflash_conv_proj,
+                                          L.mlp_conv.base_kernel, ws.dflash_x, next_norm, B,
+                                          last_layer ? 1 : 0, cfg.rms_norm_eps, ws.dflash_n, s);
+    }
 }
 
 }  // namespace qwengine::model

@@ -350,6 +350,130 @@ void profile_step_breakdown(ModelRuntime& rt, int32_t T, int iters) {
               << std::setprecision(1) << (1e6 / total) << " steps/s)\n";
 }
 
+// Graphed DFlash2 draft-forward micro-benchmark (B=8 rows): the whole forward as one CUDA graph,
+// then each stage replayed alone (5 or 10 calls per graph) so per-kernel times exclude the
+// host launch gaps of the serialized breakdown. Prints an FNV-1a hash of the forward's outputs
+// (dflash_n, dflash_x) for bit-exactness checks across builds.
+void profile_draft_graph(ModelRuntime& rt, int iters) {
+    if (!rt.has_dflash()) return;
+    cudaStream_t s  = rt.stream();
+    Workspace& ws   = rt.ws();
+    ModelState& st  = rt.state();
+    Forward& fwd    = rt.forward();
+    const auto& wts = rt.weights();
+    const auto& df  = rt.dflash_weights();
+    const auto& cfg = df.config();
+    constexpr int32_t B = k::kDflashBlockSize;
+    auto fp8 = [](const Fp8Weight& w) -> k::Fp8RowWeight { return {w.codes, w.scales, w.n, w.k}; };
+    auto dense = [&](const __nv_bfloat16* x, const Fp8Weight& w, const k::LinearEpilogueParams& ep) {
+        k::linear_fp8(x, B, fp8(w), ep, ws.linear_ws, ws.linear_ws_bytes, s, rt.options().fp8_path);
+    };
+
+    int32_t h_anc = 1000, h_fr = rt.position();
+    CUDA_CHECK(cudaMemcpy(ws.tokens, &h_anc, 4, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(ws.positions, &h_fr, 4, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaStreamSynchronize(s));
+
+    auto graph_us = [&](auto&& fn) {
+        cudaGraph_t g = nullptr;
+        cudaGraphExec_t ge = nullptr;
+        CUDA_CHECK(cudaStreamBeginCapture(s, cudaStreamCaptureModeThreadLocal));
+        fn();
+        CUDA_CHECK(cudaStreamEndCapture(s, &g));
+        CUDA_CHECK(cudaGraphInstantiate(&ge, g, 0));
+        for (int i = 0; i < 20; ++i) CUDA_CHECK(cudaGraphLaunch(ge, s));
+        Timer t;
+        const double us = t.measure_us(s, [&] {
+            for (int i = 0; i < iters; ++i) CUDA_CHECK(cudaGraphLaunch(ge, s));
+        });
+        CUDA_CHECK(cudaGraphExecDestroy(ge));
+        CUDA_CHECK(cudaGraphDestroy(g));
+        return us / double(iters);
+    };
+    auto hash = [&](const void* p, std::size_t bytes) {
+        std::vector<unsigned char> h(bytes);
+        CUDA_CHECK(cudaMemcpy(h.data(), p, bytes, cudaMemcpyDeviceToHost));
+        std::uint64_t x = 1469598103934665603ull;
+        for (unsigned char c : h) { x ^= c; x *= 1099511628211ull; }
+        return x;
+    };
+
+    // Bit-exactness probe: one eager forward from the fixed prefill state.
+    fwd.dflash_draft_forward(ws.tokens, ws.positions, nullptr, s);
+    CUDA_CHECK(cudaStreamSynchronize(s));
+    const std::size_t hb = sizeof(__nv_bfloat16) * B * k::kDflashHidden;
+    std::cout << "draft-forward-hash: n=" << std::hex << hash(ws.dflash_n, hb)
+              << " x=" << hash(ws.dflash_x, hb) << std::dec << '\n';
+
+    std::map<std::string, double> us;
+    us["0_full_forward"] = graph_us([&] { fwd.dflash_draft_forward(ws.tokens, ws.positions, nullptr, s); });
+    us["0b_ctx_materialize_T8"] = graph_us([&] {
+        fwd.dflash_context_materialize(8, nullptr, nullptr, rt.position() - 8, s);
+    });
+    us["1_embed"] = graph_us([&] {
+        k::dflash_embed_block(wts.embedding().device, ws.tokens, cfg.mask_token_id,
+                              df.layer(0).input_layernorm, B, cfg.rms_norm_eps, ws.dflash_x,
+                              ws.dflash_n, ws.positions, nullptr, ws.dflash_frontier, s);
+    });
+    us["2_conv_proj_gemm_x10"] = graph_us([&] {
+        for (int32_t l = 0; l < k::kDflashLayers; ++l) {
+            dense(ws.dflash_n, df.layer(l).attention_conv.kernel_projection, k::linear_store_bf16(ws.dflash_conv_proj));
+            dense(ws.dflash_n, df.layer(l).mlp_conv.kernel_projection, k::linear_store_bf16(ws.dflash_conv_proj));
+        }
+    });
+    us["3_conv_prepare_x10"] = graph_us([&] {
+        for (int32_t l = 0; l < k::kDflashLayers; ++l) {
+            k::dflash_conv_prepare(ws.dflash_n, ws.dflash_conv_proj, df.layer(l).attention_conv.base_kernel, B, ws.dflash_conv_in, s);
+            k::dflash_conv_prepare(ws.dflash_n, ws.dflash_conv_proj, df.layer(l).mlp_conv.base_kernel, B, ws.dflash_conv_in, s);
+        }
+    });
+    us["4_qkv_gemm_x5"] = graph_us([&] {
+        for (int32_t l = 0; l < k::kDflashLayers; ++l)
+            dense(ws.dflash_conv_in, df.layer(l).qkv_proj, k::linear_store_bf16(ws.dflash_qkv));
+    });
+    us["5_qk_norm_rope_x5"] = graph_us([&] {
+        for (int32_t l = 0; l < k::kDflashLayers; ++l)
+            k::dflash_qk_norm_rope(ws.dflash_qkv, df.layer(l).q_norm, df.layer(l).k_norm, ws.dflash_frontier, B,
+                                   cfg.rms_norm_eps, ws.dflash_q, ws.dflash_k, ws.dflash_v, s);
+    });
+    us["6_swa_attn_x5"] = graph_us([&] {
+        for (int32_t l = 0; l < k::kDflashLayers; ++l)
+            k::dflash_swa_attention(ws.dflash_q, ws.dflash_k, ws.dflash_v, st.dflash_k_ring(l),
+                                    st.dflash_v_ring(l), ws.dflash_frontier, B, cfg.sliding_window,
+                                    k::kDflashRingCapacity, cfg.is_causal, ws.dflash_attn_out,
+                                    ws.dflash_attn_ws, s);
+    });
+    us["7_oproj_gemm_x5"] = graph_us([&] {
+        for (int32_t l = 0; l < k::kDflashLayers; ++l)
+            dense(ws.dflash_attn_out, df.layer(l).o_proj, k::linear_store_bf16(ws.dflash_sub_out));
+    });
+    // conv_finish updates the residual in place; timing only (the hash above was taken first).
+    us["8_conv_finish_x10"] = graph_us([&] {
+        for (int32_t l = 0; l < 2 * k::kDflashLayers; ++l)
+            k::dflash_conv_finish_add_rmsnorm(ws.dflash_sub_out, ws.dflash_conv_proj,
+                                              df.layer(l / 2).mlp_conv.base_kernel, ws.dflash_x,
+                                              df.layer(l / 2).post_attention_layernorm, B, 0,
+                                              cfg.rms_norm_eps, ws.dflash_n, s);
+    });
+    us["9_gate_up_gemm_x5"] = graph_us([&] {
+        for (int32_t l = 0; l < k::kDflashLayers; ++l)
+            dense(ws.dflash_conv_in, df.layer(l).gate_up_proj, k::linear_swiglu(ws.dflash_mlp_h));
+    });
+    us["a_down_gemm_x5"] = graph_us([&] {
+        for (int32_t l = 0; l < k::kDflashLayers; ++l)
+            dense(ws.dflash_mlp_h, df.layer(l).down_proj, k::linear_store_bf16(ws.dflash_sub_out));
+    });
+    double parts = 0.0;
+    for (auto& [name, v] : us) if (name[0] != '0') parts += v;
+    std::cout << "\n=== Graphed DFlash2 draft forward (B=8, pos=" << rt.position() << ", " << iters
+              << " replays) ===\n";
+    for (const auto& [name, v] : us)
+        std::cout << "  " << std::left << std::setw(28) << name << std::right << std::fixed
+                  << std::setprecision(1) << std::setw(8) << v << " us\n";
+    std::cout << "  " << std::left << std::setw(28) << "SUM of stage graphs" << std::right
+              << std::setw(8) << parts << " us\n";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -364,6 +488,7 @@ int main(int argc, char** argv) {
         int32_t ctx_pos = 256;
         int iters = 10;
         int dump_tokens = 0;
+        bool draft_graph = false;
         for (int i = 1; i < argc; ++i) {
             std::string_view a = argv[i];
             if (a == "--model-dir" && i + 1 < argc) opt.model_dir = argv[++i];
@@ -377,6 +502,7 @@ int main(int argc, char** argv) {
             else if (a == "--kv4") opt.kv = kernels::QsaKvFormat::K8V4;
             else if (a == "--tokens" && i + 1 < argc) dump_tokens = std::stoi(argv[++i]);
             else if (a == "--no-mtp") opt.mtp = false;
+            else if (a == "--draft-graph") draft_graph = true;
             else if (a == "--widths" && i + 1 < argc) ++i;  // width list; parsed by the breakdown loop below
             else throw std::invalid_argument("unknown arg: " + std::string(a));
         }
@@ -388,6 +514,10 @@ int main(int argc, char** argv) {
         std::vector<int32_t> prompt(std::size_t(ctx_pos), 100);
         rt.reset_sequence();
         rt.prefill(prompt);
+        if (draft_graph) {
+            profile_draft_graph(rt, std::max(iters, 200));
+            return 0;
+        }
 
         // 1. Measure actual CUDA-graphed T=1 and T=4 wall-clock step time
         auto r0 = runner.first_token(ctx_pos);

@@ -111,6 +111,10 @@ public:
                             const kernels::SamplingConfig* sampling_cfg, int32_t* drafts_out,
                             kernels::DraftDistribution* dists_out, bool use_draft_head,
                             cudaStream_t s, float* conf_out = nullptr);
+    // The 5-layer draft forward alone (block embed .. final norm into ws.dflash_n); part of
+    // dflash_draft_block, public so the profiler can time it in isolation.
+    void dflash_draft_forward(const int32_t* anchor_dev, const int32_t* pos0_dev,
+                              const int32_t* add_count_dev, cudaStream_t s);
 
     // Background branch (verify GDN/PLE folds overlapped with MTP drafts).
     cudaStream_t fork_background(cudaStream_t s);

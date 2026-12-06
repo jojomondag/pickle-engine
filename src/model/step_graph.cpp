@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
@@ -342,6 +344,21 @@ StepResult StepRunner::finish(double seconds, bool draft) {
     if (draft) {
         std::memcpy(r.mtp_drafts, out_host_->mtp_drafts, sizeof(int32_t) * std::size_t(max_d));
         if (dflash_) std::memcpy(r.mtp_conf, out_host_->mtp_conf, sizeof(float) * std::size_t(max_d));
+        // PICKLE_DRAFT_DUMP=<path>: append each round's drafts and confidence bits (parity checks
+        // of draft-path changes: identical files = bit-identical drafter output).
+        static std::FILE* dump = [] {
+            const char* p = std::getenv("PICKLE_DRAFT_DUMP");
+            return (p && *p) ? std::fopen(p, "a") : nullptr;
+        }();
+        if (dump) {
+            for (int32_t i = 0; i < max_d; ++i) {
+                std::uint32_t bits = 0;
+                if (dflash_) std::memcpy(&bits, &r.mtp_conf[i], sizeof(bits));
+                std::fprintf(dump, "%d:%08x ", r.mtp_drafts[i], bits);
+            }
+            std::fprintf(dump, "| %d\n", r.count);
+            std::fflush(dump);
+        }
     }
     if (logit_diagnostics_) {
         std::memcpy(r.target_gap, out_host_->target_gap, sizeof(float) * std::size_t(r.count));
