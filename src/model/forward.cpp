@@ -1,5 +1,6 @@
 #include <cmath>
 #include "model/forward.h"
+#include "kernels/fast_prefill.h"
 
 #include "core/device.h"
 #include "core/model_dims.h"
@@ -92,7 +93,16 @@ void Forward::dense(const __nv_bfloat16* x, int32_t T, const Fp8Weight& w,
     if (ctx_.dense_bf16) {
         k::linear_bf16(x, T, {w.bf16, w.n, w.k}, ep, ctx_.cublas, ws.linear_ws, ws.linear_ws_bytes, s);
     } else {
-        const k::Fp8LinearPath path = w.n == dims::kVocab ? k::Fp8LinearPath::Auto : ctx_.fp8_path;
+        static const int kA8PrefillMode = [] {
+            const char* v = std::getenv("WEZGINE_A8_PREFILL");
+            return (v && *v) ? std::atoi(v) : 1;  // 0=off, 1=clean(512/2048/4096), 2=all(+GR 256/8192)
+        }();
+        const bool fast_a8 = kA8PrefillMode > 0 && k::fast_prefill(T) && w.n != dims::kVocab &&
+                             (w.k == 2048 || w.k == 4096 || w.k == 512 ||
+                              (kA8PrefillMode >= 2 && (w.k == 256 || w.k == 8192)));
+        const k::Fp8LinearPath path =
+            fast_a8 ? k::Fp8LinearPath::A8
+                    : (w.n == dims::kVocab ? k::Fp8LinearPath::Auto : ctx_.fp8_path);
         k::linear_fp8(x, T, fp8(w), ep, ws.linear_ws, ws.linear_ws_bytes, s, path);
     }
 }
