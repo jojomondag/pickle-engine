@@ -1034,3 +1034,17 @@ desktop runs partly beat). (2) Then research-watch pending queue item #1: parall
 thresholds (wezgine lever 4) STACKED on the iter13 conf controller — PICKLE_DFLASH_PARALLEL_SEL exists (default 0 =
 serial, the sampling win) but the splice thresholds were never retested on top of the conf controller. Keep rule:
 real up > noise floor, no greedy metric >3% below best, QA >= 19, code >= 4.
+
+### Iteration 22 result (2026-12-06 ~17:45, FastFriend Copilot) — aidator paused, findings built into main
+The loop's iter22 A/B (10 runs on aidator) settled wezgine lever #4: the calibrated confidence
+gamma. `PICKLE_CONF_GAMMA=1.25` (wezgine 2333144's value) beats the linear iter13 scaling:
+- aidator: real 859.2 vs 837.9 baseline, real_mixed 1028.7 vs 986.2, acceptance chat 0.444->0.457,
+  code 0.54->0.57. svg 1232 vs 1271 (-2.9%, inside the 3% keep rule), codegen 1133 vs 1081 (+4.8%).
+- desktop (this computer): real 790.1 vs 768.9, codegen +5.1%, longcode +2.4%, QA 20/20, code 5/5.
+Made the default (`speculation.cpp`/`.h`, commit c5902ee), merged to main, released; :8090 answers
+correctly. ctest 7/7 (the conf_gamma test now asserts default=1.25 and =0->linear, 3b6d6c7).
+best-aidator.json per-metric max folded (real 852.1->859.2, real_mixed 986.2->1028.7, codegen
+1081->1133, chat 687->692, prose 607->615). The parallel 16-cand selector (PICKLE_DFLASH_PARALLEL_SEL)
+stays default OFF (serial): on the desktop it collapses sampling acceptance; on aidator g125par
+(real 857.8) ~= gamma125c (859.2), so serial + gamma is the simpler keep.
+Loop paused; no bench running on aidator.
