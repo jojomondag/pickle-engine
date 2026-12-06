@@ -677,7 +677,7 @@ void Engine::Impl::process(RequestState& rq) {
         result.speculative.accepted_per_position.assign(kMaxPositionStats, 0);
         // PICKLE_SPEC_STATS=2: per request, the rounds and mean step time of every width and how
         // many drafts each round accepted (measurements for the speculation controller).
-        static const int spec_stats = [] {
+        const int spec_stats = [] {
             const char* v = std::getenv("PICKLE_SPEC_STATS");
             return v != nullptr ? std::atoi(v) : 0;
         }();
@@ -899,6 +899,15 @@ void Engine::Impl::process(RequestState& rq) {
                 }
             }
             spdlog::info("yield dump{}", line);
+        }
+        if (const char* ws2 = std::getenv("PICKLE_WIDTH_STATS"); ws2 && *ws2) {
+            std::string line;
+            for (int w = 1; w <= model::kStepMaxTokens; ++w) {
+                const WidthStats& ws = width_stats[std::size_t(w)];
+                if (ws.rounds == 0) continue;
+                line += " | w" + std::to_string(w) + " n=" + std::to_string(ws.rounds);
+            }
+            spdlog::info("width stats{}", line);
         }
         const auto t_end                       = Clock::now();
         result.timings.decode_seconds          = seconds_between(t_decode, t_end);
