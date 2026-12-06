@@ -214,11 +214,15 @@ __global__ __launch_bounds__(kScoreWarps * 32) void indexer_score_kernel(
     pdl_wait();
     q_idx                = pdl_coherent(q_idx);
     block_keys           = pdl_coherent(block_keys);
+    if (blockIdx.y == 0 && positions[0] == 0 && blockIdx.x == 0 && threadIdx.x == 0) {
+        const __nv_bfloat16* q3 = q_idx + static_cast<int64_t>(3) * qsa::kIdxHeads * qsa::kIdxDim;
+        const __nv_bfloat16* k166 = block_keys + static_cast<int64_t>(166) * qsa::kIdxDim;
+        std::printf("QW_SEL_HEAD_IN q3_0 %f k166_0 %f\n", (float)q3[0], (float)k166[0]);
+    }
     const int thread     = static_cast<int>(threadIdx.x);
     const int warp       = thread >> 5;
     const int lane       = thread & 31;
     const int token_base = static_cast<int>(blockIdx.y) * kScoreTokens;
-
     // Highest block count among this CTA's queries; all-dense CTAs have nothing to score.
     const int last_token = min(tokens, token_base + kScoreTokens) - 1;
     const int nb_max     = min(max_blocks, (positions[last_token] + 1) / qsa::kBlock);
@@ -302,6 +306,7 @@ __global__ __launch_bounds__(kScoreWarps * 32) void indexer_score_kernel(
                                 float* dst = scores + static_cast<std::int64_t>(t1) * ld + block;
                                 dst[0] = __fdiv_rn(v[2], kScoreDivisor);
                                 if (two) dst[1] = __fdiv_rn(v[3], kScoreDivisor);
+                                if (t1 == 3 && block == 166) std::printf("QW_SEL_WRITE dst %p ld %d val %f READBACK %f\n", (void*)dst, ld, v[2] / kScoreDivisor, dst[0]);
                             }
                         }
                     }
@@ -449,7 +454,7 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
     const float* __restrict__ scores, std::int32_t max_blocks, std::int32_t ld,
     const std::int32_t* __restrict__ positions, std::int32_t* __restrict__ selected,
     std::int32_t* __restrict__ counts, int prof_on, unsigned long long* prof_buf,
-    long long* dbg, int dbg_token, float* rowdump, int force_fb) {
+    long long* dbg, int dbg_token, float* rowdump, int force_fb, int do_dump) {
     static_assert(kSelectThreads * 16 == kBitmapWords, "sixteen bitmap words per thread");
     __shared__ SelectShared sh;
     pdl_trigger();
@@ -475,8 +480,19 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
     }
     if (thread == 0) counts[token] = qsa::kTopBlocks;
     const float* row  = scores + static_cast<std::int64_t>(token) * ld;  // 16-byte aligned rows
-    if (dbg_token == token && rowdump != nullptr) {
+    if (dbg_token == token && rowdump != nullptr && do_dump) {
+        if (thread == 0) {
+            float cg166, cg209, cg210;
+            asm volatile("ld.global.cg.f32 %0, [%1];" : "=f"(cg166) : "l"(row + 166));
+            asm volatile("ld.global.cg.f32 %0, [%1];" : "=f"(cg209) : "l"(row + 209));
+            asm volatile("ld.global.cg.f32 %0, [%1];" : "=f"(cg210) : "l"(row + 210));
+            std::printf("QW_SEL_HEAD_ONEFIRED tok %d pos %d nb %d r166 %f (cg %f) r209 %f (cg %f) r210 %f (cg %f)\n", token, positions[token], nb, row[166], cg166, row[209], cg209, row[210], cg210);
+        }
         for (int i = thread; i < nb; i += kSelectThreads) rowdump[i] = row[i];
+        if (thread == 0 && nb == 513) {
+            std::printf("QW_SEL_HEAD_ROWRAW tok %d nb %d r166 %f r209 %f r210 %f r360 %f r397 %f\n",
+                        token, nb, row[166], row[209], row[210], row[360], row[397]);
+        }
     }
     auto global_key   = [&](int i) -> std::uint32_t { return ordered_score_bits(row[i]); };
     const unsigned lower_lanes = (1u << lane) - 1u;
@@ -530,6 +546,14 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
         }
     }
     __syncthreads();
+    if (dbg_token == token && nb == 513) {
+        for (int o = thread; o < kCandidates; o += kSelectThreads) {
+            const int id = sh.cand_id[o];
+            if (id == 166 || id == 209 || id == 210 || id == 360 || id == 397) {
+                std::printf("QW_SEL_HEAD_CAND tok %d slot %d id %d key 0x%08x\n", token, o, id, sh.cand_key[o]);
+            }
+        }
+    }
     const int candidates = min(sh.cand_count, kCandidates);
     const bool overflow  = sh.cand_count > kCandidates;
     const long long c2   = prof ? clock64() : 0;
@@ -550,6 +574,17 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
             },
             sh);
         const long long c3 = prof ? clock64() : 0;
+        if (dbg_token == token && thread == 0) {
+            std::printf("QW_SEL_HEAD_RADIX tok %d nb=%d prefix=0x%x mask=0x%x want=%d bucket=%d cands=%d\n",
+                        token, nb, r.prefix, r.mask, r.want, r.bucket, candidates);
+            if (nb == 513) {
+                for (int o = 0; o < kCandidates; ++o) {
+                    if ((sh.cand_key[o] & r.mask) == r.prefix) {
+                        std::printf("QW_SEL_HEAD_CLASS slot %d id %d key 0x%08x\n", o, sh.cand_id[o], sh.cand_key[o]);
+                    }
+                }
+            }
+        }
         for (int i = thread; i < kBitmapWords; i += kSelectThreads) sh.bitmap[i] = 0u;
         __syncthreads();
         for (int c = thread; c < candidates; c += kSelectThreads) {
@@ -563,6 +598,10 @@ __global__ __launch_bounds__(kSelectThreads) void indexer_select_kernel(
                     int rank     = 0;
                     for (int o = 0; o < kCandidates; ++o) {
                         rank += (sh.cand_key[o] & r.mask) == r.prefix && sh.cand_id[o] < id;
+                    }
+                    if (dbg_token == token && nb == 513) {
+                        std::printf("QW_SEL_HEAD_RANK tok %d id %d rank %d want %d bucket %d\n",
+                                    token, id, rank, r.want, r.bucket);
                     }
                     take = rank < r.want;
                 }
@@ -738,6 +777,11 @@ void indexer_score_launch(const __nv_bfloat16* q_idx, const __nv_bfloat16* block
                           void* workspace, size_t workspace_bytes, cudaStream_t stream) {
     if (tokens <= 0) return;
     if (max_blocks < 0) throw std::invalid_argument("indexer_score_launch: negative max_blocks");
+    if (std::getenv("QW_SEL_DBG")) {
+        static int once = 0;
+        std::printf("QW_SEL_%s_SCORE max_blocks %d kTopBlocks %d need %d\n", "HEAD",
+                    max_blocks, qsa::kTopBlocks, (int)(max_blocks > qsa::kTopBlocks));
+    }
     if (max_blocks <= qsa::kTopBlocks) return;  // selection is the identity; nothing to score
     if (workspace_bytes < indexer_score_workspace_bytes(tokens, max_blocks)) {
         throw std::invalid_argument("indexer_score_launch: workspace too small");
@@ -788,12 +832,14 @@ void indexer_select_launch(const void* scores, int32_t max_blocks, const int32_t
         CUDA_CHECK(cudaMemsetAsync(sp.dev, 0, 12 * sizeof(unsigned long long), stream));
         sp.cleared = true;
     }
+    static int dump_once = 0;
+    const int do_dump = (rowdump && dump_once++ == 0) ? 1 : 0;
     for (int begin = 0; begin < tokens; begin += kQueryChunk) {
         const int chunk = std::min(kQueryChunk, tokens - begin);
         CUDA_CHECK(pdl_launch(indexer_select_kernel, dim3(chunk), dim3(kSelectThreads), 0, stream,
                               static_cast<const float*>(scores), max_blocks, ld, positions + begin,
                               selected + static_cast<std::int64_t>(begin) * qsa::kTopBlocks,
-                              counts + begin, prof_on, sp.dev, dbg_dev, dbg_token, rowdump, force_fb));
+                              counts + begin, prof_on, sp.dev, dbg_dev, dbg_token, rowdump, force_fb, do_dump));
         CUDA_CHECK(cudaGetLastError());
     }
     if (dbg_dev && dbg_token >= 0) {
@@ -835,9 +881,92 @@ void indexer_score_topk(const __nv_bfloat16* q_idx, const __nv_bfloat16* block_k
     if (need_scores && workspace_bytes < indexer_score_workspace_bytes(tokens, max_blocks)) {
         throw std::invalid_argument("indexer_score_topk: workspace too small");
     }
-    indexer_score_launch(q_idx, block_keys, positions, tokens, max_blocks, workspace,
-                         workspace_bytes, stream);
-    indexer_select_launch(workspace, max_blocks, positions, tokens, selected, counts, stream);
+    // Interleave score+select per query subchunk: the scores workspace holds only
+    // kQueryChunk rows and every subchunk rewrites rows 0..chunk-1, so select for
+    // subchunk j must run before score for subchunk j+1 overwrites them. (Running
+    // indexer_score_launch then indexer_select_launch back-to-back would leave every
+    // select reading the LAST subchunk's scores.)
+    auto* scores          = static_cast<float*>(workspace);
+    const int ld          = score_ld(max_blocks);
+    const int total_tiles = (max_blocks + kScoreTileBlocks - 1) / kScoreTileBlocks;
+    auto& sp   = sel_prof();
+    static long long* dbg_dev = [] {
+        const char* d = std::getenv("QW_SEL_DBG");
+        if (!d) return (long long*)nullptr;
+        long long* p = nullptr;
+        cudaMalloc(&p, 16 * sizeof(long long));
+        cudaMemset(p, 0, 16 * sizeof(long long));
+        return p;
+    }();
+    const int dbg_token = [] {
+        const char* d = std::getenv("QW_SEL_DBG");
+        return d ? std::atoi(d) : -1;
+    }();
+    static float* rowdump = [] {
+        if (std::getenv("QW_SEL_DBG") == nullptr) return (float*)nullptr;
+        float* p = nullptr;
+        cudaMalloc(&p, 300000 * sizeof(float));
+        return p;
+    }();
+    static const int force_fb = std::getenv("QW_SEL_FORCE_FB") != nullptr ? 1 : 0;
+    const int prof_on = (sp.on && tokens <= 32) ? 1 : 0;  // decode-width calls only
+    if (sp.on && !sp.cleared) {
+        CUDA_CHECK(cudaMemsetAsync(sp.dev, 0, 12 * sizeof(unsigned long long), stream));
+        sp.cleared = true;
+    }
+    static int dump_once = 0;
+    static int verify_seen = 0;
+    int do_dump = 0;
+    if (rowdump) {
+        if (tokens == 8)      do_dump = (verify_seen++ == 0) ? 1 : 0;  // first verify (T=8)
+        else if (tokens != 1) do_dump = (dump_once++ == 0) ? 1 : 0;    // first prefill
+    }
+    for (int begin = 0; begin < tokens; begin += kQueryChunk) {
+        const int chunk = std::min(kQueryChunk, tokens - begin);
+        if (need_scores) {
+            const int tiles_per_cta = chunk <= kScoreTokens ? 2 : 8;
+            const dim3 grid(static_cast<unsigned>((total_tiles + tiles_per_cta - 1) / tiles_per_cta),
+                            static_cast<unsigned>((chunk + kScoreTokens - 1) / kScoreTokens));
+            CUDA_CHECK(pdl_launch(indexer_score_kernel, grid, dim3(kScoreWarps * 32), 0, stream,
+                                  static_cast<const __nv_bfloat16*>(
+                                      q_idx + static_cast<std::int64_t>(begin) * qsa::kIdxHeads * qsa::kIdxDim),
+                                  static_cast<const __nv_bfloat16*>(block_keys), positions + begin, chunk,
+                                  max_blocks, tiles_per_cta, scores, ld));
+            CUDA_CHECK(cudaGetLastError());
+        }
+        CUDA_CHECK(pdl_launch(indexer_select_kernel, dim3(chunk), dim3(kSelectThreads), 0, stream,
+                              static_cast<const float*>(scores), max_blocks, ld, positions + begin,
+                              selected + static_cast<std::int64_t>(begin) * qsa::kTopBlocks,
+                              counts + begin, prof_on, sp.dev, dbg_dev, dbg_token, rowdump, force_fb, do_dump));
+        CUDA_CHECK(cudaGetLastError());
+    }
+    if (dbg_dev && dbg_token >= 0) {
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        long long h[16] = {};
+        cudaMemcpy(h, dbg_dev, 16 * sizeof(long long), cudaMemcpyDeviceToHost);
+        std::printf("QW_SEL_DBG tok %d: nb=%lld thr=%lld cand=%lld of=%lld prefix=0x%llx mask=0x%llx want=%d bucket=%d\n",
+                    dbg_token, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        if (rowdump && h[0] > 0) {
+            const int nb = static_cast<int>(h[0]);
+            std::vector<float> row(nb);
+            cudaMemcpy(row.data(), rowdump, nb * sizeof(float), cudaMemcpyDeviceToHost);
+            std::vector<std::pair<std::uint32_t, int>> keys(nb);
+            for (int i = 0; i < nb; ++i) {
+                float v = row[i];
+                if (v == 0.0f) v = 0.0f;
+                std::uint32_t bits;
+                std::memcpy(&bits, &v, 4);
+                keys[i] = {(bits & 0x80000000u) != 0 ? ~bits : (bits ^ 0x80000000u), i};
+            }
+            std::sort(keys.begin(), keys.end(), [](auto& a, auto& b) {
+                return a.first != b.first ? a.first > b.first : a.second < b.second;
+            });
+            std::printf("QW_SEL_TRUTH 512th key=0x%08x 513th key=0x%08x\n", keys[511].first, keys[512].first);
+            std::printf("QW_SEL_TRUTH top512:");
+            for (int i = 0; i < 512; ++i) std::printf(" %d", keys[i].second);
+            std::printf("\n");
+        }
+    }
 }
 
 }  // namespace qwengine::kernels

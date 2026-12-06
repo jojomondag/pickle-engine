@@ -265,15 +265,15 @@ void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* 
                               ws.score_ws_bytes, ws.selected, ws.counts, s);
         if (prof_on) prof.mark_end(s, "qsa_indexer");
     }
-    if (io.pass != Pass::Prefill) {
+    static const bool dump_all = std::getenv("QW_SEL_DUMP_ALL") != nullptr;
+    if (io.pass != Pass::Prefill || dump_all) {
         static std::FILE* sel_dump = [] {
             const char* p = std::getenv("QW_SEL_DUMP");
             return p ? std::fopen(p, "wb") : nullptr;
         }();
         cudaStreamCaptureStatus cap = cudaStreamCaptureStatusNone;
         CUDA_CHECK(cudaStreamIsCapturing(s, &cap));  // captured graphs: the kernels do not run yet
-        static const bool dump_all = std::getenv("QW_SEL_DUMP_ALL") != nullptr;
-        if (sel_dump && cap == cudaStreamCaptureStatusNone && (dump_all || io.pass != Pass::Prefill)) {
+        if (sel_dump && cap == cudaStreamCaptureStatusNone) {
             CUDA_CHECK(cudaStreamSynchronize(s));
             std::vector<int32_t> buf(std::size_t(3 + 2 * T + T * dims::kIndexerTopBlocks));
             buf[0] = cache; buf[1] = T; buf[2] = int32_t(io.pass);
