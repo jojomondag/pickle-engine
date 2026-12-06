@@ -414,6 +414,7 @@ __global__ void dflash_qk_norm_rope_kernel(const __nv_bfloat16* qkv,
 
 constexpr int kAttnTileKeys = 16;
 
+template <bool kTileIlp>
 __launch_bounds__(256) __global__
     void dflash_swa_split_kernel(const __nv_bfloat16* q,
                                  const __nv_bfloat16* k_block,
@@ -541,53 +542,93 @@ __launch_bounds__(256) __global__
             // The 16 key dot products (and their warp reductions) are independent of the running
             // softmax state, so they are issued together first; the online update then walks the
             // keys in the same order with the same arithmetic as the one-key-at-a-time loop.
-            float dd0[kAttnTileKeys], dd1[kAttnTileKeys];
+            if constexpr (kTileIlp) {
+                float dd0[kAttnTileKeys], dd1[kAttnTileKeys];
 #pragma unroll
-            for (int tk = 0; tk < kAttnTileKeys; ++tk) {
-                const uint2 kv_raw = *reinterpret_cast<const uint2*>(&s_k[tk][lane * 4]);
-                const float2 kf0 =
-                    __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.x));
-                const float2 kf1 =
-                    __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.y));
-                dd0[tk] = fmaf(qr00, kf0.x, fmaf(qr01, kf0.y, fmaf(qr02, kf1.x, qr03 * kf1.y)));
-                dd1[tk] = fmaf(qr10, kf0.x, fmaf(qr11, kf0.y, fmaf(qr12, kf1.x, qr13 * kf1.y)));
-            }
+                for (int tk = 0; tk < kAttnTileKeys; ++tk) {
+                    const uint2 kv_raw = *reinterpret_cast<const uint2*>(&s_k[tk][lane * 4]);
+                    const float2 kf0 =
+                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.x));
+                    const float2 kf1 =
+                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.y));
+                    dd0[tk] = fmaf(qr00, kf0.x, fmaf(qr01, kf0.y, fmaf(qr02, kf1.x, qr03 * kf1.y)));
+                    dd1[tk] = fmaf(qr10, kf0.x, fmaf(qr11, kf0.y, fmaf(qr12, kf1.x, qr13 * kf1.y)));
+                }
 #pragma unroll
-            for (int tk = 0; tk < kAttnTileKeys; ++tk) {
-                dd0[tk] = df_warp_sum(dd0[tk]);
-                dd1[tk] = df_warp_sum(dd1[tk]);
-            }
+                for (int tk = 0; tk < kAttnTileKeys; ++tk) {
+                    dd0[tk] = df_warp_sum(dd0[tk]);
+                    dd1[tk] = df_warp_sum(dd1[tk]);
+                }
 #pragma unroll
-            for (int tk = 0; tk < kAttnTileKeys; ++tk) {
-                if (tk < tk_begin || tk >= tk_end) continue;
-                const float d0     = dd0[tk];
-                const float d1     = dd1[tk];
-                const float m0_new = fmaxf(m0, d0);
-                const float a0     = (m0 == -INFINITY) ? 0.0f : __expf(m0 - m0_new);
-                const float w0     = __expf(d0 - m0_new);
-                l0                 = fmaf(l0, a0, w0);
-                m0                 = m0_new;
+                for (int tk = 0; tk < kAttnTileKeys; ++tk) {
+                    if (tk < tk_begin || tk >= tk_end) continue;
+                    const float d0     = dd0[tk];
+                    const float d1     = dd1[tk];
+                    const float m0_new = fmaxf(m0, d0);
+                    const float a0     = (m0 == -INFINITY) ? 0.0f : __expf(m0 - m0_new);
+                    const float w0     = __expf(d0 - m0_new);
+                    l0                 = fmaf(l0, a0, w0);
+                    m0                 = m0_new;
 
-                const float m1_new = fmaxf(m1, d1);
-                const float a1     = (m1 == -INFINITY) ? 0.0f : __expf(m1 - m1_new);
-                const float w1     = __expf(d1 - m1_new);
-                l1                 = fmaf(l1, a1, w1);
-                m1                 = m1_new;
+                    const float m1_new = fmaxf(m1, d1);
+                    const float a1     = (m1 == -INFINITY) ? 0.0f : __expf(m1 - m1_new);
+                    const float w1     = __expf(d1 - m1_new);
+                    l1                 = fmaf(l1, a1, w1);
+                    m1                 = m1_new;
 
-                const uint2 vv_raw = *reinterpret_cast<const uint2*>(&s_v[tk][lane * 4]);
-                const float2 vf0 =
-                    __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vv_raw.x));
-                const float2 vf1 =
-                    __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vv_raw.y));
-                o00 = fmaf(o00, a0, w0 * vf0.x);
-                o01 = fmaf(o01, a0, w0 * vf0.y);
-                o02 = fmaf(o02, a0, w0 * vf1.x);
-                o03 = fmaf(o03, a0, w0 * vf1.y);
+                    const uint2 vv_raw = *reinterpret_cast<const uint2*>(&s_v[tk][lane * 4]);
+                    const float2 vf0 =
+                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vv_raw.x));
+                    const float2 vf1 =
+                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vv_raw.y));
+                    o00 = fmaf(o00, a0, w0 * vf0.x);
+                    o01 = fmaf(o01, a0, w0 * vf0.y);
+                    o02 = fmaf(o02, a0, w0 * vf1.x);
+                    o03 = fmaf(o03, a0, w0 * vf1.y);
 
-                o10 = fmaf(o10, a1, w1 * vf0.x);
-                o11 = fmaf(o11, a1, w1 * vf0.y);
-                o12 = fmaf(o12, a1, w1 * vf1.x);
-                o13 = fmaf(o13, a1, w1 * vf1.y);
+                    o10 = fmaf(o10, a1, w1 * vf0.x);
+                    o11 = fmaf(o11, a1, w1 * vf0.y);
+                    o12 = fmaf(o12, a1, w1 * vf1.x);
+                    o13 = fmaf(o13, a1, w1 * vf1.y);
+                }
+            } else {
+                for (int tk = tk_begin; tk < tk_end; ++tk) {
+                    const uint2 kv_raw = *reinterpret_cast<const uint2*>(&s_k[tk][lane * 4]);
+                    const float2 kf0 =
+                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.x));
+                    const float2 kf1 =
+                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.y));
+                    float d0 = fmaf(qr00, kf0.x, fmaf(qr01, kf0.y, fmaf(qr02, kf1.x, qr03 * kf1.y)));
+                    float d1 = fmaf(qr10, kf0.x, fmaf(qr11, kf0.y, fmaf(qr12, kf1.x, qr13 * kf1.y)));
+                    d0       = df_warp_sum(d0);
+                    d1       = df_warp_sum(d1);
+                    const float m0_new = fmaxf(m0, d0);
+                    const float a0     = (m0 == -INFINITY) ? 0.0f : __expf(m0 - m0_new);
+                    const float w0     = __expf(d0 - m0_new);
+                    l0                 = fmaf(l0, a0, w0);
+                    m0                 = m0_new;
+
+                    const float m1_new = fmaxf(m1, d1);
+                    const float a1     = (m1 == -INFINITY) ? 0.0f : __expf(m1 - m1_new);
+                    const float w1     = __expf(d1 - m1_new);
+                    l1                 = fmaf(l1, a1, w1);
+                    m1                 = m1_new;
+
+                    const uint2 vv_raw = *reinterpret_cast<const uint2*>(&s_v[tk][lane * 4]);
+                    const float2 vf0 =
+                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vv_raw.x));
+                    const float2 vf1 =
+                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vv_raw.y));
+                    o00 = fmaf(o00, a0, w0 * vf0.x);
+                    o01 = fmaf(o01, a0, w0 * vf0.y);
+                    o02 = fmaf(o02, a0, w0 * vf1.x);
+                    o03 = fmaf(o03, a0, w0 * vf1.y);
+
+                    o10 = fmaf(o10, a1, w1 * vf0.x);
+                    o11 = fmaf(o11, a1, w1 * vf0.y);
+                    o12 = fmaf(o12, a1, w1 * vf1.x);
+                    o13 = fmaf(o13, a1, w1 * vf1.y);
+                }
             }
         }
         __syncthreads();
@@ -1113,12 +1154,37 @@ void dflash_context_kv_write(const __nv_bfloat16* kv_raw, const __nv_bfloat16* k
     CUDA_CHECK(cudaGetLastError());
 }
 
+// The draft-forward kernels launch through df_launch: PDL like pdl_launch, unless PICKLE_PDL=0 or
+// PICKLE_DFLASH_PDL=0 (draft-only A/B switch; device-side trigger/wait are no-ops then).
+inline bool dflash_pdl_on() {
+    static const bool on = [] {
+        const char* v = std::getenv("PICKLE_DFLASH_PDL");
+        return !(v && v[0] == '0');
+    }();
+    return on && pdl_allowed();
+}
+template <class... Params, class... Args>
+cudaError_t df_launch(void (*kernel)(Params...), dim3 grid, dim3 block, std::size_t smem,
+                      cudaStream_t stream, Args&&... args) {
+    cudaLaunchConfig_t cfg{};
+    cfg.gridDim          = grid;
+    cfg.blockDim         = block;
+    cfg.dynamicSmemBytes = smem;
+    cfg.stream           = stream;
+    cudaLaunchAttribute attr[1];
+    attr[0].id                                         = cudaLaunchAttributeProgrammaticStreamSerialization;
+    attr[0].val.programmaticStreamSerializationAllowed = dflash_pdl_on() ? 1 : 0;
+    cfg.attrs                                          = attr;
+    cfg.numAttrs                                       = 1;
+    return cudaLaunchKernelEx(&cfg, kernel, std::forward<Args>(args)...);
+}
+
 void dflash_embed_block(const __nv_bfloat16* embed_table, const std::int32_t* anchor_dev,
                         std::int32_t mask_token_id, const __nv_bfloat16* ln0_w, std::int32_t B,
                         float eps, __nv_bfloat16* x_out, __nv_bfloat16* norm0_out,
                         const std::int32_t* pos0_dev, const std::int32_t* add_count_dev,
                         std::int32_t* frontier_out, cudaStream_t stream) {
-    CUDA_CHECK(pdl_launch(dflash_embed_block_kernel, dim3(unsigned(B)), dim3(256), 0, stream,
+    CUDA_CHECK(df_launch(dflash_embed_block_kernel, dim3(unsigned(B)), dim3(256), 0, stream,
                           embed_table, anchor_dev, mask_token_id, ln0_w, eps, x_out, norm0_out,
                           pos0_dev, add_count_dev, frontier_out));
 }
@@ -1126,7 +1192,7 @@ void dflash_embed_block(const __nv_bfloat16* embed_table, const std::int32_t* an
 void dflash_conv_prepare(const __nv_bfloat16* x, const __nv_bfloat16* proj_out,
                          const __nv_bfloat16* base_kernel, std::int32_t B, __nv_bfloat16* y_out,
                          cudaStream_t stream) {
-    CUDA_CHECK(pdl_launch(dflash_conv_prepare_kernel, dim3(unsigned(B)), dim3(256), 0, stream, x,
+    CUDA_CHECK(df_launch(dflash_conv_prepare_kernel, dim3(unsigned(B)), dim3(256), 0, stream, x,
                           proj_out, base_kernel, y_out));
 }
 
@@ -1135,7 +1201,7 @@ void dflash_conv_finish_add_rmsnorm(const __nv_bfloat16* sub_out, const __nv_bfl
                                     __nv_bfloat16* residual_inout, const __nv_bfloat16* norm_w,
                                     std::int32_t B, std::int32_t norm_start_row, float eps,
                                     __nv_bfloat16* norm_out, cudaStream_t stream) {
-    CUDA_CHECK(pdl_launch(dflash_conv_finish_add_rmsnorm_kernel, dim3(unsigned(B)), dim3(256), 0,
+    CUDA_CHECK(df_launch(dflash_conv_finish_add_rmsnorm_kernel, dim3(unsigned(B)), dim3(256), 0,
                           stream, sub_out, proj_out, base_kernel, residual_inout, norm_w,
                           norm_start_row, eps, norm_out));
 }
@@ -1144,7 +1210,7 @@ void dflash_qk_norm_rope(const __nv_bfloat16* qkv, const __nv_bfloat16* q_norm_w
                          const __nv_bfloat16* k_norm_w, const std::int32_t* frontier_dev,
                          std::int32_t B, float eps, __nv_bfloat16* q_out, __nv_bfloat16* k_out,
                          __nv_bfloat16* v_out, cudaStream_t stream) {
-    CUDA_CHECK(pdl_launch(dflash_qk_norm_rope_kernel,
+    CUDA_CHECK(df_launch(dflash_qk_norm_rope_kernel,
                           dim3(unsigned(B), kDflashQHeads + 2 * kDflashKvHeads), dim3(64), 0,
                           stream, qkv, q_norm_w, k_norm_w, frontier_dev, eps, q_out, k_out,
                           v_out));
@@ -1159,10 +1225,16 @@ void dflash_swa_attention(const __nv_bfloat16* q, const __nv_bfloat16* k_block,
     if ((ring_cap & (ring_cap - 1)) != 0) {
         throw std::invalid_argument("dflash_swa_attention: ring_cap must be power of 2");
     }
-    CUDA_CHECK(pdl_launch(dflash_swa_split_kernel, dim3(kDflashAttnSplits, kDflashKvHeads, 4),
-                          dim3(256), 0, stream, q, k_block, v_block, k_ring, v_ring, frontier_dev,
-                          B, sliding_window, ring_cap - 1, is_causal, split_ws));
-    CUDA_CHECK(pdl_launch(dflash_swa_merge_kernel, dim3(kDflashQHeads, unsigned(B)), dim3(32), 0,
+    // PICKLE_DFLASH_SWA_ILP=0: the one-key-at-a-time loop (A/B switch; same arithmetic).
+    static const bool tile_ilp = [] {
+        const char* v = std::getenv("PICKLE_DFLASH_SWA_ILP");
+        return !(v && v[0] == '0');
+    }();
+    CUDA_CHECK(df_launch(tile_ilp ? dflash_swa_split_kernel<true> : dflash_swa_split_kernel<false>,
+                         dim3(kDflashAttnSplits, kDflashKvHeads, 4), dim3(256), 0, stream, q,
+                         k_block, v_block, k_ring, v_ring, frontier_dev, B, sliding_window,
+                         ring_cap - 1, is_causal, split_ws));
+    CUDA_CHECK(df_launch(dflash_swa_merge_kernel, dim3(kDflashQHeads, unsigned(B)), dim3(32), 0,
                           stream, split_ws, attn_out));
 }
 
