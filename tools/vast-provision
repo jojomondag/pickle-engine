@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# vast-provision — make a rented GPU machine (Vast.ai, Ubuntu 22.04 image) able to build PickleEngine, in ONE step.
+#
+#   tools/vast-provision <port> [host=ssh2.vast.ai] [--configure-only]
+#
+# Why this exists: on 2026-12-06 the first rented 5090 took 40 minutes to prepare, one failed build per missing
+# piece. What the build needs, and nothing else:
+#   - nvcc 13.4 or newer (12.8 and 13.0 reject the NVFP4 cvt instructions in ptxas)   cuda-nvcc-13-5
+#   - the CUDA runtime headers and libcudart                                          cuda-cudart-dev-13-5
+#   - cublasLt with its dev symlink (CUDA::cublasLt)                                  libcublas-dev-13-5
+#   - nvtx3/nvToolsExt.h                                                              cuda-nvtx-13-5
+#   - cmake 3.28+ (apt gives 3.22) and ninja
+# The full cuda-toolkit meta package also works but is several GB more; these four are enough.
+#
+# It copies the repo (without build/ and results/), installs the above, and builds in the BACKGROUND on the
+# machine, so the caller is not held: it returns in about a minute and prints how to follow the build.
+# Safe to run again: every step is skipped when already done.
+set -euo pipefail
+port=${1:?usage: tools/vast-provision <port> [host] [--configure-only]}
+host=ssh2.vast.ai; only_configure=0
+for a in "${@:2}"; do
+  if [[ $a == --configure-only ]]; then only_configure=1; else host=$a; fi
+done
+repo=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+ssh_opts=(-p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20)
+remote="root@$host"
+
+echo "== copy the repo"
+rsync -az --exclude build/ --exclude results/ --exclude .ralph/ \
+  -e "ssh ${ssh_opts[*]}" "$repo/" "$remote:pickle-engine/"
+
+echo "== toolchain (skips what is there)"
+ssh "${ssh_opts[@]}" "$remote" 'bash -s' <<'REMOTE'
+set -e
+export DEBIAN_FRONTEND=noninteractive
+need=()
+for p in cuda-nvcc-13-5 cuda-cudart-dev-13-5 libcublas-dev-13-5 cuda-nvtx-13-5 ninja-build; do
+  dpkg -s "$p" >/dev/null 2>&1 || need+=("$p")
+done
+if (( ${#need[@]} )); then
+  apt-get update -qq
+  apt-get install -y -qq "${need[@]}" 2>&1 | tail -2
+fi
+if [[ ! -x /opt/cmake/bin/cmake ]]; then
+  mkdir -p /opt/cmake
+  curl -sL https://github.com/Kitware/CMake/releases/download/v3.28.6/cmake-3.28.6-linux-x86_64.tar.gz \
+    | tar xz --strip-components=1 -C /opt/cmake
+fi
+cat > /etc/profile.d/pickle-build.sh <<'ENV'
+export PATH=/usr/local/cuda-13.5/bin:/opt/cmake/bin:$PATH
+ENV
+. /etc/profile.d/pickle-build.sh
+echo "nvcc: $(nvcc --version | tail -2 | head -1)"
+echo "cmake: $(cmake --version | head -1), ninja $(ninja --version)"
+for f in /usr/local/cuda-13.5/lib64/libcublasLt.so /usr/local/cuda-13.5/include/nvtx3/nvToolsExt.h; do
+  [[ -e $f ]] && echo "ok $f" || { echo "MISSING $f"; exit 1; }
+done
+REMOTE
+
+if (( only_configure )); then
+  echo "== configure only (scratch build dir, removed afterwards)"
+  ssh "${ssh_opts[@]}" "$remote" '. /etc/profile.d/pickle-build.sh; cd ~/pickle-engine && d=$(mktemp -d) &&
+    cmake -S . -B "$d" -G Ninja -DCMAKE_BUILD_TYPE=Release 2>&1 | tail -2; rm -rf "$d"'
+  exit 0
+fi
+
+echo "== build in the background on the machine"
+ssh "${ssh_opts[@]}" "$remote" '. /etc/profile.d/pickle-build.sh; cd ~/pickle-engine &&
+  nohup bash -c "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -j\$(nproc) && echo BUILD-OK || echo BUILD-FAILED" \
+    > ~/pickle-build.log 2>&1 < /dev/null & echo "build pid $!"'
+cat <<EOF
+started. Go on with other work; follow it with:
+  ssh -p $port root@$host 'tail -n 3 ~/pickle-build.log'      # ends in BUILD-OK or BUILD-FAILED
+  ssh -p $port root@$host 'grep -m5 -B2 -A8 "error\|FAILED" ~/pickle-build.log'
+EOF
