@@ -87,3 +87,13 @@ tier (second track b), acceptance/draft quality, or accepting the noise.
   (median of last runs vs first runs), counted only if >5% and same sign as aidator.
 - If `real` did not move beyond noise on aidator, the night did NOT boost performance, whatever the
   greedy rows say.
+
+### Post-noon queue status (2026-12-06 ~12:30)
+
+Lever 1 (A8 prefill + snapshot 16384): **ADOPTED** — prefill +30.3% (26035).
+Lever 2 (INT8-TC screened lm_head): **ADOPTED** — greedy + sampled, QA kept.
+Lever 3 (gdn fuse): **ADOPTED**; its inline half **REJECTED** via
+`PICKLE_GDN_INLINE=0` default (lost on both machines, see PROGRESS.md).
+Lever 6 (hi+lo drop): adopted (prefill-only, rides with A8).
+Lever 4 (parallel selector + splice): still open — batch 2, test on top of
+iter13's conf controller. Lever 5 (MinBlocks shapes): still open — retest.

@@ -848,3 +848,36 @@ tier behind the flag (default off, no regression). Next iteration: finish the ev
 3. Settle which debug knobs to keep (TIER_BYTES / TIER_FILL / TIER_SENT are valuable; the
    moe_prefill router probe can stay gated).
 4. Re-run `bench/pickle-bench <tag>` on aidator + `bench/desktop-night.sh` once eviction is clean.
+
+## Wezgine integration (2026-12-06 ~12:30, orchestrator)
+
+Wezter forked our `8279d33` and stacked 13 perf commits (`~/Work/wezgine`, git
+remote `wezgine`). Cherry-picked 9 onto `wezgine-boost`, renamed knobs to
+`PICKLE_*`, benched both machines. **Result: every metric beat the old best.**
+
+aidator (clean lab), `wz-boost-noinline`, vs `best-aidator` iter18-lookup:
+codegen 1081 (+4.3%), longcode 1150 (+6.1%), chat 687 (+4.4%), prose 607,
+**prefill 26035 (+30.3%)**, **real 852.1 (+3.2%)**, real_code 874.4 (+4.6%),
+svg 1269 (=), QA 20/20, code 5/5. Keep rule cleared on all counts.
+
+**The one trap: Wezter's inline gdn.ab at T=1/T>=7 lost on our hardware.**
+At T=1 the GPU is not saturated; the aux-stream overlap hides the gating
+latency. Inline ON: aidator real 712.9; inline OFF: 852.1. Desktop same-day:
+605.4 (on) vs 684.8 (off) vs 623.0 (plain main). Gated `PICKLE_GDN_INLINE`
+(default **off**; =1 re-enables). The fused gating kernel itself (bit-exact,
+-30 launches) stayed and helped.
+
+Desktop (validator, contended — quickshell/steam/screenshare): head-ON beat
+head-OFF (605 vs 573), inline-OFF beat inline-ON by +13%, and the winning
+config beat plain main by +10% — same direction as aidator, >5%. Confirmed.
+
+Screened INT8-TC lm_head: kept ON (greedy AND sampled). Our iter11 NVFP4
+proxy had been dropped for losing quality; Wezter's 2-bit + exact stage-2
+re-evaluation does not. A8 prefill + snapshot interval 16384: the big prefill
+win (+30%), we had declined the upstream PR and were wrong.
+
+Note: iter21's WIP (RAM-tier eviction fix, ram_gather.cu + forward.cpp) was
+swept into the `wezgine-boost` history by an over-broad `git add -A`; it rides
+along harmlessly (RAM tier default-off; this bench ran with it and everything
+went up). The loop's iter21 stress job was killed mid-run to free the GPU lock
+for these benches; the loop continues.

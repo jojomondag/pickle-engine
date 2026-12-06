@@ -1,15 +1,15 @@
 {
  "qa": 20,
  "code": 5,
- "svg": 1268,
- "codegen": 1036,
- "longcode": 1084,
- "chat": 658,
- "prose": 602,
- "prefill": 19981,
- "real": 825.3,
- "real_chat": 706.6,
- "real_code": 836.0,
- "real_mixed": 982.9,
- "tag": "iter18-lookup"
+ "svg": 1269,
+ "codegen": 1081,
+ "longcode": 1150,
+ "chat": 687,
+ "prose": 607,
+ "prefill": 26035,
+ "real": 852.1,
+ "real_chat": 717.4,
+ "real_code": 874.4,
+ "real_mixed": 986.2,
+ "tag": "wezgine-boost-noinline"
 }

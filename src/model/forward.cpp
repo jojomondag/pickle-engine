@@ -182,8 +182,15 @@ void Forward::gdn(int32_t l, const StepIo& io, cudaStream_t s) {
     auto& prof        = PrefillProfiler::get();
     const bool prof_on = prof.on() && io.pass == Pass::Prefill;
     const bool fused_ab = T <= dims::kMaxStepTokens && io.pass != Pass::Prefill;
-    // At T=1 and T>=7, gdn_qkvz saturates SMs or aux event barriers cost more than overlap (-20us at T=8).
-    const cudaStream_t aux = (fused_ab && (T == 1 || T >= 7)) ? nullptr : fork_aux(io, s);
+    // Wezter inline'd gdn.ab at T=1 and T>=7 (aux barriers cost more than overlap, -20us at T=8 on
+    // his box). On ours it LOST: at T=1 the GPU is not saturated and the aux-stream overlap hides the
+    // gating latency. aidator real 712.9 (inline on) -> 852.1 (off, +3.2% over the old 825.3 best);
+    // desktop same-day 605.4 -> 684.8. Keep the fuse, drop the inline. PICKLE_GDN_INLINE=1 re-enables.
+    static const bool kGdnInline = [] {
+        const char* v = std::getenv("PICKLE_GDN_INLINE");
+        return v != nullptr && v[0] == '1';
+    }();
+    const cudaStream_t aux = (fused_ab && kGdnInline && (T == 1 || T >= 7)) ? nullptr : fork_aux(io, s);
     if (aux) {
         if (fused_ab) {
             k::gdn_ab_gating_decode(ws.mix, w.ab.data, w.A_log.data, w.dt_bias.data, ws.g, ws.beta, T, aux);
