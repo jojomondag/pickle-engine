@@ -1048,3 +1048,18 @@ best-aidator.json per-metric max folded (real 852.1->859.2, real_mixed 986.2->10
 stays default OFF (serial): on the desktop it collapses sampling acceptance; on aidator g125par
 (real 857.8) ~= gamma125c (859.2), so serial + gamma is the simpler keep.
 Loop paused; no bench running on aidator.
+
+### Iteration 23 (2026-12-06) — auto selector + wezgine levers 4+5 verified
+- **Auto selector** (4a21303): PICKLE_DFLASH_PARALLEL_SEL=auto → parallel 16-cand selector when greedy
+  (temperature<=0), Wezter's serial selector under sampling. Fixes 3005562's default-parallel bug
+  (svg 1275 vs 1205 greedy, but sampling acceptance collapsed 46%->15%). ctest 7/7.
+- **Aidator A/B** (auto-sel): qa 20, code 5, svg 1236, codegen 1134, longcode 1134, chat 685, prose 607,
+  prefill 26088, real 859.3, real_mixed 1029.9. Acceptance chat 0.457, code 0.555, mixed 0.629.
+  real FLAT vs best (859.2) — the auto-selector is neutral on aidator real, svg -2.6% (1236 vs 1269).
+- **Desktop A/B** (auto-sel-desk): svg 1098, codegen 841, chat 489, prose 438, prefill 21367, real 588.2.
+  Desktop is noisy (quickshell/GPU steal); real -15% vs best (695.6). svg -14% vs best (1275).
+- **Verdict**: auto-selector is a no-op on aidator (real flat), svg slightly down. The parallel selector
+  only wins greedy on desktop (svg 1275 vs 1205) but the desktop is noisy. Keep auto (it's correct),
+  but the SVG goal (1278) is not met — svg 1236/1269 < 1278 on aidator.
+- **Next**: lever 2 (shared-expert fusion into decode MoE, idle SMs) + lever 3 (SpecWidthPolicy/YieldTable).
+  Both specced by Fable, both in flight (deepseek agents).
