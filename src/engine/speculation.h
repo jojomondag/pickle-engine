@@ -81,6 +81,10 @@
 // kYieldPrior pseudo-observations, so an unmeasured cell is exactly the old behaviour and a
 // measured one takes over as it fills. The full-block margin (4%) is skipped once the winning
 // cell has kYieldTrust observations: there the measurement, not the model, decides.
+// Under sampling (PICKLE_YIELD_SAMPLED, default on; =0 = greedy-only) the same table steers the
+// sampled rounds too: there is no per-round confidence (the drafter's probability is not the
+// sampled acceptance), so the bucket is the running pooled acceptance `pooled_`. A cell overrides
+// the model only where it has observations, so an unmeasured sampling round is the old behaviour.
 
 #include <array>
 #include <cstddef>
@@ -221,6 +225,7 @@ class SpeculationController {
   double yield_tokens_per_ms(SpecSource source, int bucket, int width) const;
   uint64_t yield_samples(SpecSource source, int bucket, int width) const;
   int confidence_bucket() const { return bucket_; }
+  bool yield_sampled() const { return yield_sampled_; }
   bool yield_enabled() const { return yield_enabled_; }
 
   SpeculationMode mode() const { return mode_; }
@@ -277,6 +282,7 @@ class SpeculationController {
   std::array<double, 2 * kYieldBuckets * kMaxWidth> yield_{};
   std::array<uint32_t, 2 * kYieldBuckets * kMaxWidth> yield_n_{};
   bool yield_enabled_ = true;
+  bool yield_sampled_ = true;  // PICKLE_YIELD_SAMPLED=0: the yield table steers greedy rounds only
   int bucket_ = kYieldBuckets - 1;
   SpecSource pending_source_ = SpecSource::None;
   int pending_width_ = 0;

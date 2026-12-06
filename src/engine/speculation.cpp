@@ -72,6 +72,11 @@ SpeculationController::SpeculationController(SpeculationMode mode, int max_mtp, 
   if (const char* y = std::getenv("PICKLE_SPEC_YIELD"); y && *y) {
     yield_enabled_ = std::atoi(y) != 0;
   }
+  // Under sampling the same table steers the sampled rounds too, keyed by the running pooled
+  // acceptance (PICKLE_YIELD_SAMPLED=0 = greedy-only, the pre-iter24 behaviour).
+  if (const char* ys = std::getenv("PICKLE_YIELD_SAMPLED"); ys && *ys) {
+    yield_sampled_ = std::atoi(ys) != 0;
+  }
   // Wezgine's calibrated confidence scaling (PICKLE_CONF_GAMMA, default 1.25 = wezgine 2333144;
   // 0 = off = the linear iter13 behaviour). Aidator A/B (iter22): gamma 1.25 real 859.2 vs 837.9
   // linear, real_mixed 1028.7 vs 986.2, acceptance chat 0.444 -> 0.457. Desktop confirms (790.1 vs
@@ -212,18 +217,19 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
   };
   // Yield table (PICKLE_SPEC_YIELD): the same value, blended toward the measured tokens per step
   // millisecond of this (source, bucket, width) cell. An unmeasured cell is exactly `value`.
-  if (yield_enabled_ && greedy) {
+  if (yield_enabled_ && (greedy || yield_sampled_)) {
     double mean = p;
     if (kmtp > 0) {
       mean = 0.0;
       for (int i = 0; i < kmtp; ++i) mean += round_a[size_t(i)];
       mean /= double(kmtp);
     }
+    if (!greedy) mean = pooled_;  // no per-round confidence under sampling: the running acceptance
     bucket_ = bucket_of(mean);
   }
   const auto throughput = [&](SpecSource source, int k) {
     const double model = value(source, k);
-    if (!yield_enabled_ || !greedy || bucket_ < kYieldMinBucket ||
+    if (!yield_enabled_ || !(greedy || yield_sampled_) || bucket_ < kYieldMinBucket ||
         source == SpecSource::None || k <= 0) return model;
     const std::size_t cell = yield_cell(source, bucket_, 1 + k);
     if (cell >= yield_.size()) return model;
@@ -233,7 +239,7 @@ SpecDecision SpeculationController::decide(int mtp_drafts_available, int lookup_
     return (n * measured + kYieldPrior * model) / (n + kYieldPrior);
   };
   const auto yield_trusted = [&](SpecSource source, int k) {
-    if (!yield_enabled_ || !greedy || bucket_ < kYieldMinBucket ||
+    if (!yield_enabled_ || !(greedy || yield_sampled_) || bucket_ < kYieldMinBucket ||
         source == SpecSource::None || k <= 0) return false;
     const std::size_t cell = yield_cell(source, bucket_, 1 + k);
     return cell < yield_n_.size() && double(yield_n_[cell]) >= kYieldTrust;

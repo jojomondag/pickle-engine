@@ -64,6 +64,7 @@ SPEED["longcode"] = (LONG_PREFIX + SPEED["codegen"][0], 1200)
 REAL_TEMP = float(os.environ.get("PICKLE_REAL_TEMP", "0.7"))
 REAL_TOP_P = float(os.environ.get("PICKLE_REAL_TOP_P", "0.95"))
 REAL_SEEDS = [1, 2, 3, 4]
+REAL_ONLY = os.environ.get("PICKLE_REAL_ONLY", "0") == "1"  # fast A/B: the real workloads only
 REAL = {
     "real_chat": ("Explain, step by step and thinking it through carefully, why the sky is blue and why "
                   "sunsets are red, then say what would change if there were no atmosphere at all.", 1500),
@@ -179,32 +180,53 @@ def bench(label, stem):
         if shutil.which("lact"):   # memory overclock profile, only on the main desktop
             subprocess.run(["lact", "cli", "profile", "set", PROFILE], capture_output=True)
         time.sleep(2)
-        with ThreadPoolExecutor(1) as ex:
+        if REAL_ONLY:
+            # Fast A/B (the real keep criterion): skip QA, code, greedy and prefill.
+            real_vals = {}
+            for k, (prompt, mt) in REAL.items():
+                runs = [real_stream_speed(prompt, mt, seed) for seed in REAL_SEEDS]
+                real_vals[k] = statistics.median(r["decode"] for r in runs)
+                res[k] = round(real_vals[k], 1)
+                res[k + "_reasoning"] = sum(r["reasoning"] for r in runs) // len(runs)
+                dn = sum(r["draft_n"] for r in runs)
+                da = sum(r["draft_acc"] for r in runs)
+                res[k + "_accept"] = round(da / dn, 3) if dn else 0.0
+            pos = [real_vals[k] for k in REAL if real_vals[k] > 0]
+            res["real"] = round(math.exp(sum(math.log(v) for v in pos) / len(pos)), 1) if pos else 0
+            res["mem_clock"] = subprocess.run(["nvidia-smi", "--query-gpu=clocks.mem", "--format=csv,noheader"],
+                                              capture_output=True, text=True).stdout.strip()
+            res["profile_after"] = (subprocess.run(["lact", "cli", "profile", "get"], capture_output=True, text=True).stdout.strip()
+                                    if shutil.which("lact") else "none")
+            pf = stream_speed("Summarize this text in one sentence:\n\n" + FILLER, 30)
+            res["prefill"] = round(pf["prompt_tokens"] / pf["ttft"]) if pf["ttft"] else 0
+            res["prefill_tokens"] = pf["prompt_tokens"]
+        else:
+          with ThreadPoolExecutor(1) as ex:
             qa = list(ex.map(lambda x: bool(re.search(x[1], ask(x[0]), re.I)), QA))
             code = list(ex.map(lambda x: run_code(ask(x[0], 800), x[1]), CODE))
-        res["qa"] = sum(qa); res["code"] = sum(code)
-        for k, (prompt, mt) in SPEED.items():
-            runs = [stream_speed(prompt, mt) for _ in range(3)]
-            res[k] = round(statistics.median(r["decode"] for r in runs))
-        # Real-settings decode (sampling + thinking): the keep criterion. 4 seeds, median per workload.
-        real_vals = {}
-        for k, (prompt, mt) in REAL.items():
-            runs = [real_stream_speed(prompt, mt, seed) for seed in REAL_SEEDS]
-            real_vals[k] = statistics.median(r["decode"] for r in runs)
-            res[k] = round(real_vals[k], 1)
-            res[k + "_reasoning"] = sum(r["reasoning"] for r in runs) // len(runs)
-            dn = sum(r["draft_n"] for r in runs)
-            da = sum(r["draft_acc"] for r in runs)
-            res[k + "_accept"] = round(da / dn, 3) if dn else 0.0
-        pos = [real_vals[k] for k in REAL if real_vals[k] > 0]
-        res["real"] = round(math.exp(sum(math.log(v) for v in pos) / len(pos)), 1) if pos else 0
-        res["mem_clock"] = subprocess.run(["nvidia-smi", "--query-gpu=clocks.mem", "--format=csv,noheader"],
-                                          capture_output=True, text=True).stdout.strip()
-        res["profile_after"] = (subprocess.run(["lact", "cli", "profile", "get"], capture_output=True, text=True).stdout.strip()
-                                if shutil.which("lact") else "none")
-        pf = stream_speed("Summarize this text in one sentence:\n\n" + FILLER, 30)
-        res["prefill"] = round(pf["prompt_tokens"] / pf["ttft"]) if pf["ttft"] else 0
-        res["prefill_tokens"] = pf["prompt_tokens"]
+          res["qa"] = sum(qa); res["code"] = sum(code)
+          for k, (prompt, mt) in SPEED.items():
+              runs = [stream_speed(prompt, mt) for _ in range(3)]
+              res[k] = round(statistics.median(r["decode"] for r in runs))
+          # Real-settings decode (sampling + thinking): the keep criterion. 4 seeds, median per workload.
+          real_vals = {}
+          for k, (prompt, mt) in REAL.items():
+              runs = [real_stream_speed(prompt, mt, seed) for seed in REAL_SEEDS]
+              real_vals[k] = statistics.median(r["decode"] for r in runs)
+              res[k] = round(real_vals[k], 1)
+              res[k + "_reasoning"] = sum(r["reasoning"] for r in runs) // len(runs)
+              dn = sum(r["draft_n"] for r in runs)
+              da = sum(r["draft_acc"] for r in runs)
+              res[k + "_accept"] = round(da / dn, 3) if dn else 0.0
+          pos = [real_vals[k] for k in REAL if real_vals[k] > 0]
+          res["real"] = round(math.exp(sum(math.log(v) for v in pos) / len(pos)), 1) if pos else 0
+          res["mem_clock"] = subprocess.run(["nvidia-smi", "--query-gpu=clocks.mem", "--format=csv,noheader"],
+                                            capture_output=True, text=True).stdout.strip()
+          res["profile_after"] = (subprocess.run(["lact", "cli", "profile", "get"], capture_output=True, text=True).stdout.strip()
+                                  if shutil.which("lact") else "none")
+          pf = stream_speed("Summarize this text in one sentence:\n\n" + FILLER, 30)
+          res["prefill"] = round(pf["prompt_tokens"] / pf["ttft"]) if pf["ttft"] else 0
+          res["prefill_tokens"] = pf["prompt_tokens"]
     finally:
         os.killpg(p.pid, signal.SIGTERM)
         p.wait(timeout=60)

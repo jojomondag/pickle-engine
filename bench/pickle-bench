@@ -27,6 +27,11 @@ had_ff=0; curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null && had_ff=1
 exec 9>"$HOME/.pickle-gpu.lock"; flock 9   # one GPU job at a time on this machine
 [[ -d build ]] || cmake --preset release -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc > results/build-$tag.log 2>&1
 if ! cmake --build build -j 16 >> results/build-$tag.log 2>&1; then echo "BUILD FAILED, last lines:"; grep -E "error|Error" results/build-$tag.log | head -n 20; exit 1; fi
+if [[ -z ${PICKLE_SKIP_CTEST:-} ]]; then
+  if ! (cd build && ctest --output-on-failure) >> results/build-$tag.log 2>&1; then
+    echo "TESTS FAILED, last lines:"; grep -E "FAIL|Error" results/build-$tag.log | head -n 10; exit 1
+  fi
+fi
 python3 bench/bench.py "$PWD/build/apps/qwengine-serve" "$tag" 2>&1 | grep -E "QA|ERROR|Traceback|Error" ; rc=${PIPESTATUS[0]}
 # record the canonical state identity with the result (RSInfer-style, docs/LIVING-ARCHITECTURE.md §7)
 if [[ -x tools/pickle-identity ]]; then
@@ -43,19 +48,31 @@ PY
 fi
 # give the GPU back before the caller's next model request
 [[ $had_ff == 1 ]] && { "$HOME/.local/bin/basalt-serve" start >/dev/null 2>&1; for _ in $(seq 60); do curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null && break; sleep 1; done; }
-# each machine compares with its own best: aidator has no LACT memory overclock, so its numbers run lower
+# Update the machine's best file to the PER-METRIC MAX of this run and the old best (a run that
+# beats the best on one metric keeps that metric's number; tags merge).
 best_file=results/best.json; [[ $(hostname) != jojomondag ]] && best_file=results/best-$(hostname).json
 python3 - "$tag" "$best_file" <<'PY'
 import json, os, sys
 tag = sys.argv[1]; f = f"results/bench-{tag}.json"; best_file = sys.argv[2]
-if not os.path.exists(f): print("no result file"); sys.exit(1)
+if not os.path.exists(f):
+    print("no result file"); sys.exit(1)
 r = json.load(open(f)).get("pickle", {})
-keys = ["qa", "code", "svg", "codegen", "chat", "prose", "prefill", "real", "real_chat", "real_code", "real_mixed"]
+keys = ["qa", "code", "svg", "codegen", "chat", "prose", "prefill", "real",
+        "real_chat", "real_code", "real_mixed"]
 best = json.load(open(best_file)) if os.path.exists(best_file) else {}
-print(f"machine best: {best_file}")
-print("metric   this    best   target(best engine)")
+old = {k: best.get(k) for k in keys}
+merged = dict(best)
+for k in keys:
+    if isinstance(r.get(k), (int, float)) and (k not in best or r[k] > best[k]):
+        merged[k] = r[k]
+merged["tag"] = (merged.get("tag", "") + " + " if best else "") + tag
+json.dump(merged, open(best_file, "w"), indent=1)
+print("metric   this    best(merged)   target(best engine)")
 target = {"svg": 1278, "codegen": 1034, "chat": 501, "prose": 413, "prefill": 17447}
 for k in keys:
-    print(f"{k:8s} {r.get(k, '-')!s:7s} {best.get(k, '-')!s:7s} {target.get(k, '')}")
+    print(f"{k:8s} {r.get(k, '-')!s:7s} {merged.get(k, '-')!s:7s} {target.get(k, '')}")
+for k in keys:
+    if isinstance(r.get(k), (int, float)) and isinstance(old.get(k), (int, float)) and r[k] != old[k]:
+        print(f"best {k}: {old[k]} -> {r[k]} (tag {tag})")
 PY
 exit $rc

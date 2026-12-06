@@ -174,10 +174,16 @@ void test_spec_yield() {
     unsetenv("PICKLE_SPEC_YIELD");
     engine::SpeculationController on(engine::SpeculationMode::Auto, 7, 7);
     require(on.yield_enabled(), "the yield table is on by default");
+    require(on.yield_sampled(), "the yield table steers sampling too by default");
     setenv("PICKLE_SPEC_YIELD", "0", 1);
     engine::SpeculationController off(engine::SpeculationMode::Auto, 7, 7);
     require(!off.yield_enabled(), "PICKLE_SPEC_YIELD=0 disables the yield table");
     unsetenv("PICKLE_SPEC_YIELD");
+    setenv("PICKLE_YIELD_SAMPLED", "0", 1);
+    engine::SpeculationController gs(engine::SpeculationMode::Auto, 7, 7);
+    require(gs.yield_enabled() && !gs.yield_sampled(),
+            "PICKLE_YIELD_SAMPLED=0 keeps the table greedy-only");
+    unsetenv("PICKLE_YIELD_SAMPLED");
 
     engine::SpeculationController ctrl(engine::SpeculationMode::Auto, 7, 7);
     const auto shape = [](int width) {
