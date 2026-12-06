@@ -817,7 +817,7 @@ void Engine::Impl::process(RequestState& rq) {
             ++local_.decode_steps;
             local_.committed_decode_tokens += static_cast<std::uint64_t>(r.count);
             timed = {width, r.seconds};
-            if (spec_stats && width <= model::kStepMaxTokens) {
+            if (width <= model::kStepMaxTokens) {
                 WidthStats& ws = width_stats[std::size_t(width)];
                 ++ws.rounds;
                 ws.seconds += r.seconds;
