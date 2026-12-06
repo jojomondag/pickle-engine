@@ -1,0 +1,194 @@
+{
+ "ctx": 262144,
+ "target_tokens": 150000,
+ "chars": 688246,
+ "probe": {},
+ "results": [
+  {
+   "tier": "ON",
+   "ctx": 262144,
+   "facts": [
+    {
+     "label": "fact 1",
+     "hit": true,
+     "answer": "Mimsy",
+     "ttft": 6.82130241394043,
+     "decode_tps": 206.4752922890047,
+     "prompt_tokens": 150055,
+     "cache_n": 0,
+     "completion_tokens": 4
+    },
+    {
+     "label": "fact 2",
+     "hit": true,
+     "answer": "7381",
+     "ttft": 0.4793736934661865,
+     "decode_tps": 151.7925915743454,
+     "prompt_tokens": 150054,
+     "cache_n": 147456,
+     "completion_tokens": 5
+    },
+    {
+     "label": "fact 3",
+     "hit": true,
+     "answer": "**3**\n\nFact 3 was: the harbour bell rings exactly 41 times at dawn.",
+     "ttft": 0.5524234771728516,
+     "decode_tps": 314.37373444030425,
+     "prompt_tokens": 150053,
+     "cache_n": 147456,
+     "completion_tokens": 22
+    },
+    {
+     "label": "fact 4",
+     "hit": true,
+     "answer": "Fact 4: **the keeper's daughter is named Vanora Trelawney.**\n\nSo the name is **Vanora Trelawney**.",
+     "ttft": 0.6206581592559814,
+     "decode_tps": 311.49879299084887,
+     "prompt_tokens": 150053,
+     "cache_n": 147456,
+     "completion_tokens": 32
+    },
+    {
+     "label": "fact 5",
+     "hit": true,
+     "answer": "Kestrel-November-49",
+     "ttft": 0.6582787036895752,
+     "decode_tps": 210.44257687309502,
+     "prompt_tokens": 150054,
+     "cache_n": 147456,
+     "completion_tokens": 9
+    },
+    {
+     "label": "mid",
+     "hit": true,
+     "answer": "**5562**",
+     "ttft": 0.6241288185119629,
+     "decode_tps": 187.95270927252074,
+     "prompt_tokens": 150057,
+     "cache_n": 147456,
+     "completion_tokens": 7
+    },
+    {
+     "label": "tail",
+     "hit": false,
+     "answer": "**Fact M** \u2014 the spare lens crate is stored in cellar bay **5562**.",
+     "ttft": 0.6208832263946533,
+     "decode_tps": 241.6382827024996,
+     "prompt_tokens": 150058,
+     "cache_n": 147456,
+     "completion_tokens": 21
+    }
+   ],
+   "error": null,
+   "ratio": 0.21781818181818183,
+   "probes": [
+    [
+     4405,
+     983
+    ],
+    [
+     48405,
+     10567
+    ]
+   ],
+   "chars": 688246,
+   "prompt_tokens": 150058,
+   "early_hits": 5,
+   "mid_hit": true,
+   "tail_hit": false,
+   "ttft": 6.82130241394043,
+   "ttft_warm": 0.5926243464152018,
+   "decode_tps": 232.02485430608837,
+   "log_path": "/home/jojomondag/Work/pickle-engine-w1/bench/../results/longqa-on-ctx262144.log",
+   "prefill_tps": 22181.07908351811,
+   "prefill_s": 6.765
+  },
+  {
+   "tier": "OFF",
+   "ctx": 262144,
+   "facts": [
+    {
+     "label": "fact 1",
+     "hit": true,
+     "answer": "Mimsy",
+     "ttft": 6.553492307662964,
+     "decode_tps": 342.51842149700417,
+     "prompt_tokens": 150055,
+     "cache_n": 0,
+     "completion_tokens": 4
+    },
+    {
+     "label": "fact 2",
+     "hit": true,
+     "answer": "7381",
+     "ttft": 0.4837956428527832,
+     "decode_tps": 194.93506459582727,
+     "prompt_tokens": 150054,
+     "cache_n": 147456,
+     "completion_tokens": 5
+    },
+    {
+     "label": "fact 3",
+     "hit": true,
+     "answer": "41",
+     "ttft": 0.4916393756866455,
+     "decode_tps": 144.1312493748307,
+     "prompt_tokens": 150053,
+     "cache_n": 147456,
+     "completion_tokens": 3
+    },
+    {
+     "label": "fact 4",
+     "hit": true,
+     "answer": "Vanora Trelawney",
+     "ttft": 0.4894986152648926,
+     "decode_tps": 218.93680783128204,
+     "prompt_tokens": 150053,
+     "cache_n": 147456,
+     "completion_tokens": 7
+    },
+    {
+     "label": "fact 5",
+     "hit": true,
+     "answer": "Kestrel-November-49",
+     "ttft": 0.5337798595428467,
+     "decode_tps": 266.06647588123656,
+     "prompt_tokens": 150054,
+     "cache_n": 147456,
+     "completion_tokens": 9
+    },
+    {
+     "label": "mid",
+     "hit": true,
+     "answer": "5562",
+     "ttft": 0.5954177379608154,
+     "decode_tps": 172.024004504827,
+     "prompt_tokens": 150057,
+     "cache_n": 147456,
+     "completion_tokens": 5
+    },
+    {
+     "label": "tail",
+     "hit": true,
+     "answer": "90210",
+     "ttft": 0.5767951011657715,
+     "decode_tps": 218.9449488104885,
+     "prompt_tokens": 150058,
+     "cache_n": 147456,
+     "completion_tokens": 6
+    }
+   ],
+   "error": null,
+   "prompt_tokens": 150058,
+   "early_hits": 5,
+   "mid_hit": true,
+   "tail_hit": true,
+   "ttft": 6.553492307662964,
+   "ttft_warm": 0.5284877220789591,
+   "decode_tps": 222.50813892792803,
+   "log_path": "/home/jojomondag/Work/pickle-engine-w1/bench/../results/longqa-off-ctx262144.log",
+   "prefill_tps": 22968.773917036582,
+   "prefill_s": 6.533
+  }
+ ]
+}
