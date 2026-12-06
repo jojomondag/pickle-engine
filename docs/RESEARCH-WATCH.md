@@ -34,7 +34,7 @@ what is slow). The research watch finds what *could* be fast.
 | Vision encoder (Qwen4-VL) + 3D mRoPE | our own | **implemented** | vision merge |
 | Per-round draft confidence → verify width | our own (iter13) | **implemented** | the live decode win (+8%) |
 | Parallel 16-cand DFlash2 selector + splice thresholds | wezgine lever 4 | **pending** | stack on iter13's conf controller |
-| MinBlocksPerSm=8 block shapes | wezgine lever 5 | **pending** | retest vs iter9 |
+| MinBlocksPerSm=8 block shapes | wezgine lever 5 | **rejected (no effect)** | iter28: identical SASS with MinBlocks 8 vs 4 on gr_up C5..C8 (registers 69-80 < both caps); nothing to A/B |
 | Online draft-length distillation (learn from served tokens) | SEIS / TIDE | **pending** | fast loop, idle GPU time |
 | Learned KV eviction (vs the RAM tier's LRU) | KV-cache lit / SparseEngine | **pending** | measure nuniq first |
 | Hardware-aware spec config search (draft length × precision × strategy) | SpecSearch 2611.22296 | **pending** | cost model over our width set; it names RTX 5090 + DFlash |
@@ -77,7 +77,7 @@ Order matters; the loop works it top-down, but a benchmark finding outranks the 
 
 1. ~~Parallel 16-cand selector~~ — **settled iter22/23** (auto: parallel when greedy, serial under sampling; gamma 1.25 kept). Was: (wezgine lever 4) — highest
    expected value: stacks on the iter13 confidence controller, targets SVG/codegen acceptance.
-2. **MinBlocksPerSm=8 shapes** (wezgine lever 5) — retest vs iter9's step-time cliff fix.
+2. ~~MinBlocksPerSm=8 shapes~~ — **closed iter28**: null test, the compiler emits identical kernel code for 8 vs 4.
 3. ~~YieldTable / SpecWidthPolicy (SEIS spec policy)~~ — **implemented**: the controller's
    `YieldTable` (`PICKLE_SPEC_YIELD`, default on) picks the width by measured tokens per step
    millisecond per (source, observed-acceptance bucket, width), blended toward the model.

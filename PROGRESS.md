@@ -1311,3 +1311,19 @@ Plan (3 Opus workers, each in its own worktree):
   ready for the paired A/B.
 Queue item 1 (parallel 16-cand selector) is already settled by iter22/23 (auto selector, parallel only when
 greedy); marked in RESEARCH-WATCH.md.
+
+(23:00, from the supervising session: the user killed the stalled longqa job AND its server on aidator. aidator's
+GPU and lock are FREE now: use it at once, alongside the desktop. The user gave the loop both machines until 08:00
+and wants neither GPU idle; RALPH.md is updated (Opus workers without a call limit, several levers in parallel).)
+
+### Iteration 28, W3 result: MinBlocksPerSm=8 (queue item 2) CLOSED as a null test — no GPU run needed
+- Only `src/kernels/linear/fp8/shapes/n8192_k256.cu` (gr_up [8192,256], schedules C5..C8, decode verify T=5..8)
+  carries the lever-5 value (8; before e4da8f0 T=5..8 ran C8 at 4). f6f93e3's shapes use 4 like their neighbours.
+- Built both (branch iter28-minblocks, 4a7a0a9, switch `-DPICKLE_MINBLOCKS_LEGACY=ON`). The SASS of
+  n8192_k256.cu.o is IDENTICAL in both (verified by the orchestrator too: same sha256 of the address-stripped
+  `cuobjdump -sass`, 39369 lines). Registers 69-80 per kernel, under both launch-bound caps (128 / 255), so
+  MinBlocksPerSm changes neither the code nor the runtime occupancy. The "T=5 -51 us" of e4da8f0 comes from the
+  new C5/C6/C7 schedules, not from MinBlocks.
+- Verdict: nothing to measure; branch not merged (a switch with no effect). Rung r0. Identity unchanged.
+- Side findings: f6f93e3's forward.cpp `w.k == 256` move is a no-op at the default A8 mode 2. The 16:40
+  garbage-build culprit is NOT e4da8f0/f6f93e3; it is among b218c2a, 05040c6/0164a34, 6a6a3a2, 4798053, e0a44e3.
