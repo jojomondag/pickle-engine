@@ -1,0 +1,10 @@
+[round-prof] mode 1, 12000 rounds (cumulative)
+[round-prof]  T  rounds   wall_us  gpu_us  pre_us  post_us  gap_us  acc/rnd  tok/rnd
+[round-prof]  1       4    2668.2  2662.8     0.9      0.1     1.0    0.000    1.000
+[round-prof]  2    3079    2856.7  2850.8     1.1      0.1     1.2    0.459    1.459
+[round-prof]  3    2144    3107.9  3101.7     1.4      0.1     1.2    0.968    1.968
+[round-prof]  4    2797    3346.3  3339.9     1.6      0.1     1.2    1.436    2.436
+[round-prof]  5     478    3681.3  3674.7     1.8      0.1     1.3    2.259    3.259
+[round-prof]  6     532    3941.7  3935.1     2.0      0.1     1.2    2.658    3.658
+[round-prof]  7     249    4186.3  4179.5     2.1      0.1     1.2    2.679    3.679
+[round-prof]  8    2717    4527.1  4520.1     2.2      0.1     1.3    3.959    4.959

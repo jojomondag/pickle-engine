@@ -1,0 +1,18 @@
+[round-prof] mode 2, 12000 rounds (cumulative)
+[round-prof]  T  rounds   wall_us  gpu_us  pre_us  post_us  gap_us  acc/rnd  tok/rnd
+[round-prof]  1       4    3035.6  3029.2     1.0      0.1     2.0    0.000    1.000
+[round-prof]    phases(us): in_copy=4.0 embed=4.4 layers=2369.8 mixer=9.4 head_accept=124.4 df_ctx=41.4 df_draft=471.3 join_bg=0.4 out_copy=3.7
+[round-prof]  2    3079    3280.7  3274.3     1.1      0.1     2.2    0.459    1.459
+[round-prof]    phases(us): in_copy=3.7 embed=5.6 layers=2608.2 mixer=9.3 head_accept=132.5 df_ctx=46.3 df_draft=464.3 join_bg=0.4 out_copy=3.7
+[round-prof]  3    2144    3559.2  3552.6     1.4      0.1     2.1    0.968    1.968
+[round-prof]    phases(us): in_copy=3.8 embed=5.6 layers=2876.1 mixer=9.4 head_accept=135.3 df_ctx=51.6 df_draft=466.3 join_bg=0.4 out_copy=3.7
+[round-prof]  4    2797    3812.9  3806.0     1.7      0.1     2.2    1.436    2.436
+[round-prof]    phases(us): in_copy=3.8 embed=5.7 layers=3123.7 mixer=9.4 head_accept=138.2 df_ctx=48.1 df_draft=472.7 join_bg=0.4 out_copy=3.7
+[round-prof]  5     477    4177.7  4170.8     1.8      0.1     2.4    2.256    3.256
+[round-prof]    phases(us): in_copy=3.8 embed=5.8 layers=3467.2 mixer=11.1 head_accept=141.2 df_ctx=62.5 df_draft=474.8 join_bg=0.4 out_copy=3.7
+[round-prof]  6     532    4462.7  4455.4     2.1      0.1     2.3    2.658    3.658
+[round-prof]    phases(us): in_copy=3.8 embed=5.7 layers=3748.4 mixer=11.3 head_accept=144.3 df_ctx=62.5 df_draft=475.0 join_bg=0.4 out_copy=3.7
+[round-prof]  7     250    4780.4  4773.1     2.3      0.1     2.2    2.684    3.684
+[round-prof]    phases(us): in_copy=3.8 embed=5.8 layers=4058.9 mixer=13.1 head_accept=146.6 df_ctx=63.0 df_draft=477.4 join_bg=0.4 out_copy=3.7
+[round-prof]  8    2717    5095.1  5087.7     2.4      0.1     2.3    3.959    4.959
+[round-prof]    phases(us): in_copy=3.8 embed=5.7 layers=4359.1 mixer=13.3 head_accept=149.7 df_ctx=63.0 df_draft=488.7 join_bg=0.4 out_copy=3.7

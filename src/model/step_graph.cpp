@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
@@ -38,6 +40,70 @@ DevLayout dev_layout() {
 }
 
 constexpr int32_t kDraftPositionOffset = 2;
+
+// ---- PICKLE_ROUND_PROF: decode-round time budget (off by default, zero cost when off) ----
+// 1 = graphed rounds (the real path): CUDA events around the graph launch + host timings.
+// 2 = the same round enqueued without a graph, with CUDA events at phase boundaries (the GPU
+//     stays ahead of the host at T>=2, so phase deltas ~ GPU time; check the sum against mode 1).
+// Prints cumulative per-width stats to stderr every PICKLE_ROUND_PROF_EVERY rounds (default 500).
+struct RoundProf {
+    int mode  = 0;
+    int every = 500;
+    static constexpr int kMaxMarks = 16;
+    cudaEvent_t ev_a = nullptr, ev_b = nullptr;
+    cudaEvent_t marks[kMaxMarks]{};
+    const char* names[kMaxMarks]{};
+    int nmarks    = 0;
+    bool marking  = false;
+    std::chrono::steady_clock::time_point prev_exit{};
+    bool have_prev = false;
+    struct Acc {
+        long n = 0;
+        double wall = 0, gpu = 0, pre = 0, post = 0, gap = 0, acc = 0, licensed = 0;
+        double phase[kMaxMarks]{};
+        const char* pname[kMaxMarks]{};
+        int nph = 0;
+    };
+    Acc acc[kStepMaxTokens + 1];
+    long total = 0;
+    RoundProf() {
+        const char* e = std::getenv("PICKLE_ROUND_PROF");
+        mode          = e ? std::atoi(e) : 0;
+        if (const char* v = std::getenv("PICKLE_ROUND_PROF_EVERY")) every = std::max(1, std::atoi(v));
+    }
+    void ensure_events() {
+        if (ev_a) return;
+        CUDA_CHECK(cudaEventCreate(&ev_a));
+        CUDA_CHECK(cudaEventCreate(&ev_b));
+        for (auto& m : marks) CUDA_CHECK(cudaEventCreate(&m));
+    }
+    void mark(cudaStream_t s, const char* name) {
+        if (!marking || nmarks >= kMaxMarks) return;
+        names[nmarks] = name;
+        CUDA_CHECK(cudaEventRecord(marks[nmarks++], s));
+    }
+    void report() {
+        std::fprintf(stderr, "[round-prof] mode %d, %ld rounds (cumulative)\n", mode, total);
+        std::fprintf(stderr, "[round-prof]  T  rounds   wall_us  gpu_us  pre_us  post_us  gap_us  acc/rnd  tok/rnd\n");
+        for (int t = 1; t <= kStepMaxTokens; ++t) {
+            const Acc& a = acc[t];
+            if (a.n == 0) continue;
+            std::fprintf(stderr, "[round-prof] %2d %7ld %9.1f %7.1f %7.1f %8.1f %7.1f %8.3f %8.3f\n", t, a.n,
+                         a.wall / a.n, a.gpu / a.n, a.pre / a.n, a.post / a.n, a.gap / a.n,
+                         a.acc / a.n, a.licensed / a.n);
+            if (a.nph > 0) {
+                std::fprintf(stderr, "[round-prof]    phases(us):");
+                for (int i = 0; i < a.nph; ++i)
+                    std::fprintf(stderr, " %s=%.1f", a.pname[i], a.phase[i] / a.n);
+                std::fprintf(stderr, "\n");
+            }
+        }
+    }
+};
+RoundProf& round_prof() {
+    static RoundProf p;
+    return p;
+}
 
 }  // namespace
 
@@ -219,9 +285,14 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
     io.tokens    = in_dev_->tokens;
     io.positions = in_dev_->positions;
     io.pass      = T == 1 ? Pass::Decode : Pass::Verify;
+    RoundProf& rp = round_prof();
+    rp.mark(s, "in_copy");
     fwd.embed(io, s);
+    rp.mark(s, "embed");
     for (int32_t l = 0; l < dims::kLayers; ++l) fwd.layer(l, io, s);
+    rp.mark(s, "layers");
     fwd.final_mixer(rt_.weights().mixer(), ws.X, T, ws.mix, s);
+    rp.mark(s, "mixer");
     static const bool kScreenLmHead = []() {
         const char* env = std::getenv("WEZGINE_SCREEN_LM_HEAD");
         return env == nullptr || env[0] != '0';
@@ -314,8 +385,10 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
                     bg ? kBackgroundFoldCtas : 0);
         k::ple_fold(st.ple_conv_state(), ws.c_record, &out_dev_->licensed_count, T, bg ? bg : s);
     }
+    rp.mark(s, "head_accept");
     if (dflash_) {
         fwd.dflash_context_materialize(T, &in_dev_->positions[0], &out_dev_->licensed_count, 0, s);
+        rp.mark(s, "df_ctx");
         if (draft) {
             fwd.dflash_draft_block(&out_dev_->anchor, &in_dev_->positions[0],
                                    &out_dev_->licensed_count, &in_dev_->seq, config_dev_,
@@ -325,8 +398,11 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
     } else if (draft && mtp_) {
         enqueue_mtp(T, ws.X, s, transition_done);
     }
+    rp.mark(s, "df_draft");
     fwd.join_background(s);
+    rp.mark(s, "join_bg");
     step_copy(out_mapped_, out_dev_, sizeof(StepOutDev), s);
+    rp.mark(s, "out_copy");
 }
 
 StepResult StepRunner::finish(double seconds, bool draft) {
@@ -396,6 +472,7 @@ StepResult StepRunner::first_token(int32_t length) {
 }
 
 StepResult StepRunner::step(int32_t anchor, std::span<const int32_t> drafts, bool mtp_drafts) {
+    const auto t_entry = std::chrono::steady_clock::now();
     const int32_t k = int32_t(drafts.size());
     const int32_t T = k + 1;
     if (T > dims::kMaxGraphWidth) throw std::invalid_argument("step: too many drafts");
@@ -433,25 +510,75 @@ StepResult StepRunner::step(int32_t anchor, std::span<const int32_t> drafts, boo
         CUDA_CHECK(cudaStreamSynchronize(s));
     }
     const auto t0 = std::chrono::steady_clock::now();
+    RoundProf& rp     = round_prof();
+    const bool prof   = rp.mode > 0 && (graph || rp.mode == 2) && T >= 1 && T <= kStepMaxTokens;
     // Gather T * 2048 B of FP8 PLE rows from mmap/RAM into host-mapped pinned memory before launch.
     rt_.ple_store().gather_tokens(in_host_->tokens, T, rt_.ngram_history(), rt_.ple_staging_host());
     if (dflash_) {
         rt_.note_dflash_tokens(std::span<const int32_t>(&anchor, 1));
         rt_.sync_dflash_supplement(s);
     }
-    if (graph) {
+    std::chrono::steady_clock::time_point t_launch{};
+    if (prof) {
+        rp.ensure_events();
+        t_launch = std::chrono::steady_clock::now();
+        CUDA_CHECK(cudaEventRecord(rp.ev_a, s));
+    }
+    if (prof && rp.mode == 2) {
+        rp.nmarks  = 0;
+        rp.marking = true;
+        enqueue_step(T, s, draft);
+        rp.marking = false;
+    } else if (graph) {
         graphs[std::size_t(T)]->launch(s);
     } else {
         enqueue_step(T, s, draft);
     }
+    if (prof) CUDA_CHECK(cudaEventRecord(rp.ev_b, s));
     CUDA_CHECK(cudaStreamSynchronize(s));
-    const double secs =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const auto t_sync = std::chrono::steady_clock::now();
+    const double secs = std::chrono::duration<double>(t_sync - t0).count();
     StepResult r = finish(secs, draft);
     int32_t processed[kStepMaxTokens];
     processed[0] = anchor;
     for (int32_t j = 0; j < r.accepted; ++j) processed[j + 1] = r.licensed[j];
     rt_.commit(std::span<const int32_t>(processed, std::size_t(r.accepted + 1)));
+    if (prof) {
+        using us = std::chrono::duration<double, std::micro>;
+        const auto t_exit = std::chrono::steady_clock::now();
+        float ms          = 0.f;
+        CUDA_CHECK(cudaEventElapsedTime(&ms, rp.ev_a, rp.ev_b));
+        RoundProf::Acc& a = rp.acc[T];
+        a.n++;
+        a.gpu += double(ms) * 1000.0;
+        a.wall += us(t_sync - t0).count();
+        a.pre += us(t_launch - t0).count();
+        a.post += us(t_exit - t_sync).count();
+        // host time between the previous round's exit and this round's entry (controller,
+        // detokenize, streaming); only counted when it is short enough to be inside one request
+        if (rp.have_prev) {
+            const double g = us(t_entry - rp.prev_exit).count();
+            if (g < 20000.0) a.gap += g;
+        }
+        a.acc += r.accepted;
+        a.licensed += r.count;
+        if (rp.mode == 2 && rp.nmarks > 0) {
+            float base = 0.f;
+            CUDA_CHECK(cudaEventElapsedTime(&base, rp.ev_a, rp.marks[0]));
+            a.nph = rp.nmarks;
+            float prev = base;
+            for (int i = 0; i < rp.nmarks; ++i) {
+                float m = 0.f;
+                CUDA_CHECK(cudaEventElapsedTime(&m, rp.ev_a, rp.marks[i]));
+                a.pname[i] = rp.names[i];
+                a.phase[i] += double(i == 0 ? m : m - prev) * 1000.0;
+                prev = m;
+            }
+        }
+        rp.prev_exit = t_exit;
+        rp.have_prev = true;
+        if (++rp.total % rp.every == 0) rp.report();
+    }
     return r;
 }
 
