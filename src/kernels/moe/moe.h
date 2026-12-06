@@ -49,6 +49,7 @@ struct MoeDecodeWorkspace {
     // PICKLE_DOWN_SPLIT path only (harmless when off):
     float* ypart        = nullptr;  // [H/TILE][8][8][16] per-slot partials, fp32
     std::int32_t* done  = nullptr;  // [H/TILE] arrival counters (epoch, never reset)
+    std::int32_t* fold_done = nullptr;  // [H/TILE] PICKLE_MOE_SHARED_FOLD arrival counters (2/call)
 };
 
 std::size_t moe_decode_workspace_bytes();
@@ -58,9 +59,34 @@ MoeDecodeWorkspace make_moe_decode_workspace(void* base);  // 256-byte aligned
 void moe_route_decode(const float* router_logits, std::int32_t router_ld, std::int32_t M,
                       std::int32_t* idx, float* wts, cudaStream_t stream);
 
+// PICKLE_MOE_SHARED_FOLD: the shared expert rides inside the two decode MoE launches as extra
+// CTAs instead of two FP8 GEMVs on an aux stream with a fork/join. Its gate|up+SwiGLU runs as two
+// extra blockIdx.y lanes of moe_up_decode (writing h), its down projection on 32 extra CTAs of
+// moe_down_combine_decode (the SMs the 128 routed tile CTAs leave idle, writing y), and per tile
+// the later of {routed CTA, shared CTA} adds the two and writes X. Each extra CTA runs whole
+// virtual CTAs of the very same fp8_gemv/fp8_simt body and schedule the standalone launch uses
+// (kernels/linear/fp8/shapes/shared_expert.cuh), so h, y and X stay bit-identical.
+struct MoeSharedFold {
+    const __nv_bfloat16* x          = nullptr;  // mix bf16 [M][2048]
+    const std::uint8_t* up_codes    = nullptr;  // E4M3 [1024][2048] shared gate|up
+    const __nv_bfloat16* up_scales  = nullptr;  // BF16 [1024]
+    __nv_bfloat16* h                = nullptr;  // BF16 [M][512] (written by moe_up, read by down)
+    const std::uint8_t* down_codes  = nullptr;  // E4M3 [2048][512] shared down
+    const __nv_bfloat16* down_scales = nullptr; // BF16 [2048]
+    float* y                        = nullptr;  // FP32 [M][2048] y_shared scratch
+    const float* gate_logit         = nullptr;  // router column kExperts
+    std::int32_t gate_stride        = 0;        // = kRouterRows
+    std::int32_t* done              = nullptr;  // MoeDecodeWorkspace::fold_done
+};
+
+// True when the down launch runs its default variant (no PICKLE_DOWN_SPLIT / PAR=8 / PF2), the
+// only one the fold supports.
+bool moe_shared_fold_supported();
+
 // Routed expert gate/up + SwiGLU: x bf16 [M][2048] -> act bf16 [M][8][512].
 void moe_up_decode(const __nv_bfloat16* x, std::int32_t M, const std::int32_t* idx,
-                   const Nvfp4Experts& experts, __nv_bfloat16* act, bool pdl, cudaStream_t stream);
+                   const Nvfp4Experts& experts, __nv_bfloat16* act, bool pdl, cudaStream_t stream,
+                   const MoeSharedFold* fold = nullptr);
 
 // Shared-expert down projection inputs for PICKLE_MOE_SHARED_FUSE (null codes = off): the FP8
 // [2048,512] row-scaled SharedScale GEMV is folded into moe_down_combine_decode, each tile's CTA
@@ -78,7 +104,8 @@ struct MoeSharedDown {
 void moe_down_combine_decode(const __nv_bfloat16* act, std::int32_t M, const std::int32_t* idx,
                              const float* wts, const Nvfp4Experts& experts, const float* y_shared,
                              const float* inj, float* X, float* ypart, std::int32_t* done,
-                             bool pdl, cudaStream_t stream, MoeSharedDown shared_down = {});
+                             bool pdl, cudaStream_t stream, MoeSharedDown shared_down = {},
+                             const MoeSharedFold* fold = nullptr);
 
 // Same math, forced onto the 2-CTA-per-tile split path (bit-identical; used by PICKLE_DOWN_SPLIT
 // and by the unit test's parity check).

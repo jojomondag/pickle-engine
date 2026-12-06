@@ -13,6 +13,9 @@
 #include "kernels/common/score_id_order.cuh"
 #include "kernels/common/warp.cuh"
 #include "kernels/linear/fp8/fp8_gemv.cuh"
+#include "kernels/linear/fp8/fp8_simt.cuh"
+#include "kernels/linear/fp8/shapes/shared_expert.cuh"
+#include "kernels/linear/linear_output.cuh"
 
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
@@ -21,6 +24,7 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 namespace qwengine::kernels {
 namespace {
@@ -282,13 +286,66 @@ __global__ __launch_bounds__(32) void moe_route_decode_kernel(const float* __res
     }
 }
 
+// ------------------------------------------------------------------------- shared-expert fold
+// PICKLE_MOE_SHARED_FOLD (see MoeSharedFold in moe.h). T = the step width M; each helper runs one
+// virtual 64-thread CTA `vb` of exactly the launch linear_fp8 would pick for that width
+// (select_a16 in shapes/n1024_k2048.cu and n2048_k512.cu), so the FP32 order is unchanged.
+namespace se = detail::shared_expert;
+constexpr int kShVirtThreads = 64;
+static_assert(se::UpGemv::kThreads == kShVirtThreads && se::DownGemv::kThreads == kShVirtThreads);
+static_assert(se::UpSimt<8>::kThreads == kShVirtThreads && se::DownSimt<8>::kThreads == kShVirtThreads);
+static_assert(se::UpGemv::kRowsPerCta == 4 && se::UpSimt<8>::kRowsPerCta == 4 &&
+              se::DownGemv::kRowsPerCta == 4 && se::DownSimt<8>::kRowsPerCta == 4);
+static_assert(se::UpGemv::kKSplit == 1 && se::DownGemv::kKSplit == 1);
+constexpr int kShUpVirt   = se::UpGeometry::kOutputRows / 4;    // 256 virtual CTAs
+constexpr int kShDownVirt = se::DownGeometry::kOutputRows / 4;  // 512 virtual CTAs
+constexpr int kShUpLanes  = kShUpVirt / ((UP_WARPS * 32) / kShVirtThreads) / (2 * I / TILE);  // 2
+static_assert(kShUpLanes * (2 * I / TILE) * ((UP_WARPS * 32) / kShVirtThreads) == kShUpVirt);
+constexpr int kShDownCtas    = 32;                                 // extra moe_down CTAs
+constexpr int kShDownVirtPer = kShDownVirt / kShDownCtas;          // 16 virtual CTAs = 4 tiles
+constexpr int kShDownTilesPer = kShDownVirtPer * 4 / TILE;         // 4
+static_assert(kShDownCtas * kShDownTilesPer == H / TILE);
+
+template <int T>
+__device__ __forceinline__ void shared_up_virtual(int vb, int tid, const MoeSharedFold& f) {
+    using Rows = detail::Fp8SwiGluRows<se::UpGemv::kRowsPerWarp / 2, se::UpGeometry::kOutputRows / 2>;
+    const detail::OutSwiGlu out{f.h, se::UpGeometry::kOutputRows / 2};
+    if constexpr (T == 1) {
+        detail::fp8_gemv_body<se::UpGeometry, se::UpGemv, detail::OutSwiGlu, Rows, true>(
+            vb, tid, f.x, f.up_codes, f.up_scales, out, Rows{});
+    } else if constexpr (T == 3) {
+        detail::fp8_simt_body<se::UpGeometry, 4, se::UpSimt<4>, detail::OutSwiGlu, Rows, true, true>(
+            vb, tid, f.x, f.up_codes, f.up_scales, out, Rows{}, 3);
+    } else {
+        detail::fp8_simt_body<se::UpGeometry, T, se::UpSimt<T>, detail::OutSwiGlu, Rows, true, false>(
+            vb, tid, f.x, f.up_codes, f.up_scales, out, Rows{}, T);
+    }
+}
+
+template <int T>
+__device__ __forceinline__ void shared_down_virtual(int vb, int tid, const MoeSharedFold& f) {
+    using Rows = detail::Fp8GemvIdentityRows;
+    const detail::OutSharedScale out{f.y, f.gate_logit, f.gate_stride, se::DownGeometry::kOutputRows};
+    if constexpr (T == 1) {
+        detail::fp8_gemv_body<se::DownGeometry, se::DownGemv, detail::OutSharedScale, Rows, false>(
+            vb, tid, f.h, f.down_codes, f.down_scales, out, Rows{});
+    } else if constexpr (T == 3) {
+        detail::fp8_simt_body<se::DownGeometry, 4, se::DownSimt<4>, detail::OutSharedScale, Rows,
+                              false, true>(vb, tid, f.h, f.down_codes, f.down_scales, out, Rows{}, 3);
+    } else {
+        detail::fp8_simt_body<se::DownGeometry, T, se::DownSimt<T>, detail::OutSharedScale, Rows,
+                              false, false>(vb, tid, f.h, f.down_codes, f.down_scales, out, Rows{}, T);
+    }
+}
+
 // --------------------------------------------------------------------------------------- moe_up
 
+template <int ShT>
 __global__ void __launch_bounds__(UP_WARPS * 32, UP_WARPS == 4 ? 6 : (UP_WARPS == 8 ? 4 : 2))
 moe_up_decode_kernel(const __nv_bfloat16* __restrict__ x, const int* __restrict__ idx,
                      const std::uint8_t* __restrict__ w, const std::uint8_t* __restrict__ ws,
                      const float* __restrict__ gate_factor, const float* __restrict__ up_factor,
-                     int M, __nv_bfloat16* __restrict__ out) {
+                     int M, __nv_bfloat16* __restrict__ out, MoeSharedFold fold) {
     constexpr int K = H, R = 2 * I;
     constexpr int CB = K / 2, SB = K / 16;
     __shared__ float red[UP_WARPS][32][4];
@@ -299,6 +356,16 @@ moe_up_decode_kernel(const __nv_bfloat16* __restrict__ x, const int* __restrict_
     const int nslots = M * TOPK;
     pdl_wait();
     pdl_trigger();
+    if constexpr (ShT > 0) {
+        // Shared-expert gate|up lanes (blockIdx.y >= M*TOPK): two virtual CTAs per real CTA.
+        if (slot >= nslots) {
+            const int fc = (slot - nslots) * static_cast<int>(gridDim.x) + tile;
+            const int per = (UP_WARPS * 32) / kShVirtThreads;
+            shared_up_virtual<ShT>(fc * per + static_cast<int>(threadIdx.x) / kShVirtThreads,
+                                   static_cast<int>(threadIdx.x) % kShVirtThreads, fold);
+            return;
+        }
+    }
     const int lo = lane < nslots ? ld_dep(idx + lane) : -1;
     const int hi = lane + 32 < nslots ? ld_dep(idx + lane + 32) : -1;
     const int e = ld_dep(idx + slot);
@@ -444,7 +511,7 @@ __device__ __forceinline__ void shared_down_tile(const MoeSharedDown& sh, int M,
     }
 }
 
-template <int MaxM, int PAR, int G = 1, bool PF2 = false>
+template <int MaxM, int PAR, int G = 1, bool PF2 = false, int ShT = 0>
 __global__ void __launch_bounds__(DOWN_GROUPS * PAR * 32)
 moe_down_combine_decode_kernel(const __nv_bfloat16* __restrict__ act, const int* __restrict__ idx,
                                const float* __restrict__ wts, const std::uint8_t* __restrict__ w,
@@ -452,7 +519,9 @@ moe_down_combine_decode_kernel(const __nv_bfloat16* __restrict__ act, const int*
                                const float* __restrict__ wfactor, int M,
                                const float* __restrict__ y_shared, const float* __restrict__ inj,
                                float* __restrict__ X, float* __restrict__ ypart,
-                               std::int32_t* __restrict__ done, MoeSharedDown sh) {
+                               std::int32_t* __restrict__ done, MoeSharedDown sh,
+                               MoeSharedFold fold) {
+    static_assert(ShT == 0 || (G == 1 && !PF2), "shared fold: default down variant only");
     constexpr int K = I, R = H;
     constexpr int CB = K / 2, SB = K / 16;
     constexpr int DOWN_PAR = PAR;
@@ -470,6 +539,56 @@ moe_down_combine_decode_kernel(const __nv_bfloat16* __restrict__ act, const int*
     const int g = lane >> 2, t = lane & 3;
     const int tile = blockIdx.x;
     const int nslots = M * TOPK;
+
+    if constexpr (ShT > 0) {
+        // Shared-expert down CTAs (blockIdx.x >= H/TILE, on the SMs the routed tiles leave idle):
+        // virtual CTAs of the standalone shared-down launch (they pdl_wait for h themselves), then
+        // one arrival per covered tile; the later of {this CTA, the routed tile CTA} finishes X.
+        if (tile >= H / TILE) {
+            constexpr int kThreads = DOWN_GROUPS * PAR * 32;
+            constexpr int kGroups  = kThreads / kShVirtThreads;
+            static_assert(kShDownVirtPer % kGroups == 0);
+            const int fc = tile - H / TILE;
+#pragma unroll 1
+            for (int pass = 0; pass < kShDownVirtPer / kGroups; ++pass) {
+                shared_down_virtual<ShT>(fc * kShDownVirtPer + pass * kGroups +
+                                             static_cast<int>(threadIdx.x) / kShVirtThreads,
+                                         static_cast<int>(threadIdx.x) % kShVirtThreads, fold);
+            }
+            __shared__ int flast[kShDownTilesPer];
+            __threadfence();
+            __syncthreads();
+            if (threadIdx.x < kShDownTilesPer) {
+                flast[threadIdx.x] =
+                    atomicAdd(fold.done + fc * kShDownTilesPer + threadIdx.x, 1) & 1;
+            }
+            __syncthreads();
+            __threadfence();
+            for (int i = static_cast<int>(threadIdx.x); i < kShDownTilesPer * TILE * M;
+                 i += kThreads) {
+                const int ti = i / (TILE * M);
+                if (!flast[ti]) continue;
+                const int rem = i - ti * TILE * M;
+                const int n   = rem / TILE;
+                const int r   = rem - n * TILE;
+                const int tl  = fc * kShDownTilesPer + ti;
+                const int ch  = tl * TILE + r;
+                float acc = __ldcg(ypart + static_cast<std::size_t>(tl * MAXM + n) * 16 + r);
+                acc += __ldcg(fold.y + static_cast<std::size_t>(n) * H + ch);
+                const float* injp = inj + static_cast<std::size_t>(n) * 4;
+                float* xbase = X + static_cast<std::size_t>(n) * dims::kStreamHidden + ch;
+                const float i0 = ld_dep(injp + 0), i1 = ld_dep(injp + 1);
+                const float i2 = ld_dep(injp + 2), i3 = ld_dep(injp + 3);
+                const float x0 = __ldcg(xbase + 0 * H), x1 = __ldcg(xbase + 1 * H);
+                const float x2 = __ldcg(xbase + 2 * H), x3 = __ldcg(xbase + 3 * H);
+                xbase[0 * H] = fmaf(i0, acc, x0);
+                xbase[1 * H] = fmaf(i1, acc, x1);
+                xbase[2 * H] = fmaf(i2, acc, x2);
+                xbase[3 * H] = fmaf(i3, acc, x3);
+            }
+            return;
+        }
+    }
 
     if (warp == 0) {
         // idx is read ahead of pdl_wait() so W2 weights prefetch over moe_up; gpu-scope loads
@@ -636,11 +755,12 @@ moe_down_combine_decode_kernel(const __nv_bfloat16* __restrict__ act, const int*
         last = lastflag != 0;
     }
     if (last) {
-        if (threadIdx.x < TILE * M) {
-            const int r = threadIdx.x & (TILE - 1);
-            const int n = threadIdx.x / TILE;
-            const int ch = tile * TILE + r;
-            float acc = 0.f;
+        const bool mine = threadIdx.x < TILE * M;
+        const int r = threadIdx.x & (TILE - 1);
+        const int n = threadIdx.x / TILE;
+        const int ch = tile * TILE + r;
+        float acc = 0.f;
+        if (mine) {
 #pragma unroll
             for (int k = 0; k < TOPK; ++k) {
                 const int sl = n * TOPK + k;
@@ -650,11 +770,26 @@ moe_down_combine_decode_kernel(const __nv_bfloat16* __restrict__ act, const int*
                                      : ybuf[n][k][r];
                 acc = fmaf(ld_dep(wts + sl), yv, acc);
             }
+        }
+        if constexpr (ShT > 0) {
+            // Publish the routed sum, arrive; the second arrival of {this CTA, the shared-down
+            // CTA of this tile} adds y_shared (same `acc += y` as below) and writes X.
+            if (mine) ypart[static_cast<std::size_t>(tile * MAXM + n) * 16 + r] = acc;
+            __threadfence();
+            __syncthreads();
+            if (threadIdx.x == 0) lastflag = atomicAdd(fold.done + tile, 1) & 1;
+            __syncthreads();
+            if (lastflag == 0) return;
+            __threadfence();
+            if (mine) acc += __ldcg(fold.y + static_cast<std::size_t>(n) * H + ch);
+        } else if (mine) {
             if (sh.codes != nullptr) {
                 acc += ysh[n][r];
             } else if (y_shared != nullptr) {
                 acc += pre_ys;
             }
+        }
+        if (mine) {
             float* xbase = X + static_cast<std::size_t>(n) * dims::kStreamHidden + ch;
             xbase[0 * H] = fmaf(pre_i0, acc, pre_x0);
             xbase[1 * H] = fmaf(pre_i1, acc, pre_x1);
@@ -692,6 +827,7 @@ std::size_t moe_decode_workspace_bytes() {
     off = align_up<256>(off + sizeof(__nv_bfloat16) * MAXM * TOPK * I);
     off = align_up<256>(off + sizeof(float) * (H / TILE) * MAXM * TOPK * 16);  // ypart (split path)
     off = align_up<256>(off + sizeof(std::int32_t) * (H / TILE));              // done counters
+    off = align_up<256>(off + sizeof(std::int32_t) * (H / TILE));              // fold_done counters
     return off;
 }
 
@@ -708,6 +844,8 @@ MoeDecodeWorkspace make_moe_decode_workspace(void* base) {
     ws.ypart = reinterpret_cast<float*>(p + off);
     off = align_up<256>(off + sizeof(float) * (H / TILE) * MAXM * TOPK * 16);
     ws.done = reinterpret_cast<std::int32_t*>(p + off);
+    off = align_up<256>(off + sizeof(std::int32_t) * (H / TILE));
+    ws.fold_done = reinterpret_cast<std::int32_t*>(p + off);
     return ws;
 }
 
@@ -720,26 +858,29 @@ void moe_route_decode(const float* router_logits, std::int32_t router_ld, std::i
                router_logits, router_ld, M, idx, wts);
 }
 
-void moe_up_decode(const __nv_bfloat16* x, std::int32_t M, const std::int32_t* idx,
-                   const Nvfp4Experts& experts, __nv_bfloat16* act, bool pdl, cudaStream_t stream) {
-    require(M >= 1 && M <= MAXM, "moe_up_decode: M must be in 1..8");
-    require(x && idx && experts.w13 && experts.w13_scale && experts.w13_gate_factor &&
-                experts.w13_up_factor && act,
-            "moe_up_decode: null pointer");
-    const dim3 grid(2 * I / TILE, M * TOPK);
-    launch_pdl(moe_up_decode_kernel, grid, UP_WARPS * 32, pdl, stream, x, idx, experts.w13,
-               experts.w13_scale, experts.w13_gate_factor, experts.w13_up_factor, int(M), act);
+namespace {
+void require_fold(const MoeSharedFold& f) {
+    require(f.x && f.up_codes && f.up_scales && f.h && f.down_codes && f.down_scales && f.y &&
+                f.gate_logit && f.gate_stride > 0 && f.done,
+            "shared fold: incomplete MoeSharedFold");
 }
 
-void moe_down_combine_decode(const __nv_bfloat16* act, std::int32_t M, const std::int32_t* idx,
-                             const float* wts, const Nvfp4Experts& experts, const float* y_shared,
-                             const float* inj, float* X, float* ypart, std::int32_t* done,
-                             bool pdl, cudaStream_t stream, MoeSharedDown sh) {
-    require(M >= 1 && M <= MAXM, "moe_down_combine_decode: M must be in 1..8");
-    require(act && idx && wts && experts.w2 && experts.w2_scale && experts.w2_factor && inj && X,
-            "moe_down_combine_decode: null pointer");
-    require(!sh.codes || (sh.h && sh.scales && sh.gate_logit && sh.gate_stride > 0),
-            "moe_down_combine_decode: incomplete MoeSharedDown");
+// Calls fn(std::integral_constant<int, M>) for the runtime width M (1..8).
+template <class Fn>
+void with_width(int M, Fn&& fn) {
+    switch (M) {
+    case 1: fn(std::integral_constant<int, 1>{}); break;
+    case 2: fn(std::integral_constant<int, 2>{}); break;
+    case 3: fn(std::integral_constant<int, 3>{}); break;
+    case 4: fn(std::integral_constant<int, 4>{}); break;
+    case 5: fn(std::integral_constant<int, 5>{}); break;
+    case 6: fn(std::integral_constant<int, 6>{}); break;
+    case 7: fn(std::integral_constant<int, 7>{}); break;
+    default: fn(std::integral_constant<int, 8>{}); break;
+    }
+}
+
+int down_par() {
     static const int par = [] {
         const char* e = std::getenv("PICKLE_DOWN_PAR");
         const bool dump = e || std::getenv("PICKLE_MOE_NUNIQ") != nullptr;
@@ -750,13 +891,75 @@ void moe_down_combine_decode(const __nv_bfloat16* act, std::int32_t M, const std
         }
         return (e && std::atoi(e) == 8) ? 8 : 4;
     }();
+    return par;
+}
+int down_gsplit() {
     static const int gsplit = [] {
         const char* e = std::getenv("PICKLE_DOWN_SPLIT");
         if (!e) return 1;
         const int v = std::atoi(e);
         return (v == 2 || v == 4) ? v : 1;
     }();
+    return gsplit;
+}
+bool down_pf2() {
     static const bool pf2 = std::getenv("PICKLE_DOWN_PF2") != nullptr;
+    return pf2;
+}
+}  // namespace
+
+bool moe_shared_fold_supported() { return down_gsplit() == 1 && down_par() == 4 && !down_pf2(); }
+
+void moe_up_decode(const __nv_bfloat16* x, std::int32_t M, const std::int32_t* idx,
+                   const Nvfp4Experts& experts, __nv_bfloat16* act, bool pdl, cudaStream_t stream,
+                   const MoeSharedFold* fold) {
+    require(M >= 1 && M <= MAXM, "moe_up_decode: M must be in 1..8");
+    require(x && idx && experts.w13 && experts.w13_scale && experts.w13_gate_factor &&
+                experts.w13_up_factor && act,
+            "moe_up_decode: null pointer");
+    if (fold != nullptr) {
+        require_fold(*fold);
+        const dim3 grid(2 * I / TILE, M * TOPK + kShUpLanes);
+        with_width(M, [&](auto w) {
+            launch_pdl(moe_up_decode_kernel<decltype(w)::value>, grid, UP_WARPS * 32, pdl, stream, x,
+                       idx, experts.w13, experts.w13_scale, experts.w13_gate_factor,
+                       experts.w13_up_factor, int(M), act, *fold);
+        });
+        return;
+    }
+    const dim3 grid(2 * I / TILE, M * TOPK);
+    launch_pdl(moe_up_decode_kernel<0>, grid, UP_WARPS * 32, pdl, stream, x, idx, experts.w13,
+               experts.w13_scale, experts.w13_gate_factor, experts.w13_up_factor, int(M), act,
+               MoeSharedFold{});
+}
+
+void moe_down_combine_decode(const __nv_bfloat16* act, std::int32_t M, const std::int32_t* idx,
+                             const float* wts, const Nvfp4Experts& experts, const float* y_shared,
+                             const float* inj, float* X, float* ypart, std::int32_t* done,
+                             bool pdl, cudaStream_t stream, MoeSharedDown sh,
+                             const MoeSharedFold* fold) {
+    require(M >= 1 && M <= MAXM, "moe_down_combine_decode: M must be in 1..8");
+    require(act && idx && wts && experts.w2 && experts.w2_scale && experts.w2_factor && inj && X,
+            "moe_down_combine_decode: null pointer");
+    require(!sh.codes || (sh.h && sh.scales && sh.gate_logit && sh.gate_stride > 0),
+            "moe_down_combine_decode: incomplete MoeSharedDown");
+    const int par = down_par();
+    const int gsplit = down_gsplit();
+    const bool pf2 = down_pf2();
+    if (fold != nullptr) {
+        require_fold(*fold);
+        require(moe_shared_fold_supported() && ypart != nullptr && sh.codes == nullptr,
+                "moe_down_combine_decode: shared fold needs the default down variant");
+        const dim3 grid(H / TILE + kShDownCtas);
+        with_width(M, [&](auto w) {
+            constexpr int kM = decltype(w)::value;
+            constexpr int kMaxM = kM <= 4 ? 4 : MAXM;
+            launch_pdl(moe_down_combine_decode_kernel<kMaxM, 4, 1, false, kM>, grid, DOWN_WARPS * 32,
+                       pdl, stream, act, idx, wts, experts.w2, experts.w2_scale, experts.w2_factor,
+                       int(M), static_cast<const float*>(nullptr), inj, X, ypart, done, sh, *fold);
+        });
+        return;
+    }
     if (gsplit > 1) {
         // 256-thread CTAs (PAR=2 -> 8 warps): 74 regs x 256 thr = 19K -> 3 CTAs/SM; G=4 gives
         // 512 CTAs that fill all 170 SMs in ONE wave with 3 independent load streams per SM
@@ -768,51 +971,51 @@ void moe_down_combine_decode(const __nv_bfloat16* act, std::int32_t M, const std
             if (gsplit == 4) {
                 launch_pdl(moe_down_combine_decode_kernel<4, 2, 4>, grid, threads, pdl, stream, act,
                            idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M),
-                           y_shared, inj, X, ypart, done, sh);
+                           y_shared, inj, X, ypart, done, sh, MoeSharedFold{});
             } else {
                 launch_pdl(moe_down_combine_decode_kernel<4, 2, 2>, grid, threads, pdl, stream, act,
                            idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M),
-                           y_shared, inj, X, ypart, done, sh);
+                           y_shared, inj, X, ypart, done, sh, MoeSharedFold{});
             }
         } else {
             if (gsplit == 4) {
                 launch_pdl(moe_down_combine_decode_kernel<MAXM, 2, 4>, grid, threads, pdl, stream,
                            act, idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M),
-                           y_shared, inj, X, ypart, done, sh);
+                           y_shared, inj, X, ypart, done, sh, MoeSharedFold{});
             } else {
                 launch_pdl(moe_down_combine_decode_kernel<MAXM, 2, 2>, grid, threads, pdl, stream,
                            act, idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M),
-                           y_shared, inj, X, ypart, done, sh);
+                           y_shared, inj, X, ypart, done, sh, MoeSharedFold{});
             }
         }
     } else if (par == 8) {
         if (M <= 4) {
             launch_pdl(moe_down_combine_decode_kernel<4, 8, 1>, dim3(H / TILE),
                        DOWN_GROUPS * 8 * 32, pdl, stream, act, idx, wts, experts.w2,
-                       experts.w2_scale, experts.w2_factor, int(M), y_shared, inj, X, ypart, done, sh);
+                       experts.w2_scale, experts.w2_factor, int(M), y_shared, inj, X, ypart, done, sh, MoeSharedFold{});
         } else {
             launch_pdl(moe_down_combine_decode_kernel<MAXM, 8, 1>, dim3(H / TILE),
                        DOWN_GROUPS * 8 * 32, pdl, stream, act, idx, wts, experts.w2,
-                       experts.w2_scale, experts.w2_factor, int(M), y_shared, inj, X, ypart, done, sh);
+                       experts.w2_scale, experts.w2_factor, int(M), y_shared, inj, X, ypart, done, sh, MoeSharedFold{});
         }
     } else if (pf2) {
         if (M <= 4) {
             launch_pdl(moe_down_combine_decode_kernel<4, 4, 1, true>, dim3(H / TILE), DOWN_WARPS * 32,
                        pdl, stream, act, idx, wts, experts.w2, experts.w2_scale, experts.w2_factor,
-                       int(M), y_shared, inj, X, ypart, done, sh);
+                       int(M), y_shared, inj, X, ypart, done, sh, MoeSharedFold{});
         } else {
             launch_pdl(moe_down_combine_decode_kernel<MAXM, 4, 1, true>, dim3(H / TILE),
                        DOWN_WARPS * 32, pdl, stream, act, idx, wts, experts.w2, experts.w2_scale,
-                       experts.w2_factor, int(M), y_shared, inj, X, ypart, done, sh);
+                       experts.w2_factor, int(M), y_shared, inj, X, ypart, done, sh, MoeSharedFold{});
         }
     } else if (M <= 4) {
         launch_pdl(moe_down_combine_decode_kernel<4, 4, 1>, dim3(H / TILE), DOWN_WARPS * 32, pdl,
                    stream, act, idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M),
-                   y_shared, inj, X, ypart, done, sh);
+                   y_shared, inj, X, ypart, done, sh, MoeSharedFold{});
     } else {
         launch_pdl(moe_down_combine_decode_kernel<MAXM, 4, 1>, dim3(H / TILE), DOWN_WARPS * 32,
                    pdl, stream, act, idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M),
-                   y_shared, inj, X, ypart, done, sh);
+                   y_shared, inj, X, ypart, done, sh, MoeSharedFold{});
     }
 }
 
@@ -832,21 +1035,21 @@ void moe_down_combine_decode_split(const __nv_bfloat16* act, std::int32_t M, con
         if (g == 4) {
             launch_pdl(moe_down_combine_decode_kernel<4, 2, 4>, grid, threads, pdl, stream, act, idx,
                        wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M), y_shared, inj,
-                       X, ypart, done, MoeSharedDown{});
+                       X, ypart, done, MoeSharedDown{}, MoeSharedFold{});
         } else {
             launch_pdl(moe_down_combine_decode_kernel<4, 2, 2>, grid, threads, pdl, stream, act, idx,
                        wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M), y_shared, inj,
-                       X, ypart, done, MoeSharedDown{});
+                       X, ypart, done, MoeSharedDown{}, MoeSharedFold{});
         }
     } else {
         if (g == 4) {
             launch_pdl(moe_down_combine_decode_kernel<MAXM, 2, 4>, grid, threads, pdl, stream, act,
                        idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M), y_shared,
-                       inj, X, ypart, done, MoeSharedDown{});
+                       inj, X, ypart, done, MoeSharedDown{}, MoeSharedFold{});
         } else {
             launch_pdl(moe_down_combine_decode_kernel<MAXM, 2, 2>, grid, threads, pdl, stream, act,
                        idx, wts, experts.w2, experts.w2_scale, experts.w2_factor, int(M), y_shared,
-                       inj, X, ypart, done, MoeSharedDown{});
+                       inj, X, ypart, done, MoeSharedDown{}, MoeSharedFold{});
         }
     }
 }

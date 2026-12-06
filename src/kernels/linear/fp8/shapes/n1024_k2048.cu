@@ -1,24 +1,19 @@
 // Shared-expert gate|up [1024,2048] with the SwiGLU pair epilogue -> h bf16 [T][512].
 #include "kernels/linear/fp8/fp8_a8_schedule.cuh"
 #include "kernels/linear/fp8/fp8_launch.cuh"
+#include "kernels/linear/fp8/shapes/shared_expert.cuh"
 
 namespace qwengine::kernels::detail {
 namespace {
-using Geometry       = Fp8Geometry<1024, 2048>;
+using Geometry       = shared_expert::UpGeometry;
 constexpr auto kKind = LinearEpilogue::SwiGlu;
-using Gemv = Fp8GemvSchedule<2, 2, 16, 1, Fp8CodeCache::Default, 2, 4, 1>;
-using C2   = Fp8SimtSchedule<2, 2, 16, 2, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 4, 1>;
-using C4   = Fp8SimtSchedule<2, 2, 16, 4, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 4, 1>;
-using C5   = Fp8SimtSchedule<2, 2, 16, 5, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 4, 1>;
-using C6   = Fp8SimtSchedule<2, 2, 16, 6, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 4, 1>;
-using C7   = Fp8SimtSchedule<2, 2, 16, 7, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 4, 1>;
-using C8   = Fp8SimtSchedule<2, 2, 16, 8, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 4, 1>;
+using Gemv = shared_expert::UpGemv;
+using C2   = shared_expert::UpSimt<2>;
+using C4   = shared_expert::UpSimt<4>;
+using C5   = shared_expert::UpSimt<5>;
+using C6   = shared_expert::UpSimt<6>;
+using C7   = shared_expert::UpSimt<7>;
+using C8   = shared_expert::UpSimt<8>;
 using C16  = Fp8SimtSchedule<2, 2, 16, 8, 1, Fp8SimtActivationAccess::TokenPacked,
                              Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::TokenTilesContiguous, 2, 1>;
 

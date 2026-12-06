@@ -576,26 +576,58 @@ void Forward::moe(const MoeWeights& w, int32_t l, float* X, const StepIo& io, cu
         }();
         const bool fuse_sh = fuse_shared && !ctx_.dense_bf16 && w.shared_down.codes &&
                              w.shared_down.scales;
-        const cudaStream_t aux    = fuse_sh ? nullptr : fork_aux(io, s);
-        const cudaStream_t shared = aux ? aux : s;
-        dense(ws.mix, T, w.shared_gate_up, k::linear_swiglu(ws.shared_h), shared);
-        k::MoeSharedDown shd{};
-        if (fuse_sh) {
-            shd = {w.shared_down.codes, w.shared_down.scales, ws.shared_h,
-                   ws.router + dims::kExperts, dims::kRouterRows};
+        // PICKLE_MOE_SHARED_FOLD (default 0): the shared expert's two FP8 GEMVs run as extra CTAs
+        // inside moe_up_decode (gate|up lanes) and moe_down_combine_decode (32 CTAs on the SMs
+        // the routed tiles leave idle), with the same kernel body and schedule as the standalone
+        // launches: bit-exact, no aux-stream fork/join, the route->up->down PDL chain unbroken.
+        static const bool fold_shared = [] {
+            const char* e = std::getenv("PICKLE_MOE_SHARED_FOLD");
+            return e && std::atoi(e) != 0;
+        }();
+        const bool fold_sh = fold_shared && !fuse_sh && !ctx_.dense_bf16 &&
+                             ctx_.fp8_path != k::Fp8LinearPath::A8 && w.shared_gate_up.codes &&
+                             w.shared_gate_up.scales && w.shared_down.codes &&
+                             w.shared_down.scales && k::moe_shared_fold_supported();
+        if (fold_sh) {
+            const k::MoeSharedFold fold{ws.mix,
+                                        w.shared_gate_up.codes,
+                                        w.shared_gate_up.scales,
+                                        ws.shared_h,
+                                        w.shared_down.codes,
+                                        w.shared_down.scales,
+                                        ws.y_shared,
+                                        ws.router + dims::kExperts,
+                                        dims::kRouterRows,
+                                        ws.moe_decode.fold_done};
+            k::moe_route_decode(ws.router, dims::kRouterRows, T, ws.moe_decode.idx,
+                                ws.moe_decode.wts, s);
+            k::moe_up_decode(ws.mix, T, ws.moe_decode.idx, exp, ws.moe_decode.act, /*pdl=*/true, s,
+                             &fold);
+            k::moe_down_combine_decode(ws.moe_decode.act, T, ws.moe_decode.idx, ws.moe_decode.wts,
+                                       exp, nullptr, ws.inj, target_X, ws.moe_decode.ypart,
+                                       ws.moe_decode.done, /*pdl=*/!ablate_mlp, s, {}, &fold);
         } else {
-            dense(ws.shared_h, T, w.shared_down,
-                  k::linear_shared_scale(ws.y_shared, ws.router + dims::kExperts, dims::kRouterRows),
-                  shared);
+            const cudaStream_t aux    = fuse_sh ? nullptr : fork_aux(io, s);
+            const cudaStream_t shared = aux ? aux : s;
+            dense(ws.mix, T, w.shared_gate_up, k::linear_swiglu(ws.shared_h), shared);
+            k::MoeSharedDown shd{};
+            if (fuse_sh) {
+                shd = {w.shared_down.codes, w.shared_down.scales, ws.shared_h,
+                       ws.router + dims::kExperts, dims::kRouterRows};
+            } else {
+                dense(ws.shared_h, T, w.shared_down,
+                      k::linear_shared_scale(ws.y_shared, ws.router + dims::kExperts, dims::kRouterRows),
+                      shared);
+            }
+            k::moe_route_decode(ws.router, dims::kRouterRows, T, ws.moe_decode.idx, ws.moe_decode.wts,
+                                s);
+            k::moe_up_decode(ws.mix, T, ws.moe_decode.idx, exp, ws.moe_decode.act, /*pdl=*/true, s);
+            if (aux) join_aux(s);
+            k::moe_down_combine_decode(ws.moe_decode.act, T, ws.moe_decode.idx, ws.moe_decode.wts, exp,
+                                       fuse_sh ? nullptr : ws.y_shared, ws.inj, target_X,
+                                       ws.moe_decode.ypart, ws.moe_decode.done, /*pdl=*/!ablate_mlp, s,
+                                       shd);
         }
-        k::moe_route_decode(ws.router, dims::kRouterRows, T, ws.moe_decode.idx, ws.moe_decode.wts,
-                            s);
-        k::moe_up_decode(ws.mix, T, ws.moe_decode.idx, exp, ws.moe_decode.act, /*pdl=*/true, s);
-        if (aux) join_aux(s);
-        k::moe_down_combine_decode(ws.moe_decode.act, T, ws.moe_decode.idx, ws.moe_decode.wts, exp,
-                                   fuse_sh ? nullptr : ws.y_shared, ws.inj, target_X,
-                                   ws.moe_decode.ypart, ws.moe_decode.done, /*pdl=*/!ablate_mlp, s,
-                                   shd);
     }
     if (prof_moe) prof.mark_end(s, "moe");
     if (ablate_mlp) {

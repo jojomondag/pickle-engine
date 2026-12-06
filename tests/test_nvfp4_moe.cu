@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <numeric>
 #include <random>
@@ -31,6 +32,7 @@ constexpr int kI    = dims::kExpertInter;  // 512
 constexpr int kE    = dims::kExperts;      // 256
 constexpr int kTopK = dims::kTopK;         // 8
 constexpr int kRld  = dims::kRouterRows;   // 257
+constexpr int MAXM_T = dims::kMaxStepTokens;  // 8
 
 double e2m1_decode(uint8_t nibble) {
     static constexpr double kLut[16] = {
@@ -454,6 +456,106 @@ void test_nvfp4_moe_decode_and_prefill() {
     run_case(8, true);
     run_case(35, false);
     run_case(2048, false);  // production chunk size: exercises the fast-prefill gate + the TM=128 tile path
+
+    // PICKLE_MOE_SHARED_FOLD parity: the shared expert folded into moe_up/moe_down must give the
+    // bit-identical h, y_shared and X of the standalone linear_fp8 launches, at every width 1..8.
+    if (moe_shared_fold_supported()) {
+        constexpr int kSI = dims::kSharedInter;  // 512
+        auto rand_e4m3 = [&]() {
+            // finite E4M3: exponent 1..13 (no NaN 0x7f/0xff), random sign/mantissa
+            const int e = 1 + int(rng() % 13), m = int(rng() % 8), sg = int(rng() % 2);
+            return uint8_t((sg << 7) | (e << 3) | m);
+        };
+        std::vector<uint8_t> h_upc(std::size_t(2 * kSI) * kH), h_dnc(std::size_t(kH) * kSI);
+        std::vector<__nv_bfloat16> h_ups(2 * kSI), h_dns(kH);
+        for (auto& v : h_upc) v = rand_e4m3();
+        for (auto& v : h_dnc) v = rand_e4m3();
+        for (auto& v : h_ups) v = __float2bfloat16(0.002f * (1.0f + 0.5f * fdist(rng)));
+        for (auto& v : h_dns) v = __float2bfloat16(0.004f * (1.0f + 0.5f * fdist(rng)));
+        DeviceBuffer d_upc(h_upc.size()), d_dnc(h_dnc.size());
+        DeviceBuffer d_ups(h_ups.size() * 2), d_dns(h_dns.size() * 2);
+        d_upc.copy_from_host(h_upc.data(), h_upc.size());
+        d_dnc.copy_from_host(h_dnc.data(), h_dnc.size());
+        d_ups.copy_from_host(h_ups.data(), h_ups.size() * 2);
+        d_dns.copy_from_host(h_dns.data(), h_dns.size() * 2);
+        DeviceBuffer d_h_ref(std::size_t(MAXM_T) * kSI * 2), d_h_fold(std::size_t(MAXM_T) * kSI * 2);
+        DeviceBuffer d_y_ref(std::size_t(MAXM_T) * kH * 4), d_y_fold(std::size_t(MAXM_T) * kH * 4);
+        DeviceBuffer d_fold_ws(moe_decode_workspace_bytes());
+        d_fold_ws.fill(0);
+        MoeDecodeWorkspace fws = make_moe_decode_workspace(d_fold_ws.p);
+        const auto* upc = static_cast<const uint8_t*>(d_upc.p);
+        const auto* dnc = static_cast<const uint8_t*>(d_dnc.p);
+        const auto* ups = static_cast<const __nv_bfloat16*>(d_ups.p);
+        const auto* dns = static_cast<const __nv_bfloat16*>(d_dns.p);
+        int fold_bad = 0;
+        for (int rep = 0; rep < 3; ++rep) {
+            for (int T = 1; T <= MAXM_T; ++T) {
+                std::vector<__nv_bfloat16> h_x(std::size_t(T) * kH);
+                std::vector<float> h_router(std::size_t(T) * kRld, -50.0f);
+                std::vector<float> h_inj(std::size_t(T) * 4), h_X0(std::size_t(T) * 4 * kH);
+                for (auto& v : h_x) v = __float2bfloat16(fdist(rng) * 0.5f);
+                for (int t = 0; t < T; ++t) {
+                    for (int e = 0; e < kActiveExperts; ++e)
+                        h_router[std::size_t(t) * kRld + e] = fdist(rng) * 2.0f;
+                    h_router[std::size_t(t) * kRld + kE] = fdist(rng);
+                }
+                for (auto& v : h_inj) v = 0.5f + 0.5f * fdist(rng);
+                for (auto& v : h_X0) v = fdist(rng) * 0.2f;
+                d_x.copy_from_host(h_x.data(), h_x.size() * 2);
+                d_router.copy_from_host(h_router.data(), h_router.size() * 4);
+                d_inj.copy_from_host(h_inj.data(), h_inj.size() * 4);
+                const auto* xp = static_cast<const __nv_bfloat16*>(d_x.p);
+                const auto* rp = static_cast<const float*>(d_router.p);
+                const auto* ip = static_cast<const float*>(d_inj.p);
+                auto* Xp = static_cast<float*>(d_X_dec.p);
+                // reference: standalone shared expert GEMVs + routed decode
+                d_X_dec.copy_from_host(h_X0.data(), h_X0.size() * 4);
+                auto* href = static_cast<__nv_bfloat16*>(d_h_ref.p);
+                auto* yref = static_cast<float*>(d_y_ref.p);
+                linear_fp8(xp, T, {upc, ups, 2 * kSI, kH}, linear_swiglu(href), nullptr, 0, nullptr,
+                           Fp8LinearPath::A16);
+                linear_fp8(href, T, {dnc, dns, kH, kSI}, linear_shared_scale(yref, rp + kE, kRld),
+                           nullptr, 0, nullptr, Fp8LinearPath::A16);
+                moe_route_decode(rp, kRld, T, fws.idx, fws.wts, nullptr);
+                moe_up_decode(xp, T, fws.idx, exp, fws.act, false, nullptr);
+                moe_down_combine_decode(fws.act, T, fws.idx, fws.wts, exp, yref, ip, Xp, fws.ypart,
+                                        fws.done, false, nullptr);
+                std::vector<float> X_ref(h_X0.size()), y_ref(std::size_t(T) * kH);
+                std::vector<__nv_bfloat16> hh_ref(std::size_t(T) * kSI);
+                CUDA_CHECK(cudaDeviceSynchronize());
+                d_X_dec.copy_to_host(X_ref.data(), X_ref.size() * 4);
+                d_y_ref.copy_to_host(y_ref.data(), y_ref.size() * 4);
+                d_h_ref.copy_to_host(hh_ref.data(), hh_ref.size() * 2);
+                // fold
+                d_X_dec.copy_from_host(h_X0.data(), h_X0.size() * 4);
+                MoeSharedFold fold{xp, upc, ups, static_cast<__nv_bfloat16*>(d_h_fold.p), dnc, dns,
+                                   static_cast<float*>(d_y_fold.p), rp + kE, kRld, fws.fold_done};
+                moe_route_decode(rp, kRld, T, fws.idx, fws.wts, nullptr);
+                moe_up_decode(xp, T, fws.idx, exp, fws.act, false, nullptr, &fold);
+                moe_down_combine_decode(fws.act, T, fws.idx, fws.wts, exp, nullptr, ip, Xp, fws.ypart,
+                                        fws.done, false, nullptr, {}, &fold);
+                std::vector<float> X_fold(h_X0.size()), y_fold(std::size_t(T) * kH);
+                std::vector<__nv_bfloat16> hh_fold(std::size_t(T) * kSI);
+                CUDA_CHECK(cudaDeviceSynchronize());
+                d_X_dec.copy_to_host(X_fold.data(), X_fold.size() * 4);
+                d_y_fold.copy_to_host(y_fold.data(), y_fold.size() * 4);
+                d_h_fold.copy_to_host(hh_fold.data(), hh_fold.size() * 2);
+                const bool h_ok = std::memcmp(hh_ref.data(), hh_fold.data(), hh_ref.size() * 2) == 0;
+                const bool y_ok = std::memcmp(y_ref.data(), y_fold.data(), y_ref.size() * 4) == 0;
+                const bool x_ok = std::memcmp(X_ref.data(), X_fold.data(), X_ref.size() * 4) == 0;
+                bool x_changed = false;
+                for (std::size_t i = 0; i < X_ref.size(); ++i) x_changed |= X_ref[i] != h_X0[i];
+                if (!h_ok || !y_ok || !x_ok || !x_changed) {
+                    std::cerr << "  SHARED FOLD MISMATCH T=" << T << " h=" << h_ok << " y=" << y_ok
+                              << " X=" << x_ok << " X-written=" << x_changed << "\n";
+                    ++fold_bad;
+                }
+            }
+        }
+        std::cout << "  shared-expert fold parity T=1..8 x3: " << (fold_bad == 0 ? "bit-identical" : "MISMATCH")
+                  << "\n";
+        require(fold_bad == 0, "shared-expert fold not bit-identical");
+    }
 }
 
 void test_quantizers() {

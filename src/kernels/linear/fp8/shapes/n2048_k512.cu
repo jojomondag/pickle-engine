@@ -1,26 +1,21 @@
 // Shared-expert down [2048,512] scaled by sigmoid(shared gate logit) -> FP32.
 #include "kernels/linear/fp8/fp8_a8_schedule.cuh"
 #include "kernels/linear/fp8/fp8_launch.cuh"
+#include "kernels/linear/fp8/shapes/shared_expert.cuh"
 
 namespace qwengine::kernels::detail {
 namespace {
-using Geometry       = Fp8Geometry<2048, 512>;
+using Geometry       = shared_expert::DownGeometry;
 constexpr auto kKind = LinearEpilogue::SharedScale;
 // K = 512 = 4 phases of 128 (4 values per lane, identical FP32 K-order to baseline);
 // 2 row warps x 2 rows = 512 CTAs saturating all 170 SMs.
-using Gemv = Fp8GemvSchedule<2, 2, 4, 1, Fp8CodeCache::Default, 4, 4, 1>;
-using C2   = Fp8SimtSchedule<2, 2, 4, 2, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 4, 1>;
-using C4   = Fp8SimtSchedule<2, 2, 4, 4, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 4, 1>;
-using C5   = Fp8SimtSchedule<2, 2, 4, 5, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 4, 1>;
-using C6   = Fp8SimtSchedule<2, 2, 4, 6, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 4, 1>;
-using C7   = Fp8SimtSchedule<2, 2, 4, 7, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 4, 1>;
-using C8   = Fp8SimtSchedule<2, 2, 4, 8, 1, Fp8SimtActivationAccess::TokenPacked,
-                             Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 4, 1>;
+using Gemv = shared_expert::DownGemv;
+using C2   = shared_expert::DownSimt<2>;
+using C4   = shared_expert::DownSimt<4>;
+using C5   = shared_expert::DownSimt<5>;
+using C6   = shared_expert::DownSimt<6>;
+using C7   = shared_expert::DownSimt<7>;
+using C8   = shared_expert::DownSimt<8>;
 using C16  = Fp8SimtSchedule<2, 2, 4, 16, 1, Fp8SimtActivationAccess::TokenPacked,
                              Fp8CodeCache::Default, 1, Fp8SimtBlockOrder::RowsContiguous, 2, 1>;
 

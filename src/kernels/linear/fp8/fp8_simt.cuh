@@ -100,13 +100,15 @@ __device__ __forceinline__ auto simt_lane_preload(const Output& output, const Ro
 
 // ActiveTokens is the compile-time column capacity; with RuntimeColumns the live column count is
 // `columns` (<= ActiveTokens) and padded columns re-read the last live column without storing.
+// Body with the CTA and thread index passed in (see fp8_gemv_body). Only KSplit == 1 TokenPacked
+// schedules are barrier- and shared-memory-free and may share a real CTA.
 template <class Geometry, int ActiveTokens, class Schedule, class Output,
           class RowPolicy = Fp8GemvIdentityRows, bool PairRows = false,
           bool RuntimeColumns = false>
-__global__ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_simt_kernel(
-    const __nv_bfloat16* __restrict__ x, const std::uint8_t* __restrict__ weight_codes,
-    const __nv_bfloat16* __restrict__ row_scales, Output output, RowPolicy row_policy = {},
-    int columns = ActiveTokens) {
+__device__ __forceinline__ void fp8_simt_body(
+    int block_index, int thread_index, const __nv_bfloat16* __restrict__ x,
+    const std::uint8_t* __restrict__ weight_codes, const __nv_bfloat16* __restrict__ row_scales,
+    Output output, RowPolicy row_policy = {}, int columns = ActiveTokens) {
     const int live_tokens = RuntimeColumns ? columns : ActiveTokens;
     static_assert(ActiveTokens >= 2);
     static_assert(Schedule::kTokenTile <= ActiveTokens);
@@ -125,7 +127,7 @@ __global__ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void
     constexpr int kRows       = Schedule::kRowsPerWarp;
     constexpr int kTile       = Schedule::kTokenTile;
 
-    const int linear_block = static_cast<int>(blockIdx.x);
+    const int linear_block = block_index;
     int row_block;
     int token_tile;
     if constexpr (Schedule::kBlockOrder == Fp8SimtBlockOrder::RowsContiguous) {
@@ -144,8 +146,8 @@ __global__ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void
     __shared__ float ksplit_buf[Schedule::kKSplit > 1 ? Schedule::kKSplit : 1]
                                [Schedule::kKSplit > 1 ? Schedule::kRowWarps : 1]
                                [Schedule::kKSplit > 1 ? kCount : 1];
-    const int lane      = static_cast<int>(threadIdx.x) & 31;
-    const int warp      = static_cast<int>(threadIdx.x) >> 5;
+    const int lane      = thread_index & 31;
+    const int warp      = thread_index >> 5;
     const int row_warp  = warp % Schedule::kRowWarps;
     const int k_slice   = warp / Schedule::kRowWarps;
     const int row_begin = row_block * kStoredRowsPerCta + row_warp * kStoredRowsPerWarp;
@@ -178,7 +180,7 @@ __global__ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void
             constexpr int kPacksPerToken = kValuesPerPhase / 8;
             constexpr int kPacks         = kTile * kPacksPerToken;
             auto* destination            = reinterpret_cast<uint4*>(shared.activation);
-            for (int task = static_cast<int>(threadIdx.x); task < kPacks;
+            for (int task = thread_index; task < kPacks;
                  task += Schedule::kThreads) {
                 const int local_token = task / kPacksPerToken;
                 const int local_pack  = task - local_token * kPacksPerToken;
@@ -548,6 +550,18 @@ __global__ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void
             finish_token<PairRows>(output, row_policy, scale, row_begin, token, row_totals);
         }
     }
+}
+
+template <class Geometry, int ActiveTokens, class Schedule, class Output,
+          class RowPolicy = Fp8GemvIdentityRows, bool PairRows = false,
+          bool RuntimeColumns = false>
+__global__ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_simt_kernel(
+    const __nv_bfloat16* __restrict__ x, const std::uint8_t* __restrict__ weight_codes,
+    const __nv_bfloat16* __restrict__ row_scales, Output output, RowPolicy row_policy = {},
+    int columns = ActiveTokens) {
+    fp8_simt_body<Geometry, ActiveTokens, Schedule, Output, RowPolicy, PairRows, RuntimeColumns>(
+        static_cast<int>(blockIdx.x), static_cast<int>(threadIdx.x), x, weight_codes, row_scales,
+        output, row_policy, columns);
 }
 
 } // namespace qwengine::kernels::detail

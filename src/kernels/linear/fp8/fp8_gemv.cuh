@@ -162,11 +162,16 @@ struct Fp8RowScale {
     }
 };
 
+// The kernel body with the CTA index and thread index passed in, so a larger kernel can run whole
+// virtual CTAs of this GEMV inside its own launch (moe_decode.cu folds the shared expert this way)
+// with the identical FP32 order. Schedules with KSplit == 1 touch no shared memory and no barrier,
+// so several virtual CTAs may share one real CTA, one per Schedule::kThreads-thread group.
 template <class Geometry, class Schedule, class Output, class RowPolicy = Fp8GemvIdentityRows,
           bool PairRows = false>
-__global__ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_gemv_kernel(
-    const __nv_bfloat16* __restrict__ x, const std::uint8_t* __restrict__ weight_codes,
-    const __nv_bfloat16* __restrict__ row_scales, Output output, RowPolicy row_policy = {}) {
+__device__ __forceinline__ void fp8_gemv_body(
+    int block_index, int thread_index, const __nv_bfloat16* __restrict__ x,
+    const std::uint8_t* __restrict__ weight_codes, const __nv_bfloat16* __restrict__ row_scales,
+    Output output, RowPolicy row_policy = {}) {
     constexpr int kValuesPerPhase = kWarpSize * Schedule::kValuesPerLane;
     static_assert((Geometry::kInputRows % kValuesPerPhase) == 0);
     static_assert((Geometry::kOutputRows % Schedule::kRowsPerCta) == 0);
@@ -181,12 +186,12 @@ __global__ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void
     using Reduce = WarpKSplitReduce<Schedule::kKSplit, Schedule::kRowWarps, Schedule::kRowsPerWarp>;
     __shared__ typename Reduce::Storage reduce_storage;
 
-    const int lane     = static_cast<int>(threadIdx.x) & (kWarpSize - 1);
-    const int warp     = static_cast<int>(threadIdx.x) / kWarpSize;
+    const int lane     = thread_index & (kWarpSize - 1);
+    const int warp     = thread_index / kWarpSize;
     const int row_warp = warp % Schedule::kRowWarps;
     const int k_slice  = warp / Schedule::kRowWarps;
     const int row_begin =
-        static_cast<int>(blockIdx.x) * kStoredRowsPerCta + row_warp * kStoredRowsPerWarp;
+        block_index * kStoredRowsPerCta + row_warp * kStoredRowsPerWarp;
     const __nv_bfloat16* const activations = pdl_coherent(x);
     const std::uint64_t evict_pol =
         Schedule::kCodeCache == Fp8CodeCache::EvictFirst ? l2::policy<l2::Evict::first>() : 0ull;
@@ -322,6 +327,16 @@ __global__ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void
         finish_token_lanes<PairRows>(output, row_policy, Fp8RowScale{row_scales}, row_begin, 0,
                                      totals, lane, preloaded);
     }
+}
+
+template <class Geometry, class Schedule, class Output, class RowPolicy = Fp8GemvIdentityRows,
+          bool PairRows = false>
+__global__ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_gemv_kernel(
+    const __nv_bfloat16* __restrict__ x, const std::uint8_t* __restrict__ weight_codes,
+    const __nv_bfloat16* __restrict__ row_scales, Output output, RowPolicy row_policy = {}) {
+    fp8_gemv_body<Geometry, Schedule, Output, RowPolicy, PairRows>(
+        static_cast<int>(blockIdx.x), static_cast<int>(threadIdx.x), x, weight_codes, row_scales,
+        output, row_policy);
 }
 
 } // namespace qwengine::kernels::detail
