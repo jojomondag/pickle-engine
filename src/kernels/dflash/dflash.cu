@@ -646,6 +646,174 @@ __launch_bounds__(256) __global__
     }
 }
 
+
+// Two-phase variant of the split kernel (PICKLE_DFLASH_ATTN2=1): per CTA a chunk of keys is staged in
+// shared memory once, then all 16 (query, head) rows score it with whole-row dot products (no per-key
+// warp shuffles), the chunk softmax is taken row-wise and P @ V accumulates in registers. Same grid,
+// the same split partition and the same partial layout (o unnormalized, m, l) as dflash_swa_split_kernel,
+// so dflash_swa_merge_kernel is shared. Exact up to FP32 summation order.
+constexpr int kAttn2ChunkKeys = 72;                    // >= ceil((2048 + 7) / 32) = 65: one chunk per split
+constexpr int kAttn2KStride   = kDflashHeadDim + 8;    // 272 B rows: uint4 reads conflict-free per 8 lanes
+constexpr int kAttn2Rows      = 16;                    // 8 block queries x 2 GQA heads
+
+__launch_bounds__(256) __global__
+    void dflash_swa_split2_kernel(const __nv_bfloat16* __restrict__ q,
+                                  const __nv_bfloat16* __restrict__ k_block,
+                                  const __nv_bfloat16* __restrict__ v_block,
+                                  const __nv_bfloat16* __restrict__ k_ring,
+                                  const __nv_bfloat16* __restrict__ v_ring,
+                                  const std::int32_t* __restrict__ frontier_dev, std::int32_t B,
+                                  std::int32_t sliding_window, std::int32_t ring_mask,
+                                  bool is_causal, float* __restrict__ split_ws) {
+    const int split_id = static_cast<int>(blockIdx.x);
+    const int kv_h     = static_cast<int>(blockIdx.y);
+    const int q_pair   = static_cast<int>(blockIdx.z);
+    const int tid      = static_cast<int>(threadIdx.x);
+    const int warp     = tid >> 5;                     // = block query of the rows 2*warp, 2*warp+1
+    const int lane     = tid & 31;
+    const int qh0      = kv_h * 8 + q_pair * 2;
+
+    const std::int32_t frontier = *frontier_dev;
+    const std::int32_t lo_all   = max(0, frontier - (sliding_window - 1));
+    const std::int32_t hi_all   = frontier + B - 1;
+    const std::int32_t total_k  = hi_all - lo_all + 1;
+    const std::int32_t per      = (total_k + kDflashAttnSplits - 1) / kDflashAttnSplits;
+    const std::int32_t k_begin  = lo_all + split_id * per;
+    const std::int32_t k_end    = min(hi_all + 1, k_begin + per);
+
+    __shared__ __align__(16) __nv_bfloat16 s_k[kAttn2ChunkKeys][kAttn2KStride];
+    __shared__ __align__(16) __nv_bfloat16 s_v[kAttn2ChunkKeys][kDflashHeadDim];
+    __shared__ __align__(16) __nv_bfloat16 s_q[kAttn2Rows][kAttn2KStride];
+    __shared__ float s_p[kAttn2Rows][kAttn2ChunkKeys];
+    __shared__ float s_alpha[kAttn2Rows];
+
+    // Q rows r = q_idx * 2 + hh (hh 0/1 = heads qh0/qh1); rows of inactive queries are zero.
+    for (int i = tid; i < kAttn2Rows * (kDflashHeadDim / 8); i += 256) {
+        const int r = i / (kDflashHeadDim / 8), c = (i % (kDflashHeadDim / 8)) * 8;
+        const int qi = r >> 1, hh = r & 1;
+        uint4 v = make_uint4(0, 0, 0, 0);
+        if (qi < B) {
+            v = *reinterpret_cast<const uint4*>(
+                q + (static_cast<std::int64_t>(qi) * kDflashQHeads + qh0 + hh) * kDflashHeadDim + c);
+        }
+        *reinterpret_cast<uint4*>(&s_q[r][c]) = v;
+    }
+
+    constexpr float kScale = 0.08838834764831844f;  // 1 / sqrt(128)
+    // this thread's outputs: rows 2*warp + {0,1}, dims lane*4 .. +3
+    float o[2][4] = {{0.f, 0.f, 0.f, 0.f}, {0.f, 0.f, 0.f, 0.f}};
+    float m_run = -INFINITY, l_run = 0.0f;           // valid in lanes 0/1 of each warp (row 2*warp + lane)
+
+    for (std::int32_t c0 = k_begin; c0 < k_end; c0 += kAttn2ChunkKeys) {
+        const int n = min(kAttn2ChunkKeys, k_end - c0);
+        for (int i = tid; i < n * (kDflashHeadDim / 8); i += 256) {
+            const int j = i / (kDflashHeadDim / 8), c = (i % (kDflashHeadDim / 8)) * 8;
+            const std::int32_t p = c0 + j;
+            const __nv_bfloat16 *kp, *vp;
+            if (p < frontier) {
+                const std::int64_t off = static_cast<std::int64_t>(p & ring_mask) * kDflashKvDim + kv_h * kDflashHeadDim + c;
+                kp = k_ring + off; vp = v_ring + off;
+            } else {
+                const std::int64_t off = static_cast<std::int64_t>(p - frontier) * kDflashKvDim + kv_h * kDflashHeadDim + c;
+                kp = k_block + off; vp = v_block + off;
+            }
+            *reinterpret_cast<uint4*>(&s_k[j][c]) = *reinterpret_cast<const uint4*>(kp);
+            *reinterpret_cast<uint4*>(&s_v[j][c]) = *reinterpret_cast<const uint4*>(vp);
+        }
+        __syncthreads();
+
+        // scores: one (row, key) dot product of 128 per thread iteration
+        for (int i = tid; i < kAttn2Rows * n; i += 256) {
+            const int r = i / n, j = i - r * n;
+            const int qi = r >> 1;
+            const std::int32_t p    = c0 + j;
+            const std::int32_t p_q  = frontier + qi;
+            const std::int32_t lo   = max(0, p_q - (sliding_window - 1));
+            const std::int32_t hi   = is_causal ? p_q : (frontier + B - 1);
+            float sc = -INFINITY;
+            if (qi < B && p >= lo && p <= hi) {
+                float acc = 0.0f;
+#pragma unroll
+                for (int c = 0; c < kDflashHeadDim; c += 8) {
+                    const uint4 kr = *reinterpret_cast<const uint4*>(&s_k[j][c]);
+                    const uint4 qr = *reinterpret_cast<const uint4*>(&s_q[r][c]);
+                    const __nv_bfloat162* k2 = reinterpret_cast<const __nv_bfloat162*>(&kr);
+                    const __nv_bfloat162* q2 = reinterpret_cast<const __nv_bfloat162*>(&qr);
+#pragma unroll
+                    for (int e = 0; e < 4; ++e) {
+                        const float2 kf = __bfloat1622float2(k2[e]);
+                        const float2 qf = __bfloat1622float2(q2[e]);
+                        acc = fmaf(qf.x, kf.x, fmaf(qf.y, kf.y, acc));
+                    }
+                }
+                sc = acc * kScale;
+            }
+            s_p[r][j] = sc;
+        }
+        __syncthreads();
+
+        // row softmax of this chunk, merged into the running (m, l): warp w owns rows 2w, 2w+1
+#pragma unroll
+        for (int hh = 0; hh < 2; ++hh) {
+            const int r = warp * 2 + hh;
+            float mx = -INFINITY;
+            for (int j = lane; j < n; j += 32) mx = fmaxf(mx, s_p[r][j]);
+            mx = warp_max(mx);
+            const float m_old = __shfl_sync(0xffffffffu, m_run, hh);
+            const float m_new = fmaxf(m_old, mx);
+            float sum = 0.0f;
+            for (int j = lane; j < n; j += 32) {
+                const float sv = s_p[r][j];
+                const float w  = (sv == -INFINITY) ? 0.0f : __expf(sv - m_new);
+                s_p[r][j] = w;
+                sum += w;
+            }
+            sum = df_warp_sum(sum);
+            const float alpha = (m_old == -INFINITY) ? 0.0f : __expf(m_old - m_new);
+            if (lane == hh) {
+                l_run = fmaf(l_run, alpha, sum);
+                m_run = m_new;
+            }
+            if (lane == 0) s_alpha[r] = alpha;
+        }
+        __syncwarp();
+
+        // P @ V (the rows of this warp only: no CTA barrier needed between softmax and PV)
+#pragma unroll
+        for (int hh = 0; hh < 2; ++hh) {
+            const float a = s_alpha[warp * 2 + hh];
+#pragma unroll
+            for (int e = 0; e < 4; ++e) o[hh][e] *= a;
+        }
+        for (int j = 0; j < n; ++j) {
+            const uint2 vr = *reinterpret_cast<const uint2*>(&s_v[j][lane * 4]);
+            const float2 v0 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vr.x));
+            const float2 v1 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vr.y));
+            const float w0 = s_p[warp * 2][j], w1 = s_p[warp * 2 + 1][j];
+            o[0][0] = fmaf(w0, v0.x, o[0][0]); o[0][1] = fmaf(w0, v0.y, o[0][1]);
+            o[0][2] = fmaf(w0, v1.x, o[0][2]); o[0][3] = fmaf(w0, v1.y, o[0][3]);
+            o[1][0] = fmaf(w1, v0.x, o[1][0]); o[1][1] = fmaf(w1, v0.y, o[1][1]);
+            o[1][2] = fmaf(w1, v1.x, o[1][2]); o[1][3] = fmaf(w1, v1.y, o[1][3]);
+        }
+        __syncthreads();   // s_k / s_v / s_p are rewritten by the next chunk
+    }
+
+    if (warp < B) {
+#pragma unroll
+        for (int hh = 0; hh < 2; ++hh) {
+            float* out = split_ws + ((static_cast<std::int64_t>(warp) * kDflashQHeads + qh0 + hh) * kDflashAttnSplits +
+                                     split_id) * kDflashAttnSplitStride;
+            *reinterpret_cast<float4*>(out + lane * 4) = make_float4(o[hh][0], o[hh][1], o[hh][2], o[hh][3]);
+            const float m = __shfl_sync(0xffffffffu, m_run, hh);
+            const float l = __shfl_sync(0xffffffffu, l_run, hh);
+            if (lane == 0) {
+                out[kDflashHeadDim]     = (l > 0.0f) ? m : -INFINITY;
+                out[kDflashHeadDim + 1] = l;
+            }
+        }
+    }
+}
+
 __launch_bounds__(32) __global__
     void dflash_swa_merge_kernel(const float* split_ws,
                                  __nv_bfloat16* __restrict__ attn_out) {
@@ -1230,6 +1398,17 @@ void dflash_swa_attention(const __nv_bfloat16* q, const __nv_bfloat16* k_block,
         const char* v = std::getenv("PICKLE_DFLASH_SWA_ILP");
         return !(v && v[0] == '0');
     }();
+    // PICKLE_DFLASH_ATTN2=1: the two-phase split kernel (not bit-identical: FP32 summation order).
+    static const bool attn2 = [] {
+        const char* v = std::getenv("PICKLE_DFLASH_ATTN2");
+        return v && v[0] == '1';
+    }();
+    if (attn2 && B <= kDflashBlockSize) {
+        dflash_swa_split2_kernel<<<dim3(kDflashAttnSplits, kDflashKvHeads, 4), 256, 0, stream>>>(
+            q, k_block, v_block, k_ring, v_ring, frontier_dev, B, sliding_window, ring_cap - 1,
+            is_causal, split_ws);
+        CUDA_CHECK(cudaGetLastError());
+    } else
     CUDA_CHECK(df_launch(tile_ilp ? dflash_swa_split_kernel<true> : dflash_swa_split_kernel<false>,
                          dim3(kDflashAttnSplits, kDflashKvHeads, 4), dim3(256), 0, stream, q,
                          k_block, v_block, k_ring, v_ring, frontier_dev, B, sliding_window,
