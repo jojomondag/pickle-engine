@@ -2573,3 +2573,46 @@ started there: worktree pickle-engine-sup2, branch sup-agent-workload: a synthet
 ab-real --workload agent2 that reproduces the REAL turn shape (class mix, copies from the prompt, tokens per
 round 3.94-4.07), validated against the round trace, with its noise floor. Until it lands, sizes measured on
 real_agent overstate structure levers.)
+
+## Iteration 31: results and verdict (orchestrator, 03:50)
+Five foreground workers (worktrees pickle-engine-i31-w1..w5); all numbers MEASURED unless marked.
+| lever (rung) | result | verdict |
+|---|---|---|
+| W1 incremental prepare (r1), iter31-turnfix 7761eac (= sup-turn-fixed-cost + main) | Desktop, 172K, 36 pairs: fixed cost per turn 53.0 -> 17.6 ms (7.8-9.1 ms from turn 10), turn wall ratio 0.723 [0.667, 0.779] (aidator 0.682). Prompt ids identical: 840 unit turns, 36/36 live cross-checks. Greedy within 0.3 % of main. | KEPT |
+| W1 PICKLE_KV_PERSIST desktop confirmation | First turn after restart: 0.055 s vs 4.08 s at 98K, 0.067 s vs 6.83 s at 153K; answer token-identical to the warm server 4/4; save 0.7-1.1 s at stop, load 0.8-1.2 s at start, file 1.6-2.5 GiB, mode 0600. Works with the incremental prepare (first turn full prepare 14-16 ms, KV hit). | ENABLED in ~/.local/bin/basalt-serve (PICKLE_KV_PERSIST default 1 there; backup basalt-serve.bak.20261207-*) |
+| W3 small deltas (r1), iter31-window-delta 5c96895 | Queue 11 as written LOSES: verify windows beat prefill only below T~16 (T=64: 38 ms vs 21 ms); real deltas are >= 60 tokens. Real cause of the "20 ms fixed": a cliff at T>16 where launches switch to grids sized for 4K chunks (GR down GEMM +4.6 ms, others +3.5 ms). Fix PICKLE_SMALL_PREFILL=1 (split-K GEMM, QSA key splits): -4..-6 ms per warm turn at every delta size, server prompt_ms ratio 0.80 [0.73, 0.88]. NOT bit-exact (FP32 summation order; argmax 905/944 rows, same size as today's chunk-boundary noise 901/944). | MERGED DEFAULT OFF; default-on needs the gate (below) |
+| W4 pickle-release (tooling), iter31-release-gate dcf3fbe | Waits on the GPU lock (exit 75 = no verdict), rejects only when the new server was up and wrong while the old one was right, never stops :8090 within 2 min of a request, restores the old checkout on build failure; 33/33 fake-server tests. | KEPT |
+| W4 owed gate/identity | The KL/argmax/PPL/EOS gate (PICKLE_GATE) DOES NOT EXIST in code, only the design (LIVING-ARCHITECTURE §6); ledger corrected. pickle-identity is unusable for comparing builds: it hashes the whole git tree (a PROGRESS commit changes it) and every PICKLE_* variable incl. PICKLE_BENCH/HOST. | FINDING; both owed as real work |
+| W2 draft temperature (r1), iter31-draft-cal 9c1d8c9 | Offline, exact importance-weighted estimator, held-out: global t=0.2 +3.7 % tokens/round [+3.4, +4.0] (real +4.4 %, agent +0.6 %); per-position adds 0.17. In the engine (exact, q' used for both draw and accept): ab-real 32 seeds -0.42 % [-2.3, +1.4] at t=0.2, +0.26 % at 0.4. Cause: with a sharper q the width controller widens (mean T 4.52 -> 4.91) and accept/draft falls .542 -> .497. | DROPPED as is (branch kept; needs the controller re-tuned jointly) |
+| W5 draft adaptation feasibility (r0), iter31-draft-adapt fcd6ee3 | Head-only fine-tune (selector W_g + a new term, ~2 MB), gated to inside tool calls: held-out teacher-forced accepted drafts/block +164..+186 % on synthetic agent turns; chat/code 0 (and -14..-26 % ungated). Under the auto policy lookup carries 61 % of agent rounds, so ESTIMATED +5.7-7 % tokens/round on the synthetic workload. | PASSES the +5 % bar on SYNTHETIC turns only; see caveat |
+CAVEAT on W5 (supervisor's real round trace, 03:12): the synthetic real_agent workload is 72 % XML structure tokens,
+real turns 14 %; forced-XML ceiling on real turns is <= 3 % of wall. W5's gain is mostly structure tokens, so on real
+turns expect <= 3 % from structure plus an unknown share of "free argument text" (23 % of rounds, acceptance 0.61,
+the largest leftover). The adaptation must be re-measured on dumps of REAL turns (PICKLE_DADAPT_DUMP on
+bench/real_round_trace.py) before any integration is built.
+
+COMBINED CANDIDATE iter31-merge cdc0899 (main + W1 + W4 + W3 default off), n=1 per machine:
+- aidator: QA 20/20, code 5/5, svg 1296, codegen 1073, longcode 1072, chat 637, prose 608, prefill 26463, real 857.3
+  (same-night main: 1297 / 1073 / 637 / 608 / 26473 / 857.1): nothing moved, as expected (host-side lever).
+- desktop: QA 20/20, code 5/5, svg 1258, codegen 1040, chat 621, prose 595, prefill 25557, real 850.9 (best; main's
+  run 1260 / 1044 / 621 / 596 / 25661 / 802.8; real is 4 seeds, path luck, not claimed as a gain).
+Verdict: MERGED to main, bests updated per metric, released. HONEST SIZE: the real-turn win is host-side: ~35 ms less
+fixed cost per warm turn at 172K (turn wall -28 % desktop on ~40-token agent turns), and restarts no longer cost a
+4-7 s re-prefill. Decode under sampling did not move this iteration.
+
+NEXT (ordered):
+1. Pinned-pool pre-allocation (W1 finding): ConversationCache::reserve() runs cudaMallocHost (~17 ms each) on the
+   engine thread after every request for the first ~10 turns; that is the 19 ms vs 8.5 ms early-turn cost, and it
+   slows decode on those turns (682 vs 731 tok/s). Allocate once at start or off the engine thread.
+2. Host prep 11.5 ms on the full path / tokenise 13-14 ms after a restart; and PICKLE_SMALL_PREFILL default-on
+   decision: needs an aidator guardrail (5 runs each side; desktop n=1 showed prose -3.2 %, svg +7.9 % = text luck)
+   and a stated tolerance, since it is chunk-boundary-sized numeric noise, not bit-exact.
+3. Build the real gate (KL/argmax/PPL/EOS vs a frozen reference; PICKLE_LOGIT_DUMP + W3's bench/logit_compare.py and
+   qwengine-profile --logit-dump are the pieces) and fix pickle-identity (hash engine sources only; whitelist knobs).
+4. Draft levers are judged on the supervisor's real round trace only (baseline 3.943 / 4.069 tokens/round): (a)
+   lookup-vs-DFlash choice (sup3), (b) W5 head adaptation re-trained and re-scored on real-turn dumps, (c) W2's
+   sharper q together with a controller re-fit (the trace + importance estimator can score every width offline).
+5. Rebuild the real_agent bench workload from the real class mix (14 % structure, 23 % free args, 20-25 % copy).
+6. Small bugs seen: bench/pickle-bench with PICKLE_REMOTE_DIR rsync --delete wipes remote results/; it restarts the
+   server holding fd 9 on the GPU lock (`basalt-serve start 9>&-`); tests silently skip without
+   QWENGINE_TEST_TOKENIZER_DIR on the desktop; stale comment in dflash_parallel_sel().
