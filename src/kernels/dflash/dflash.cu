@@ -1124,6 +1124,55 @@ inline bool dflash_parallel_sel() {
     return e < 0 ? true : e == 1;
 }
 
+// Draft-temperature calibration under sampling (iteration 31, tools/draftcal_fit.py). The sampled
+// selector draws slot i from q_i = softmax(score / t_i) instead of softmax(score / T_request):
+//   PICKLE_DRAFT_TAU=<t>               one draft temperature for every slot
+//   PICKLE_DRAFT_TAU_POS=<t1,...,t7>   per-slot temperatures (wins over PICKLE_DRAFT_TAU)
+// t_i is capped at the request temperature (never hotter than stock); unset = today's behaviour
+// (t_i = T_request, bit-identical). Greedy (T <= 0) ignores both. EXACTNESS: dists_out[i] holds the
+// very q_i the draft was drawn from, and speculative acceptance reads dists_out (min(1, p/q) and the
+// residual max(p - q, 0)), so the output distribution stays the target's for any t_i > 0. conf_out
+// keeps the request-temperature probability of the chosen token, so the speculation controller sees
+// the same confidence scale as before.
+struct DraftTau {
+    float t[kDflashBlockSize];
+    int on;
+};
+
+inline DraftTau draft_tau_env() {
+    static const DraftTau v = [] {
+        DraftTau d{};
+        d.on = 0;
+        for (int i = 0; i < kDflashBlockSize; ++i) d.t[i] = 0.0f;
+        if (const char* e = std::getenv("PICKLE_DRAFT_TAU"); e != nullptr && e[0] != '\0') {
+            const float t = std::strtof(e, nullptr);
+            if (t > 0.0f) {
+                for (int i = 0; i < kDflashBlockSize; ++i) d.t[i] = t;
+                d.on = 1;
+            }
+        }
+        if (const char* e = std::getenv("PICKLE_DRAFT_TAU_POS"); e != nullptr && e[0] != '\0') {
+            const char* c = e;
+            float last    = 0.0f;
+            int n         = 0;
+            while (*c != '\0' && n < kDflashBlockSize) {
+                char* end     = nullptr;
+                const float t = std::strtof(c, &end);
+                if (end == c) break;
+                if (!(t > 0.0f)) throw std::invalid_argument("PICKLE_DRAFT_TAU_POS: values must be > 0");
+                d.t[n++] = last = t;
+                c            = end;
+                while (*c == ',' || *c == ' ') ++c;
+            }
+            if (n == 0) throw std::invalid_argument("PICKLE_DRAFT_TAU_POS: no values");
+            for (int i = n; i < kDflashBlockSize; ++i) d.t[i] = last;  // last value repeats
+            d.on = 1;
+        }
+        return d;
+    }();
+    return v;
+}
+
 __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
     const float* __restrict__ topk_vals, const std::int32_t* __restrict__ topk_ids,
     const float* __restrict__ g_proj, const __nv_bfloat16* __restrict__ pred_cb,
@@ -1131,7 +1180,7 @@ __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
     const std::int32_t* __restrict__ frontier_dev, const std::uint32_t* __restrict__ seq_dev,
     const SamplingConfig* __restrict__ cfg_ptr, std::int32_t slots,
     std::int32_t* __restrict__ drafts_out, DraftDistribution* __restrict__ dists_out,
-    float* __restrict__ conf_out, int parallel_sel) {
+    float* __restrict__ conf_out, int parallel_sel, DraftTau tau) {
     const int r    = static_cast<int>(threadIdx.x);  // 0..255
     const int cand = r >> 4;                         // 0..15 (16 candidates in parallel!)
     const int sub  = r & 15;                         // 0..15 (16 threads per candidate)
@@ -1215,10 +1264,14 @@ __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
                 if (dists_out) dists_out[i].n = 0;
             } else {
                 const float inv_t = 1.0f / cfg.temperature;
+                // The draft temperature of this slot (PICKLE_DRAFT_TAU*; capped at T). Off: inv_d
+                // == inv_t, the exact same arithmetic as before.
+                const bool calib  = tau.on != 0 && tau.t[i] < cfg.temperature;
+                const float inv_d = calib ? 1.0f / tau.t[i] : inv_t;
                 float probs[kDflashSelectorTopK];
                 float z = 0.0f;
                 for (int c = 0; c < kDflashSelectorTopK; ++c) {
-                    probs[c] = expf((scores[c] - max_s) * inv_t);
+                    probs[c] = expf((scores[c] - max_s) * inv_d);
                     z += probs[c];
                 }
                 const float inv_z = 1.0f / z;
@@ -1242,7 +1295,17 @@ __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
                         break;
                     }
                 }
-                conf = probs[best];
+                if (calib) {
+                    // A sharp q underflows the tail to 0: the rounding fallback (u >= final cdf)
+                    // must still land on a token with q > 0, so acceptance finds it in dists_out.
+                    while (best > 0 && !(probs[best] > 0.0f)) --best;
+                    // controller confidence on the request-temperature scale, as without calibration
+                    float zt = 0.0f;
+                    for (int c = 0; c < kDflashSelectorTopK; ++c) zt += expf((scores[c] - max_s) * inv_t);
+                    conf = expf((scores[best] - max_s) * inv_t) / zt;
+                } else {
+                    conf = probs[best];
+                }
             }
             const std::int32_t chosen = s_cids[best];
             drafts_out[i]             = chosen;
@@ -1430,7 +1493,7 @@ void dflash_select_candidates(const float* topk_vals, const std::int32_t* topk_i
                               cudaStream_t stream, float* conf_out) {
     dflash_select_candidates_kernel<<<1, 256, 0, stream>>>(
         topk_vals, topk_ids, g_proj, pred_cb, succ_cb, anchor_dev, frontier_dev, seq_dev, config,
-        slots, drafts_out, dists_out, conf_out, dflash_parallel_sel() ? 1 : 0);
+        slots, drafts_out, dists_out, conf_out, dflash_parallel_sel() ? 1 : 0, draft_tau_env());
     CUDA_CHECK(cudaGetLastError());
 }
 
