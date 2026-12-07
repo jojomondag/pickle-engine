@@ -2486,3 +2486,10 @@ codegen -2.0 % (below target in 3 of 5 runs), svg +2.4 %, QA 20/20, code 5/5. NO
 greedy output is not the true argmax at any width; NO_INJECT only makes the miss consistent. The worker continues
 on the root: a full-head rescore only when the fast head's margin cannot rule a miss out (exact by construction),
 target under 0.5 % cost. Do not merge the switches as default until that follow-up.)
+
+(02:57, supervising session: the desktop GPU was idle on two checks in a row with an empty queue, so a new
+supervisor worker started there: worktree pickle-engine-sup2, branch sup-real-round-trace, on iter30's NEXT item 6:
+a per-round trace of turns shaped like the user's real tool-call turns (class of the first rejected token, missed
+verbatim copies, per-lever ceilings on the REAL shape), so lookup choice / splice / forced structure are judged on
+real numbers instead of the synthetic trace that overstated them. Running supervisor workers now: sup3 (lookup
+choice), sup5 (exact greedy head), sup2 (this one).)
