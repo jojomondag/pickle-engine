@@ -127,6 +127,13 @@ tools/pickle-gate compare REF.bin CAND.bin     # offline, no GPU
 | `PICKLE_SMALL_PREFILL=1` | 0 | 0.9574 | 0.9101 | 3.7e-2 | 9.75 | 0.98599 | EOS 16/16 same, text 3/16 same | **FAIL** |
 | wrong checkpoint (Stock instead of OpenUncensored) | 0 | 0.9156 | 0.8287 | 1.2e-1 | 11.26 | 1.00628 | EOS 16/16 same, text 4/16 same | **FAIL** |
 
+**aidator replication** (ref `4883ace9c28e1599`, same day): main vs main bit-identical 7370/7370;
+`--chunk 2048` argmax 0.9982, mean KL 6.515e-4 (the same numbers as the desktop); SMALL_PREFILL
+argmax 0.9573 FAIL; wrong checkpoint argmax 0.9157 FAIL. **Cross-machine** (desktop ref vs aidator
+ref): bit-identical except the license item (1076 rows, from row 0: logit diffs ~0.1, mean KL
+8.5e-5, argmax 0.9991) — one prefill size (T = 1077) takes a different kernel path on the two
+cards; references are therefore per machine, and that path is worth a look.
+
 The engine is deterministic run-to-run (two processes, two servers: bit-identical). A
 chunk-boundary shift only moves the long item (the short items fit one chunk either way):
 long100k argmax 0.9746-0.9766, mean KL 9.4e-3-9.5e-3. Thresholds:

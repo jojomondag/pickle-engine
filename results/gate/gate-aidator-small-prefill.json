@@ -1,0 +1,116 @@
+{
+ "label": "small-prefill",
+ "mode": "numeric",
+ "pass": false,
+ "fails": [
+  "argmax 0.9573 < 0.99",
+  "top5 0.9090 < 0.98",
+  "mean KL 3.67e-02 > 0.005",
+  "max KL 9.748 > 1.0",
+  "chat argmax 0.9262 < 0.95",
+  "chat mean KL 2.47e-02 > 0.02",
+  "prose argmax 0.9161 < 0.95",
+  "prose mean KL 2.27e-02 > 0.02",
+  "toolcall argmax 0.8835 < 0.95",
+  "toolcall mean KL 1.68e-01 > 0.02",
+  "termination length diff 0.64 > 0.5"
+ ],
+ "dist": {
+  "items": {
+   "chat": {
+    "rows": 840,
+    "bit_identical": 0,
+    "argmax": 0.9261904761904762,
+    "kl_mean": 0.024653074331280708,
+    "kl_max": 2.173545712166246,
+    "ppl_ref": 8.69284150913924,
+    "ppl_cand": 8.787296274574286
+   },
+   "code": {
+    "rows": 1612,
+    "bit_identical": 0,
+    "argmax": 0.9801488833746899,
+    "kl_mean": 0.0132061791452982,
+    "kl_max": 0.7433475211921099,
+    "ppl_ref": 1.5978154546963403,
+    "ppl_cand": 1.6108399689782535
+   },
+   "svg": {
+    "rows": 1403,
+    "bit_identical": 0,
+    "argmax": 0.9893086243763364,
+    "kl_mean": 0.0023317827338943838,
+    "kl_max": 0.39666840582195695,
+    "ppl_ref": 1.4525993361944867,
+    "ppl_cand": 1.448648060840311
+   },
+   "prose": {
+    "rows": 691,
+    "bit_identical": 0,
+    "argmax": 0.9160636758321273,
+    "kl_mean": 0.022680925927919333,
+    "kl_max": 1.036696408518994,
+    "ppl_ref": 4.863140143080818,
+    "ppl_cand": 4.843911731367626
+   },
+   "license": {
+    "rows": 1076,
+    "bit_identical": 0,
+    "argmax": 0.9990706319702602,
+    "kl_mean": 8.398685325606147e-05,
+    "kl_max": 0.0627909834732099,
+    "ppl_ref": 1.0079410047944732,
+    "ppl_cand": 1.0082148259805828
+   },
+   "toolcall": {
+    "rows": 1236,
+    "bit_identical": 0,
+    "argmax": 0.883495145631068,
+    "kl_mean": 0.1680173458680674,
+    "kl_max": 9.747996490834042,
+    "ppl_ref": 112.24228186320681,
+    "ppl_cand": 102.00956660583532
+   },
+   "long100k": {
+    "rows": 512,
+    "bit_identical": 0,
+    "argmax": 0.994140625,
+    "kl_mean": 0.0035557490516745184,
+    "kl_max": 0.1648462660956021,
+    "ppl_ref": 2.040677355583105,
+    "ppl_cand": 2.036421934216232
+   }
+  },
+  "rows": 7370,
+  "bit_identical": 0,
+  "argmax": 0.9572591587516961,
+  "argmax_rows": 7055,
+  "top5": 0.9089823609226595,
+  "kl_mean": 0.03670574044421095,
+  "kl_max": 9.747996490834042,
+  "kl_p99": 0.6546662159536718,
+  "ppl_ref": 4.098985539090952,
+  "ppl_cand": 4.041920668791548,
+  "ppl_ratio": 0.9860782943108259
+ },
+ "term": {
+  "prompts": 16,
+  "same_text": 3,
+  "same_eos_state": 16,
+  "same_len": 5,
+  "max_len_rel_diff": 0.6363636363636364,
+  "ref_eos": 15,
+  "cand_eos": 15
+ },
+ "limits": {
+  "argmax_min": 0.99,
+  "top5_min": 0.98,
+  "kl_mean_max": 0.005,
+  "kl_max_max": 1.0,
+  "ppl_ratio_max": 1.005,
+  "item_argmax_min": 0.95,
+  "item_kl_mean_max": 0.02,
+  "term_eos_min": 1.0,
+  "term_len_tol": 0.5
+ }
+}
