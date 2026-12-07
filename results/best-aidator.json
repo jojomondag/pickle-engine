@@ -1,15 +1,15 @@
 {
  "qa": 20,
  "code": 5,
- "svg": 1290,
+ "svg": 1299,
  "codegen": 1133,
  "longcode": 1150,
  "chat": 692,
  "prose": 615,
- "prefill": 26036,
+ "prefill": 26474,
  "real": 859.2,
  "real_chat": 717.9,
  "real_code": 874.4,
- "real_mixed": 1028.7,
- "tag": "wezgine-boost-noinline + iter22 gamma125c (conf-gamma 1.25) + iter24-ys svg 1290 + iter24-full real 855.7"
+ "real_mixed": 1045.8,
+ "tag": "wezgine-boost-noinline + iter22 gamma125c (conf-gamma 1.25) + iter24-ys svg 1290 + iter24-full real 855.7 + i30-merge"
 }

@@ -148,6 +148,15 @@ def main():
     check(ab.verdict(1.05, 1.02, 1.08)[1] == "WIN" and ab.verdict(0.95, 0.9, 0.98)[1] == "LOSS"
           and ab.verdict(1.0, 0.99, 1.01)[1] == "INCONCLUSIVE", "verdict WIN / LOSS / INCONCLUSIVE")
     check("B vs A: +5.0% [+2.0, +8.0] -> WIN" == ab.verdict(1.05, 1.02, 1.08)[0], "verdict line format")
+    check(ab.verdict(1.0005, 1.0001, 1.0011, ab.min_effect_pct(0.13, 24))[1] == "INCONCLUSIVE",
+          "verdict floor: the sup-fast-path A/A (+0.05% [+0.01, +0.11], sd 0.13%, 24 pairs) is INCONCLUSIVE")
+    check(ab.verdict(0.998, 0.996, 0.9995, 0.3)[1] == "INCONCLUSIVE", "verdict floor applies to LOSS too")
+    check(ab.verdict(1.005, 1.003, 1.007, 0.3)[1] == "WIN", "a +0.5% effect above the 0.3% floor stays a WIN")
+    check(abs(ab.min_effect_pct(0.13, 24) - 0.3) < 1e-12, "floor = 0.3% when 3 sd/sqrt(n) is smaller")
+    check(abs(ab.min_effect_pct(6.0, 36) - 3.0) < 1e-9, "floor = 3 sd/sqrt(n) when that is larger (6%, 36 pairs -> 3%)")
+    check(ab.bench.warmup_seed_fixed(ab.bench.server_env()) is True, "bench servers fix the warmup seed by default")
+    check(ab.bench.warmup_seed_fixed(ab.bench.server_env({"PICKLE_DET_WARMUP": "0"})) is False,
+          "PICKLE_DET_WARMUP=0 overrides it")
 
     tmp = tempfile.mkdtemp(prefix="ab-real-test-")
     fake = os.path.join(tmp, "fake-serve")

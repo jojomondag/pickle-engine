@@ -3,12 +3,12 @@
  "code": 5,
  "svg": 1275,
  "codegen": 1047,
- "chat": 612,
- "prose": 573,
- "prefill": 24165,
+ "chat": 621,
+ "prose": 596,
+ "prefill": 25661,
  "real": 819.5,
  "real_chat": 709.4,
  "real_code": 811.4,
- "real_mixed": 956.0,
- "tag": "desktop-final (2026-12-06, wezgine+vision engine) + desktop-1206-2225"
+ "real_mixed": 987.0,
+ "tag": "desktop-final (2026-12-06, wezgine+vision engine) + desktop-1206-2225 + i30-merge-desk"
 }

@@ -338,8 +338,14 @@ void ModelRuntime::prefill(std::span<const int32_t> tokens, const PrefillHooks* 
     while (done < tokens.size()) {
         int32_t T =
             int32_t(std::min<std::size_t>(std::size_t(options_.prefill_chunk), tokens.size() - done));
-        // Snapshot hooks see exact 4096-token boundaries even with nondivisor chunk sizes.
-        if (hooks && hooks->after_chunk) T = std::min(T, 4096 - position_ % 4096);
+        // Snapshot hooks see exact chunk_boundary positions even with nondivisor chunk sizes.
+        // (Cutting only where the hook needs it: every extra cut costs a whole chunk pass,
+        // ~17-20 ms of fixed cost at any depth, and can push a 2048+ token warm delta into two
+        // exact-path chunks.)
+        if (hooks && hooks->after_chunk && hooks->chunk_boundary > 0) {
+            const int32_t b = hooks->chunk_boundary;
+            T = std::min(T, b - position_ % b);
+        }
         const bool last     = done + std::size_t(T) == tokens.size();
         const bool has_next = !last || next_token.has_value();
         const int32_t next  = last ? next_token.value_or(0) : tokens[done + std::size_t(T)];
@@ -366,7 +372,16 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
     ++state_version_;
 
     auto* stage = static_cast<int32_t*>(input_staging_->data());
+    // PICKLE_PREFILL_TIMING=1: one line per chunk with host wall times (entry sync, PLE gather,
+    // enqueue, GPU wait, hook) to separate per-call constants from per-token work.
+    static const bool chunk_timing = [] {
+        const char* e = std::getenv("PICKLE_PREFILL_TIMING");
+        return e != nullptr && (e[0] == '1' || e[0] == '2');
+    }();
+    using TClock   = std::chrono::steady_clock;
+    const auto tc0 = chunk_timing ? TClock::now() : TClock::time_point{};
     CUDA_CHECK(cudaStreamSynchronize(stream_));
+    const auto tc1 = chunk_timing ? TClock::now() : TClock::time_point{};
     auto& prof = PrefillProfiler::get();
     if (prof.on()) {
         prof.mark(stream_, "chunk_total");
@@ -489,7 +504,9 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
         forward_->dflash_context_materialize(T, nullptr, nullptr, p0, stream_);
     }
     if (prof.on()) prof.mark_end(stream_, "mtp_dflash");
+    const auto tc2 = chunk_timing ? TClock::now() : TClock::time_point{};
     CUDA_CHECK(cudaStreamSynchronize(stream_));
+    const auto tc3 = chunk_timing ? TClock::now() : TClock::time_point{};
     if (prof.on()) {
         prof.mark_end(stream_, "chunk_total");
         prof.flush();
@@ -506,6 +523,16 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
         const auto th1 = std::chrono::steady_clock::now();
         if (prof.on())
             prof.add_us("snapshot_hook", PrefillProfiler::us_between<std::chrono::steady_clock>(th0, th1));
+    }
+    if (chunk_timing) {
+        const auto ms = [](TClock::time_point a, TClock::time_point b) {
+            return std::chrono::duration<double, std::milli>(b - a).count();
+        };
+        const auto tc4 = TClock::now();
+        spdlog::info("chunktime p0={} T={} entry_sync={:.3f}ms gather={:.3f}ms enqueue={:.3f}ms "
+                     "gpu_wait={:.3f}ms hook={:.3f}ms total={:.3f}ms",
+                     p0, T, ms(tc0, tc1), ms(tc1, tg1), ms(tg1, tc2), ms(tc2, tc3), ms(tc3, tc4),
+                     ms(tc0, tc4));
     }
 }
 

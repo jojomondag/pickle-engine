@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -119,6 +120,10 @@ public:
 
     void warmup();
 
+    // Shutdown: every running and later request is cancelled at its next poll, so HTTP workers
+    // return promptly and the engine can be torn down (and its KV persisted) within the stop timeout.
+    void begin_shutdown() noexcept { shutting_down_->store(true, std::memory_order_release); }
+
 private:
     enum class DeadlinePolicy : std::uint8_t {
         ClientPendingTimeout,
@@ -136,6 +141,7 @@ private:
     ServeOptions options_;
     std::unique_ptr<qwengine::Engine> engine_;
     std::shared_ptr<RequestCapacity> request_capacity_;
+    std::shared_ptr<std::atomic<bool>> shutting_down_ = std::make_shared<std::atomic<bool>>(false);
 };
 
 } // namespace qwengine::serve

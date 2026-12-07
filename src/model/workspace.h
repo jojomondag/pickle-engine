@@ -87,7 +87,7 @@ struct Workspace {
   int32_t dflash_max_ctx_rows = 0;        // min(max_tokens, kDflashRingCapacity)
   __nv_bfloat16* dflash_feat = nullptr;   // [dflash_max_ctx_rows][10240]
   __nv_bfloat16* dflash_ctx = nullptr;    // [dflash_max_ctx_rows][2048]
-  __nv_bfloat16* dflash_ctx_kv = nullptr; // [dflash_max_ctx_rows][512]
+  __nv_bfloat16* dflash_ctx_kv = nullptr; // [5 layers][dflash_max_ctx_rows][512]
   __nv_bfloat16* dflash_x = nullptr;      // [8][2048]
   __nv_bfloat16* dflash_n = nullptr;      // [8][2048]
   __nv_bfloat16* dflash_conv_proj = nullptr;  // [8][512]
