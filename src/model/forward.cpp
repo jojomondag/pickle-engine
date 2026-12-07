@@ -132,9 +132,26 @@ void Forward::embed(const StepIo& io, cudaStream_t s) {
 void Forward::gr_front(const float* X, int32_t T, const float* hc_norm,
                        const __nv_bfloat16* inject, const Fp8Weight& down, cudaStream_t s) {
     Workspace& ws = *ctx_.ws;
-    if (!ctx_.dense_bf16 && ctx_.fp8_path != k::Fp8LinearPath::A8 && T <= k::kGrNormDownMaxTokens) {
-        k::gr_norm_down(X, T, hc_norm, inject, down.codes, down.scales, ws.Xn,
-                        inject ? ws.inj : nullptr, ws.r, s);
+    // PICKLE_DELTA_GR_SLICE=<max T> (default 0 = off): small prefill chunks above 16 tokens run
+    // the fused decode/verify front (gr_norm_down) in 16-token slices instead of gr_norm + the
+    // A16 [256 x 8192] GEMM, whose narrow-N tile grid (8 CTAs up to T = 64, K = 8192 serial)
+    // costs ~55 us per call (~4.5 ms per small chunk, 80 calls). gr_norm_down's per-token
+    // results do not depend on the slice width, so every token of the chunk gets exactly the
+    // numbers a decode/verify step gives it (versus gr_norm + linear only FP32 summation order
+    // differs).
+    static const int32_t kGrSliceMax = [] {
+        const char* e = std::getenv("PICKLE_DELTA_GR_SLICE");
+        return (e != nullptr && e[0] != '\0') ? int32_t(std::atoi(e)) : 0;
+    }();
+    if (!ctx_.dense_bf16 && ctx_.fp8_path != k::Fp8LinearPath::A8 &&
+        (T <= k::kGrNormDownMaxTokens || T <= kGrSliceMax)) {
+        for (int32_t o = 0; o < T; o += k::kGrNormDownMaxTokens) {
+            const int32_t n = std::min<int32_t>(k::kGrNormDownMaxTokens, T - o);
+            k::gr_norm_down(X + std::size_t(o) * dims::kStreamHidden, n, hc_norm, inject,
+                            down.codes, down.scales, ws.Xn + std::size_t(o) * dims::kStreamHidden,
+                            inject ? ws.inj + std::size_t(o) * dims::kStreams : nullptr,
+                            ws.r + std::size_t(o) * dims::kGrLowRankPadded, s);
+        }
         return;
     }
     k::gr_norm(X, T, hc_norm, inject, ws.Xn, inject ? ws.inj : nullptr, s);
