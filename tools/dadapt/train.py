@@ -26,6 +26,7 @@ ap.add_argument("--load", default="", help="start from / evaluate a saved head (
 ap.add_argument("--classes", action="store_true", help="per-class tables (needs cls from real_label.py)")
 ap.add_argument("--qrounds", action="store_true", help="engine-level estimate on the trace rounds (q_*, real_label.py), per test spec")
 ap.add_argument("--json-out", default="")
+ap.add_argument("--conf-gate", type=float, default=0.0, help="apply the tuned head only where stock max q < this")
 ap.add_argument("--no-select", action="store_true", help="keep the last step instead of the best validation step")
 ap.add_argument("--save", default="")
 ap.add_argument("--drop-test-turns", default="", help="comma list of test turn ids to drop (sensitivity)")
@@ -99,8 +100,13 @@ class Head(torch.nn.Module):
             return B["cval"] + dot
         extra = torch.einsum("nr,ncr->nc", B["h"] @ s.A.T, se)
         tuned = s.a[B["slot"]][:, None] * B["cval"] + s.b[B["slot"]][:, None] * dot + extra
+        g = B["intool"] if a.gate else torch.ones_like(B["intool"])
+        if a.conf_gate > 0:   # only where the stock draft is unsure (max q below the threshold)
+            st = self_stock(B)
+            g = g & (torch.softmax(st / a.tdraft, -1).max(-1).values < a.conf_gate)
+            return torch.where(g[:, None], tuned, st)
         if a.gate:
-            return torch.where(B["intool"][:, None], tuned, self_stock(B))
+            return torch.where(g[:, None], tuned, self_stock(B))
         return tuned
 
 def metrics(B, sc):
@@ -322,7 +328,7 @@ if a.qrounds:
     key = {}
     for i in range(len(te_np["y"])):
         key.setdefault((int(te_np["file"][i]), int(te_np["turn0"][i]), int(te_np["F"][i])), {})[int(te_np["slot"][i])] = i
-    allq = {k: [] for k in ["turn", "n", "g0", "g1", "src", "cls"]}
+    allq = {k: [] for k in ["turn", "n", "g0", "g1", "h0", "h1", "src", "cls"]}
     for si, spec in enumerate(a.test):
         path, _, sel = spec.partition(":")
         z = np.load(path)
@@ -334,18 +340,21 @@ if a.qrounds:
         miss = 0
         for t, p0_, k, n, src, c in zip(z["q_turn"][keepm], z["q_p0"][keepm], z["q_k"][keepm], z["q_n"][keepm],
                                         z["q_src"][keepm], z["q_cls"][keepm]):
-            g0 = g1 = 0.0
+            g0 = g1 = h0 = h1 = 0.0
             if src in ("M", "N") and k > 0:
                 sl = key.get((si, int(t), int(p0_)))
                 if sl is None:
                     miss += 1
                 else:
                     q0 = q1 = 1.0
-                    for j in range(k):
+                    for j in range(7):
                         if j not in sl:
                             break
-                        q0 *= al0[sl[j]]; q1 *= al1[sl[j]]; g0 += q0; g1 += q1
-            allq["turn"].append(si * 100000 + int(t)); allq["n"].append(int(n)); allq["g0"].append(g0); allq["g1"].append(g1)
+                        q0 *= al0[sl[j]]; q1 *= al1[sl[j]]
+                        if j < k:
+                            g0 += q0; g1 += q1
+                        h0 += q0; h1 += q1
+            allq["turn"].append(si * 100000 + int(t)); allq["n"].append(int(n)); allq["g0"].append(g0); allq["g1"].append(g1); allq["h0"].append(h0); allq["h1"].append(h1)
             allq["src"].append(str(src)); allq["cls"].append(int(c))
         print(f"qrounds {path}: {int(keepm.sum())} rounds, DFlash rounds without a dumped block {miss}")
     Q = {k: np.array(v) for k, v in allq.items()}
@@ -357,13 +366,16 @@ if a.qrounds:
         print(f"QROUNDS: {R} rounds, measured {base:.3f} tok/round; lookup share {lk:.3f}, DFlash share {dfl:.3f}; "
               f"teacher-forced stock accepted on DFlash rounds {tfm:.3f}; ESTIMATED tok/round with tuned head {est:.3f} "
               f"({100 * v:+.2f} % [{100 * ci[0]:+.2f}, {100 * ci[1]:+.2f}])")
+        v7, ci7 = boot_ratio(Q["n"] + Q["h1"] - Q["h0"], Q["n"].astype(float), np.ones(R), np.ones(R), Q["turn"])
+        print(f"QROUNDS width-7 upper bound (every DFlash round widened to 7, time ignored): {(Q['n'] + Q['h1'] - Q['h0']).sum() / R:.3f} "
+              f"({100 * v7:+.2f} % [{100 * ci7[0]:+.2f}, {100 * ci7[1]:+.2f}])")
         bycls = {}
         for g, names in GROUP.items():
             mk = np.isin(Q["cls"], [CLSN.index(x) for x in names])
             if mk.any():
                 bycls[g] = dict(rounds=float(mk.mean()), gain_tok_per_round=float((Q["g1"] - Q["g0"])[mk].sum() / R))
         print("  gain by round class (tokens/round contributed):", {g: round(x["gain_tok_per_round"], 4) for g, x in bycls.items()})
-        OUT["qrounds"] = dict(rounds=R, measured=base, est=est, rel=v, ci=ci, lookup_share=lk, dflash_share=dfl, bycls=bycls)
+        OUT["qrounds"] = dict(rounds=R, measured=base, est=est, rel=v, ci=ci, rel_w7=v7, ci_w7=ci7, lookup_share=lk, dflash_share=dfl, bycls=bycls)
 if a.json_out:
     json.dump(dict(args=vars(a), **OUT), open(a.json_out, "w"), indent=1)
 if a.examples:
