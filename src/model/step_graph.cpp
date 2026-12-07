@@ -399,6 +399,7 @@ StepResult StepRunner::finish(double seconds, bool draft) {
             std::fwrite(ids.data(), 4, ids.size(), f);
             std::fwrite(vals.data(), 4, vals.size(), f);
             std::fwrite(h.data(), 2, h.size(), f);
+            std::fflush(f);
         }
         if (dump) {
             for (int32_t i = 0; i < max_d; ++i) {
@@ -482,6 +483,7 @@ StepResult StepRunner::first_token(int32_t length) {
     if (std::FILE* f = dadapt_dump()) {
         const int32_t rec[3] = {0x31545346, rt_.position(), out_host_->licensed[0]};
         std::fwrite(rec, 4, 3, f);
+        std::fflush(f);
     }
     return finish(secs, draft);
 }
@@ -544,8 +546,8 @@ StepResult StepRunner::step(int32_t anchor, std::span<const int32_t> drafts, boo
             k::make_sampling_workspace_layout(dims::kVocab, T).bind(rt_.ws().accept_ws);
         const int32_t n = out_host_->licensed_count;
         constexpr int32_t C = k::kSamplerCandidateCap;
-        std::vector<int32_t> sup(std::size_t(T)), idx(std::size_t(T * C));
-        std::vector<float> prob(std::size_t(T * C));
+        std::vector<int32_t> sup(static_cast<std::size_t>(T)), idx(static_cast<std::size_t>(T * C));
+        std::vector<float> prob(static_cast<std::size_t>(T * C));
         CUDA_CHECK(cudaMemcpy(sup.data(), w.dist_support, sup.size() * 4, cudaMemcpyDeviceToHost));
         CUDA_CHECK(cudaMemcpy(idx.data(), w.dist_idx, idx.size() * 4, cudaMemcpyDeviceToHost));
         CUDA_CHECK(cudaMemcpy(prob.data(), w.dist_prob, prob.size() * 4, cudaMemcpyDeviceToHost));
@@ -557,6 +559,7 @@ StepResult StepRunner::step(int32_t anchor, std::span<const int32_t> drafts, boo
             std::fwrite(&idx[std::size_t(j * C)], 4, std::size_t(C), f);
             std::fwrite(&prob[std::size_t(j * C)], 4, std::size_t(C), f);
         }
+        std::fflush(f);
     }
     StepResult r = finish(secs, draft);
     int32_t processed[kStepMaxTokens];

@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Parse a PICKLE_DADAPT_DUMP file into teacher-forced per-slot arrays (.npz).
+usage: parse.py <dump.bin> <out.npz>
+Per slot i of a block with anchor position F: target position F+1+i, pred = token at F+i (slot 0: anchor),
+y = emitted token at F+1+i, p = the target's filtered distribution at that position (row that emitted it).
+Slots whose target position has no p (turn end, first token) are dropped; a block keeps its leading slots."""
+import sys, struct
+import numpy as np
+
+S, K, H, C = 7, 16, 2048, 20
+buf = open(sys.argv[1], "rb").read()
+off = 0; turn = -1
+blocks = []          # (turn, F, anchor, drafts, ids, vals, h)
+pos_tok = {}         # (turn, pos) -> token
+pos_p = {}           # (turn, pos) -> (ids[20], probs[20])
+bad_support = 0; n_rows = 0
+while off < len(buf):
+    magic, = struct.unpack_from("<i", buf, off)
+    if magic == 0x31545346:   # FST1
+        _, pos, tok = struct.unpack_from("<3i", buf, off); off += 12
+        turn += 1; pos_tok[(turn, pos)] = tok
+    elif magic == 0x314B4244:  # DBK1
+        _, F, anchor = struct.unpack_from("<3i", buf, off); off += 12
+        drafts = np.frombuffer(buf, np.int32, S, off); off += 4 * S
+        ids = np.frombuffer(buf, np.int32, S * K, off).reshape(S, K); off += 4 * S * K
+        vals = np.frombuffer(buf, np.float32, S * K, off).reshape(S, K); off += 4 * S * K
+        h = np.frombuffer(buf, np.uint16, S * H, off).reshape(S, H); off += 2 * S * H
+        blocks.append((turn, F, anchor, drafts, ids, vals, h))
+    elif magic == 0x31465256:  # VRF1
+        _, T, p0, n = struct.unpack_from("<4i", buf, off); off += 16
+        lic = np.frombuffer(buf, np.int32, n, off); off += 4 * n
+        for j in range(n):
+            sup, = struct.unpack_from("<i", buf, off); off += 4
+            pid = np.frombuffer(buf, np.int32, C, off); off += 4 * C
+            pp = np.frombuffer(buf, np.float32, C, off).copy(); off += 4 * C
+            pp[sup:] = 0.0; pid = pid.copy(); pid[sup:] = -1
+            pos = p0 + 1 + j
+            pos_tok[(turn, pos)] = int(lic[j]); pos_p[(turn, pos)] = (pid, pp)
+            n_rows += 1
+            if int(lic[j]) not in pid[:sup]:
+                bad_support += 1
+    else:
+        raise SystemExit(f"bad magic {magic:#x} at {off}")
+print(f"turns {turn + 1} blocks {len(blocks)} p-rows {n_rows} emitted-token-not-in-support {bad_support}")
+
+cols = {k: [] for k in ["h", "cid", "cval", "pred", "y", "pid", "pp", "slot", "turn", "block", "edraft"]}
+nb = 0
+for bi, (t, F, anchor, drafts, ids, vals, h) in enumerate(blocks):
+    prev = anchor; kept = 0
+    if pos_tok.get((t, F), anchor) != anchor:
+        continue  # anchor mismatch: skip (should not happen)
+    for i in range(S):
+        key = (t, F + 1 + i)
+        if key not in pos_p:
+            break
+        pid, pp = pos_p[key]
+        cols["h"].append(h[i]); cols["cid"].append(ids[i]); cols["cval"].append(vals[i])
+        cols["pred"].append(prev); cols["y"].append(pos_tok[key]); cols["pid"].append(pid); cols["pp"].append(pp)
+        cols["slot"].append(i); cols["turn"].append(t); cols["block"].append(nb); cols["edraft"].append(drafts[i])
+        prev = pos_tok[key]; kept += 1
+    if kept:
+        nb += 1
+out = {k: np.array(v) for k, v in cols.items()}
+np.savez(sys.argv[2], **out)
+print(f"slots {len(out['y'])} blocks {nb} y-in-candidates {np.mean([y in c for y, c in zip(out['y'], out['cid'])]):.3f}")
