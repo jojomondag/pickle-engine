@@ -3023,3 +3023,62 @@ sampling and of a bound-based rescore like PICKLE_GREEDY_EXACT for the sampled p
 that is independent of the drawn tokens (draft entropy / max-prob before drawing, history) to get exactness
 without the 6 %; (c) add a token-frequency check (bench/sampling_exact.py) to the gate; (d) until decided, do not
 describe sampled output as exact anywhere.)
+
+### Supervisor worker: mid-block copies (branch sup-lookup-key @ 0ea58be)
+Re-scoped at 06:25 from "lookup key" (closed by iteration 32 W4) to mid-block copies. Desktop GPU only until the live
+server came back (~06:30); everything after that is offline on the stored real-turn traces (CPU, aggregates only, no
+user text anywhere) plus aidator for the standard bench. Data: the real-turn replay, 96 turns x think/nothink, three
+sampled paths (seed offsets 0 / 1000 / 2000; 11,091 / 10,017 rounds).
+**Lookup-key diagnosis (two lines, as asked).** Of rounds where the true continuation exists verbatim earlier for >= 4
+tokens and would have beaten the accepted count (30 % of rounds), MEASURED offline: no key match 19 % (11-12 % have no
+left context at all, 7-8 % only the anchor), wrong occurrence 34-35 %, right proposal lost to DFlash 34-35 %, lookup
+chosen but too short 11-12 % (tools/lookup_miss.py, results/real-round-trace/lookup-miss-real-*.txt).
+**Mid-block copies, step 1 (ESTIMATED offline, tools/midblock_oracle.py; W4's estimator: lookup tokens verified one-hot
+scored by common prefix with the realized path, DFlash prefix by lcp(md, path), which overstates slightly; round time =
+the trace's mean at that width; results/real-round-trace/midblock-real-*.txt):**
+| variant (think / nothink, 3 paths pooled) | tok/round | gain | time-adjusted | rounds fired |
+|---|---|---|---|---|
+| baseline | 3.941 / 3.960 | - | - | - |
+| ceiling: splice md[:m] ++ lookup(seq ++ md[:m]) at the best m, by tokens | 4.524 / 4.568 | +14.8 / +15.3 % | +10.4 / +11.2 % | - |
+| ceiling by tokens per second | 4.503 / 4.547 | +14.3 / +14.8 % | +11.7 / +12.6 % | - |
+| realisable b:8: first m whose key back-matches >= 8 tokens | 4.054 / 4.100 | +2.9 / +3.5 % | +1.3 / +1.8 % | 6-7 % |
+| realisable a:2: first m whose tail agrees with the next 2 DFlash drafts | 3.996 / 4.017 | +1.4 / +1.4 % | -0.2 / -0.1 % | 7 % |
+| a:2 or b:8 | 4.083 / 4.124 | +3.6 / +4.1 % | +0.8 / +1.3 % | 11 % |
+| b:4 | 4.113 / 4.145 | +4.4 / +4.7 % | -0.6 / -0.2 % | 18 % |
+| re-key after a rejection (anchor lookup at full width if back-match >= 8 / 4) | 4.017 / 3.991 | +1.9 / +0.8 % | +1.3 / +0.5 % | 1-2 % |
+The ceiling is real (+10-12 % time-adjusted) but no realisable rule found reaches +3 % time-adjusted (best +1.3-1.8 %):
+the wide splice rounds cost more time than the extra tokens bring unless the choice is near-perfect. Per the brief,
+NOT BUILT.
+**Side result, MEASURED on the real-turn replay before the live server returned (desktop, own port, under the lock):**
+PICKLE_LOOKUP_KEY (default off, on the branch): =1 keeps up to 16 occurrences per key and picks by agreement with the
+DFlash block; =2 adds a switch: a DFlash round becomes a lookup round when the lookup's first 2 tokens equal DFlash's
+and it is longer than DFlash's width (exact: lookup drafts are verified one-hot). Paired per-turn (tools/round_paired.py,
+geometric mean over 96 turns, bootstrap 95 % CI), against the baseline traces of the same seed:
+| switch, path | tok/round | round-time tok/s | halves (tok/round) | pooled tok/round (token-weighted) |
+|---|---|---|---|---|
+| KEY=1, seed 0 | +1.6 / +2.3 % (CI spans 0) | +1.4 / +2.4 % (spans 0) | +0.1 & +3.2 / +1.0 & +3.5 % | 3.995 / 4.041 |
+| KEY=2, seed 0 | +5.3 [+2.3, +8.2] / +7.5 [+4.2, +11.2] % | +3.6 [+1.3, +6.0] / +5.7 [+2.9, +8.7] % | +3.6 & +7.2 / +5.2 & +9.8 % | 4.141 / 4.198 |
+| KEY=2, seed 1000 | +6.1 / +10.4 % | +3.4 [+0.3, +6.9] / +7.9 [+4.9, +11.3] % | +5.6 & +6.7 / +8.6 & +12.3 % | 4.111 / 4.188 (base 4.022 / 3.896) |
+| KEY=2 + LOOKUP_CAL=2, seed 0 | +8.0 / +5.9 % | +5.3 / +4.0 % | +7.1 & +8.8 / +3.9 & +7.9 % | 4.031 / 3.924 |
+| (reference: CAL=2 alone, sup-lookup-choice traces) | +5.6 / +3.4 % | +1.5 / +0.3 % (spans 0) | | 4.117 / 4.149 |
+So on real turns KEY=2 is a measured +3.4-7.9 % round-time decode gain, CI above zero on both paths and both variants,
+where W4's offline estimate for the same rule was ~+1-2 % time-adjusted: the offline estimator UNDERSTATES this kind of
+switch by 2-5 pp (the realized path itself moves toward copies). Still below the 4.25 / 4.38 pooled bar.
+Guardrail, aidator, standard bench (MEASURED; QA 20/20 and code 5/5 in every run):
+| | svg | codegen | longcode | chat | prose | prefill | real | real_chat | real_code | real_mixed |
+|---|---|---|---|---|---|---|---|---|---|---|
+| off x3 | 1297/1280/1296 | 1073/1071/1073 | 1075/1076/1074 | 637 x3 | 608 x3 | 26443/26360/26465 | 857.5/848.3/856.9 | 703 | 858/836/857 | 1046/1038/1045 |
+| KEY=2 x3 | 1310/1273/1303 | 1073/1062/1069 | 1074/1069/1071 | 637/637/635 | 608/612/612 | 26260/26388/26471 | 814.9/817.6/829.1 | 652/658/677 | 853/855/841 | 973/972/1001 |
+| KEY=3 x2 (switch only if key matched >= 4) | 1310/1311 | 1072/1073 | 1074/1071 | 637 | 608/613 | 26430/26452 | 818.9/822.2 | 703/709 | 810/812 | 965/965 |
+KEY=2 costs depth-0 real_* -4.0 % (real_chat -6.5 %, real_mixed -6.5 %); KEY=3 fixes real_chat but loses real_code
+(-5.3 %) and real_mixed (-7.6 %): on short-context sampled text the switch fires on copies the target does not take.
+Greedy metrics unchanged (they do not reach the switch's lookup choice differently enough to matter). Gate with the
+switch off: `tools/pickle-gate check --exact` on aidator PASS, 8010/8010 rows bit-identical, 16/16 terminations identical.
+Host cost of KEY=1/2 lookup: 2.8-3.5 us per round vs 0.26 us (MEASURED, CPU microbenchmark on a 117K real context,
+86 rounds); 16 candidates per window; 8 would halve it.
+Ready to merge: NO (mid-block not built; KEY=2/3 default off is safe to merge as tooling but loses 4 % on depth-0 real_*).
+Left: (1) gate the KEY=2 switch on depth (e.g. context >= 32K, where the real-turn gain was measured, real_* is depth 0)
+and re-measure real_* + the real-turn replay when the desktop GPU is free (owed: the real-turn replay of KEY=3 and of
+any depth gate); (2) the mid-block ceiling (+10-12 %) needs a better choice rule than key length or 2-token agreement;
+given (1)'s finding that the offline estimator understates such switches by 2-5 pp, b:8 (+1.3-1.8 % offline) may be
+worth one engine run on real turns.
