@@ -2778,3 +2778,20 @@ re-baselining every greedy metric, since the texts change) is the user's decisio
 (c) the greedy bench numbers are, strictly, for a head that is wrong at 0.7 % of positions: say so wherever
 "exact" is claimed. This only concerns greedy; check and state whether the sampling path uses the full head.)
 (04:1x release: tools/pickle-release (the new one) waited ~10 min on the GPU lock, then released ff66d69; :8090 is up on it with PICKLE_KV_PERSIST=1.)
+
+## Iteration 32 (in progress, started 03:55)
+Plan (orchestrator; five foreground opus-workers, worktrees pickle-engine-i32-w1..w5; the supervising session's
+workers sup-sampling-exact and sup-agent-workload are on aidator in parallel and are NOT duplicated here):
+- W1 iter32-pinned-pool (r1, desktop GPU): pre-allocate the ConversationCache pinned pool (the 17 ms cudaMallocHost per
+  request in the first ~10 turns) and cut host prep / tokenise after restart. Keep: early-turn fixed cost down to the
+  steady 8-9 ms, prompt ids identical, greedy unchanged.
+- W2 iter32-defaults (r1, aidator GPU): merge sup-greedy-width default off; 5-run guardrail each for
+  PICKLE_QSA_FIXED_SPLITS=1 and PICKLE_SMALL_PREFILL=1 plus ab-real; default-on only if no greedy metric < -3 %
+  and real not worse.
+- W3 iter32-gate (tooling): build the real numeric gate (KL/argmax/PPL/EOS vs a frozen reference) and fix
+  pickle-identity (engine sources + whitelisted knobs only).
+- W4 iter32-lookup-key (r1, desktop GPU): multi-occurrence lookup key, offline oracle first, then judged on the
+  real-turn replay with >= 3 seeds per side (baseline 3.943 / 4.069 tokens per round; bar 4.25 / 4.38).
+- W5 iter32-dadapt-real (r0, desktop GPU): re-score the draft head adaptation on dumps of REAL turns
+  (held-out accepted drafts per block); build nothing unless >= +5 % relative on real turns.
+Desktop :8090 is stopped for the night's desktop jobs and comes back on the released build before 07:30.
