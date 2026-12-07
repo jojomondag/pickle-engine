@@ -2252,3 +2252,21 @@ applicable. LIMIT: save and load refuse when the RAM tier is on (the live server
 tier, so it applies there). TO ENABLE AT RELEASE: PICKLE_KV_PERSIST=1 in the environment basalt-serve gives the
 :8090 server (that script is the user's; enabling it there is a release-step decision), and bump kKvLayoutVersion
 whenever the KV layout changes. Desktop confirmation: one stop/start with a deep conversation on the release build.)
+
+### Supervisor worker: per-turn fixed cost, the 19.7 ms run explained (branch sup-turn-fixed-cost @ ef24431)
+
+MEASURED on aidator, 172K depth, ab-real --workload agent, 12 turns x 3 seeds x 3 ABBA rounds, PICKLE_TURN_PROF=1 on both sides.
+- No regression from the review fixes. 9026c6a vs ef24431: wall B/A 0.989, CI [0.960, 1.017]. Fixed cost 8.6 vs 8.8 ms. Stage medians A/B: json 2.21/2.20, request 0.08/0.08, prepare 1.21/1.17 (render 0.80/0.79), lookup 0.23/0.21, first_snap 1.34/1.34, end_snap 1.34/1.34, queue 0.18/0.17 ms. 1-min load median 2.8 (our own server uses about 3 cores).
+- main (9e9a4fc) vs ef24431, quiet CPU (1-min load median 1.16, max 1.70): fixed cost 44.0 vs 8.5 ms; median turn wall 0.12 vs 0.09 s; wall B/A 0.682, CI [0.644, 0.719].
+- The branch does not contain main (only sup-noise-floor was merged), so main's RAM-tier snapshot changes are not involved. In that pair, the branch's snapshots were 1.34 ms each. The branch was paired against main here; main itself has no stage timers, so its snapshot time was not measured.
+- The 19.7 ms run: in it, turns 1-9 had about 20 ms fixed and turns 10-16 exactly 5.0 ms. The first two turns' snapshots took 9.6 ms instead of 1.3 ms, and prepare was 1.1 ms throughout. That step pattern points to a passing outside disturbance, most likely host CPU or memory contention. The load was not recorded during that run, so this cause is NOT measured. Neither repeated pair reproduced it.
+- The two harnesses measure different fixed costs for the branch: bench.py median 5.0 ms (16 turns), ab-real 8.5-8.8 ms (36 pairs). The ab-real numbers are the verdict.
+
+(02:10, supervising session: HOLD LIFTED. sup-turn-fixed-cost @ ef24431 is a WIN and READY FOR THE LOOP TO
+MERGE. The 19.7 ms run was not a regression: paired 9026c6a vs ef24431 (36 pairs, 172K, aidator) fixed cost 8.6 vs
+8.8 ms, wall ratio 0.989 [0.960, 1.017]; that one run had turns 1-9 at ~20 ms and 10-16 at 5.0 ms, load not
+recorded, not reproduced. NUMBERS TO QUOTE (paired harness, quiet CPU, load 1.16): main vs ef24431 fixed cost
+44.0 -> 8.5 ms, turn wall ratio 0.682 [0.644, 0.719], median turn 0.12 -> 0.09 s at 172K. (The 5.0 ms came from
+bench.py; use 8.5.) Same prompt token ids: 840 unit turns, 48/48 live cross-checks; Codex's four points fixed with
+a mutation-checked test each. The branch does NOT contain current main: merge main into it first and rerun its
+unit test; desktop confirmation with PICKLE_REAL_AGENT=1 bench/bench.py at 172K is yours.)
