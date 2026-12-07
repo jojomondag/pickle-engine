@@ -1,0 +1,30 @@
+# sup-sampling-exact frequency tests: Fisher-combined G-tests over 36 position/pair tests (4 prompts x pos 2-6), 5000 req/prompt/arm
+## aidator
+ref1 vs ref2: Fisher combined: X2=45.6 df=72 p=0.9936 tests 36; smallest p_chi 0.06462; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 0 (expected under H0 ~1.8) 
+ref2 vs main: Fisher combined: X2=804.3 df=72 p=3.334e-124 tests 36; smallest p_chi 2.871e-25; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 21 (expected under H0 ~1.8) 
+ref2 vs k7: Fisher combined: X2=950.1 df=72 p=2.495e-153 tests 36; smallest p_chi 6.473e-27; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 16 (expected under H0 ~1.8) 
+ref2 vs exact2: Fisher combined: X2=634.3 df=72 p=6.916e-91 tests 36; smallest p_chi 1.55e-18; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 13 (expected under H0 ~1.8) 
+k7 vs exact2: Fisher combined: X2=79.0 df=72 p=0.268 tests 36; smallest p_chi 0.0255; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 2 (expected under H0 ~1.8) 
+k7 vs main: Fisher combined: X2=213.5 df=72 p=6.096e-16 tests 36; smallest p_chi 5.723e-07; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 12 (expected under H0 ~1.8) 
+exact2 vs main: Fisher combined: X2=197.3 df=72 p=1.306e-13 tests 36; smallest p_chi 1e-09; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 6 (expected under H0 ~1.8) 
+ref2 vs refS0: Fisher combined: X2=4453.3 df=72 p=0 tests 36; smallest p_chi 7.096e-158; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 21 (expected under H0 ~1.8) 
+k7 vs k7S0: Fisher combined: X2=1811.2 df=72 p=0 tests 36; smallest p_chi 8.34e-71; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 20 (expected under H0 ~1.8) 
+refS0 vs k7S0: Fisher combined: X2=77.8 df=72 p=0.2996 tests 36; smallest p_chi 0.01204; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 4 (expected under H0 ~1.8) 
+refS0 vs mainS0: Fisher combined: X2=240.0 df=72 p=6.19e-20 tests 36; smallest p_chi 6.698e-07; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 13 (expected under H0 ~1.8) 
+k7S0 vs mainS0: Fisher combined: X2=305.6 df=72 p=1.493e-30 tests 36; smallest p_chi 8.188e-11; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 15 (expected under H0 ~1.8) 
+## desktop
+refD1 vs refD2: Fisher combined: X2=71.4 df=72 p=0.4968 tests 36; smallest p_chi 0.0124; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 2 (expected under H0 ~1.8) 
+refD2 vs k7D: Fisher combined: X2=648.3 df=72 p=1.394e-93 tests 36; smallest p_chi 4.049e-23; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 16 (expected under H0 ~1.8) 
+refD2 vs exact1D: Fisher combined: X2=818.3 df=72 p=5.68e-127 tests 36; smallest p_chi 6.316e-28; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 15 (expected under H0 ~1.8) 
+k7D vs exact1D: Fisher combined: X2=51.2 df=72 p=0.9698 tests 36; smallest p_chi 0.03189; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 1 (expected under H0 ~1.8) 
+refS0 vs exact2S0: Fisher combined: X2=113.9 df=72 p=0.001219 tests 36; smallest p_chi 0.01437; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 11 (expected under H0 ~1.8) 
+k7S0 vs exact2S0: Fisher combined: X2=89.0 df=72 p=0.08529 tests 36; smallest p_chi 0.006281; Bonferroni threshold at 0.05: 0.001389; count p_chi<0.05: 8 (expected under H0 ~1.8) 
+## speed (aidator, ab-real real workloads, 2 rounds x 16 seeds, run-level tok/s A/B/B/A)
+SAMPLED_CONF=2: A 821.1/820.0, B 776.3/776.4 (-5.4%), acc mixed 0.646->0.502, code 0.541->0.469, chat 0.462->0.411
+SAMPLED_CONF=1: A 820.3/820.0, B 770.6/770.8 (-6.0%), acc mixed 0.646->0.490, code 0.541->0.469, chat 0.462->0.389
+## real-turn replay (desktop, 96 turns, PICKLE_TRACE_STEPS tokens per verify round, think / nothink)
+SAMPLED_CONF=0 (main) 3.943 / 4.069 (baseline reproduced)
+SAMPLED_CONF=2        3.748 / 3.737 (-4.9% / -8.2%)
+SAMPLED_CONF=1        3.749 / 3.810 (-4.9% / -6.4%)
+## verify probability of slot i vs its drawn confidence conf_i (main, replay, 6951 rounds)
+slot1 v 0.42 (conf<0.2) .. 0.98 (conf>0.99), pooled MAD 0.116; slot2 0.31..0.96 MAD 0.171; slot3 0.22..0.86 MAD 0.205; slot4 MAD 0.158; slot5 0.139; slot6 0.106
