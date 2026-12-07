@@ -11,6 +11,7 @@ add_library(qwengine_serve_protocol STATIC
   translate.cpp
   generation_outcome.cpp
   http_transport.cpp
+  fast_json.cpp
   app_support.cpp
 )
 qwengine_internal_includes(qwengine_serve_protocol)

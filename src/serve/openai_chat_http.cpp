@@ -6,6 +6,8 @@
 #include "serve/openai_chat.h"
 #include "serve/openai_common.h"
 
+#include "core/turn_ts.h"
+
 #include <spdlog/spdlog.h>
 
 #include <atomic>
@@ -51,6 +53,7 @@ void HttpServer::handle_chat_completions(const httplib::Request& req, httplib::R
         return v != nullptr && std::atoi(v) != 0;
     }();
     const auto tp0 = TpClock::now();
+    turn_ts("h_begin");
     auto tp_json = tp0, tp_req = tp0;
     OpenAIChatRequest request;
     try {
@@ -58,9 +61,11 @@ void HttpServer::handle_chat_completions(const httplib::Request& req, httplib::R
         limits.default_max_tokens = options_.default_max_tokens;
         auto body = parse_json_body(req);
         tp_json   = TpClock::now();
+        turn_ts("h_json");
         request   = parse_chat_completion_request(std::move(body), limits);
         tp_req    = TpClock::now();
         validate_openai_model(request.model, options_.model_id);
+        turn_ts("h_req");
     } catch (const ApiException& exception) {
         write_openai_error(res, exception.error());
         return;
@@ -89,6 +94,7 @@ void HttpServer::handle_chat_completions(const httplib::Request& req, httplib::R
         return;
     }
 
+    turn_ts("h_prep");
     if (turn_prof) {
         const auto ms = [](TpClock::time_point a, TpClock::time_point b) {
             return std::chrono::duration<double, std::milli>(b - a).count();
@@ -139,6 +145,7 @@ void HttpServer::handle_chat_completions(const httplib::Request& req, httplib::R
             "text/event-stream",
             [this, stream, encoder, lifecycle, return_progress,
              timings_per_token](std::size_t, httplib::DataSink& sink) -> bool {
+                turn_ts("h_prov");
                 if (stream->started.exchange(true, std::memory_order_acq_rel)) {
                     sink.done();
                     return true;
@@ -189,14 +196,18 @@ void HttpServer::handle_chat_completions(const httplib::Request& req, httplib::R
                         };
                     }
                     output.on_content = [&](const std::string& text) {
+                        turn_ts("h_delta");
                         render_and_write(transport, [&] { return encoder->content_delta(text); });
                     };
                     output.on_reasoning = [&](const std::string& text) {
+                        turn_ts("h_delta");
                         render_and_write(transport, [&] { return encoder->reasoning_delta(text); });
                     };
                     output.is_cancelled = [&] { return transport.poll(); };
 
+                    turn_ts("h_run0");
                     outcome = service_->run(stream->prepared, &output);
+                    turn_ts("h_run1");
                 } catch (const ClientDisconnected&) {
                     lifecycle->failure("client disconnected");
                     return false;
@@ -220,8 +231,10 @@ void HttpServer::handle_chat_completions(const httplib::Request& req, httplib::R
                     return send_error(internal_error(exception.what()));
                 }
                 try {
+                    turn_ts("h_term0");
                     transport.write(terminal);
                     sink.done();
+                    turn_ts("h_term1");
                     return true;
                 } catch (const ClientDisconnected&) {
                     lifecycle->response_failure("client disconnected");

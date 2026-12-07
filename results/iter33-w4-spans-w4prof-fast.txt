@@ -1,0 +1,24 @@
+span                                        75K     120K     165K   all-med  all-mean  share(mean)
+client json encode                         0.63     0.88     1.05      0.88      0.88     0.5 %
+send + HTTP receive (to handler)           0.27     0.32     0.29      0.31      0.30     0.2 %
+server JSON parse                          0.99     1.31     1.48      1.31      1.28     0.7 %
+request build/validate                     0.10     0.13     0.14      0.13      0.13     0.1 %
+prepare (render + tokenise)                1.12     1.28     1.37      1.27      1.30     0.8 %
+handler -> stream provider                 0.05     0.06     0.07      0.06      0.06     0.0 %
+SSE start chunk                            0.01     0.01     0.01      0.01      0.01     0.0 %
+queue -> engine thread                    -0.05    -0.07    -0.08     -0.06     -0.07    -0.0 %
+session reuse (lcp, restore)               1.43     1.49     1.55      1.49      1.31     0.8 %
+prefill + first token (prompt_ms)         35.59    32.15    70.87     38.08     49.62    28.9 %
+feed first token + first snapshot          1.34     1.35     1.34      1.34      1.35     0.8 %
+decode loop (predicted_ms)                96.05    95.79   135.24    103.98    115.11    67.1 %
+post-decode (tool parse, stats)            0.00     0.00     0.00      0.00      0.00     0.0 %
+engine finish -> HTTP thread               0.02     0.02     0.02      0.02      0.02     0.0 %
+terminal chunks encode+write               0.06     0.06     0.07      0.06      0.08     0.0 %
+last bytes -> client done                  0.09     0.10     0.10      0.10      0.12     0.1 %
+wall                                     139.70   132.04   214.02    158.22    171.51     nan %
+bench fixed_ms                             3.35     4.18     4.52      4.18      4.12     nan %
+render_ms                                  0.80     0.83     0.82      0.82      0.84     nan %
+tokenize_ms                                0.14     0.18     0.27      0.21      0.23     nan %
+prompt_ms (server timings)                37.03    33.71    72.44     39.54     50.93     nan %
+predicted_ms (server timings)             97.39    97.15   136.63    105.31    116.46     nan %
+sum of span means 171.51 ms vs mean wall 171.51 ms (96 turns)

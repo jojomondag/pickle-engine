@@ -2919,7 +2919,7 @@ copies (splice a lookup continuation where a key first matches inside the block;
 tools/lookup_key_oracle.py first, build only at >= +3 % time-adjusted). The loop need not take item 2. Deadline 07:30.)
 (06:30 release: tools/pickle-release released 3dd5e65; :8090 is up on it with the pinned pools and PICKLE_KV_PERSIST=1.)
 
-## Iteration 33 (in progress, started 06:35)
+## Iteration 33 (plan, started 06:35)
 Plan (orchestrator; five foreground opus-workers, worktrees pickle-engine-i33-w1..w5, branches iter33-*; the supervising
 session's sup2 (mid-block copies) and sup3 (sampling exactness) are NOT duplicated):
 - W1 iter33-small-prefill (r1, aidator GPU): root cause of PICKLE_SMALL_PREFILL failing the gate at 50x the floor
@@ -3176,3 +3176,125 @@ Owed: the merge changed src/engine/engine.cpp (PICKLE_ROUND_TRACE, default off),
 from the release worktree; `tools/pickle-release` is owed for bookkeeping only. With the switch off the change is
 behaviour-neutral (gate exact, bench unchanged), so a release brings the user nothing; it can ride along with the
 next real release (e.g. the exactness workers).
+
+## Iteration 33: results and verdict (orchestrator, 08:10)
+Five foreground workers (worktrees pickle-engine-i33-w1..w5); numbers MEASURED unless marked.
+| lever (rung) | result | verdict |
+|---|---|---|
+| W1 PICKLE_SMALL_PREFILL vs the gate (r0), iter33-small-prefill f173dec | No bug. Per stage: only the GR-down [256,8192] split-K (n256_k8192.cu:36) is exercised by the gate items; its output differs from the unsplit GEMM by <= 1 bf16 ulp on 0.2-0.9 % of elements, writing the unsplit result back gives 8010/8010 identical, and against an FP64 reference split and tiled have the same error (0.0035). Plain main with only the chunk size changed fails the same way: --chunk 512 argmax 0.9597 / mean KL 3.3e-2, --chunk 32 argmax 0.9604 / 4.0e-2 and 8/16 greedy texts. Every last-bit perturbation saturates at argmax ~0.96, KL 3-4e-2 (tool-call item 0.88-0.90). | NO FIX NEEDED. Corrects iter32: the "50x floor" was a wrong floor (chunk 2048 vs 4096 leaves every item < 2048 tokens bit-identical). The gate's numeric thresholds cannot pass ANY summation-order change; it is valid only as an exactness gate until re-floored. Test kernel test_splitk_gr merged. SMALL_PREFILL speed table still owed |
+| W2 DFlash candidate recall on real turns (r0), iter33-recall b288f5a | 17 real sessions, 370K slots, offline. Free-argument first rejections: true token in top-16 61-62 % of the time already, rank 17-64 only 11.5-12.5 %, outside the draft vocabulary 6.5-8.2 %. Wider set with the stock selector: -0.1 % (32) / -0.2 % (64) tokens/round ESTIMATED; with a retrained head +0.6-0.9 pp, below its cost (k=64 ~-1.4 % of a round). Draft vocabulary 49K or full: +0.1 %. Body-level proxy (rank-256 adapter on the final hidden state): +1.0-1.5 %. Perfect selector over the existing 16: +25-26 %. | CLOSED (queue 14), built nothing. The loss is the selector's q over candidates it already has, not recall |
+| W3 tooling, iter33-tooling dc0a4e2 | Best-file bug root cause: the remote merged into aidator's stale best copy and rsync pulled it back over the local files. Now tools/best_merge.py (per-metric max, only from runs with QA >= 19, code >= 4, gate not FAIL; best_tags provenance; 14 offline cases), merge done locally, best*.json excluded from the pull-back. pickle-bench runs `pickle-gate check` after build + ctest (27 s; `--env K=V`, PICKLE_GATE=0, PICKLE_GATE_EXACT=1) and stores it in the result json; each worktree now gets its own aidator dir. pickle-release refuses a build whose gate FAILS (old build restored; PICKLE_RELEASE_GATE_OVERRIDE=1), warns on NO-REFERENCE; 43 stub cases pass. pickle-gate exit codes 0/1/3/4. Tests built by the scripts (build time 31 s either way). | KEPT |
+| W4 per-turn fixed cost (r1), iter33-turn-fixed eaa24a2 | The 69-74 ms "fixed" of real_agent2 was the old engine under that workload (before iter31's incremental prepare); reproduced with PICKLE_PREP_INCREMENTAL=0 (render 47-53 ms). On main: fixed 6.5 ms median, host work ~9.5 ms per turn incl. snapshot + reuse = ~5 % of a 167 ms turn; spans sum to the client wall exactly (96/96 turns): decode 67.3 %, prefill + first token 26.7 %, JSON parse 1.7 %, prepare 1.1 %. Fast exact JSON parser: parse 2.6 -> 1.3 ms, turn wall -0.89 ms (0.6 %), 11,204 documents identical to nlohmann. | Diagnostics KEPT (PICKLE_TURN_TS, tools/turn_spans.py, turn_ab.py, real_agent2 bench files). Parser merged DEFAULT OFF (PICKLE_FAST_JSON=1): 0.6 % does not pay for a hand-written parser on the request path. Per-turn host cost is CLOSED as a lever (< 5 % of wall left) |
+| W5 research scan, iter33-research 3cccbb8 | 18 ledger rows, 4 queue items: 16 fork verify inside the 8 rows (+0.6-2.2 % wall EST.), 17 expert-aware verify width (+0.6-1.7 % EST.), 18 on-policy drafter-body distillation on rejected positions (+2.8-5.3 % EST.), 19 suffix index over earlier sessions (0-1.5 % EST.). Nothing new for small-delta prefill or host cost. TreeWY on our model family: 39 tree nodes lift acceptance only 3.24 -> 3.58. | MERGED (docs) |
+
+COMBINED CANDIDATE iter33-merge (main + W1 test + W3 + W4 with parser off + W5), aidator:
+- gate: PASS exact, 8010/8010 bit-identical, 16/16 termination texts, ctest 7/7.
+- bench run 1: QA 20/20, code 5/5, svg 1297, codegen 1073, longcode 1075, chat 637, prose 608, prefill 26470, real 839.6;
+  run 2: svg 1296, codegen 1071, longcode 1071, chat 640, prose 613, prefill 26465, real 856.9 (main the same morning:
+  1296 / 1073 / 637 / 608 / 26461 / 856.8). Run 1's real (-2 %, real_code 831.6, real_mixed 999.9) did not repeat; the
+  aidator queue held 3-4 other jobs. Best file unchanged (the new merge refuses to lower it).
+- desktop: not benched (day rule from 07:30; nothing in the default path changed). No release: defaults are
+  unchanged, so :8090 stays on 3dd5e65 without a daytime restart; the next real lever's release picks this up.
+Verdict: MERGED to main (782b990). HONEST SIZE: no speed change this iteration. Decode under sampling did not move.
+What the iteration bought is knowledge and safety: (1) two more draft-side levers closed on real turns (recall,
+wider candidates) and per-turn host cost closed; (2) the gate is now in the bench and the release path, and its
+numeric mode is known to be mis-floored; (3) bests can no longer be lowered by a run.
+Rungs: W1/W2 r0, W3 tooling, W4 r1 (default off), W5 research. Identity: aidator reference 424fcb3497fd47cc still
+bit-identical to main; candidate identity 1810cba6faea1e73 (src changed: parser + turn stamps, default off).
+
+Where the wall is now (real_agent2 on main, aidator): decode 67 %, small-delta prefill + first token 27 %, host 5 %.
+Draft side after iters 30-33: closed = lookup probability, lookup key, forced tokens, selector-head adaptation,
+wider rows, wider candidates, draft vocabulary. Open = the selector's q (perfect selector over the same 16 = +25 %
+tokens/round, the largest measured gap), lookup-vs-DFlash choice (+10 % ceiling), mid-block copies (supervisor).
+
+NEXT (ordered):
+1. PICKLE_SMALL_PREFILL is numerically clean: size it. Prefill time at T = 16/32/64/128/400 at 100-150K depth off vs
+   on, real_agent2 turn wall (3 fresh servers per side) and ab-real --workload agent2; prefill is 27 % of the turn.
+   Default flip needs the user's answer on re-baselining greedy texts (it changes them like a chunk-size change does).
+2. Re-floor the gate's numeric mode: floor = main --chunk 512 / 32 vs 4096 (argmax ~0.96, mean KL 3.3-4e-2), thresholds
+   ~2x that or a per-item paired test; add items at T 17..256 (the regime SMALL_PREFILL changes) and decode rows at T > 1
+   with the screened head (needs qwengine-profile --gate, engine src). Until then only `--exact` verdicts count.
+3. Selector q on real turns (the +25 % gap): W5 iter32 got +1.9-2.8 % with a TV-loss head; try an acceptance objective
+   on block positions 1-4 where rounds end (queue 18 is the body-level form), offline on ~/scratch/i32-w5 first, bar +5 %.
+4. Queue 17 (expert-aware width): GPU test on aidator, fit step time against unique experts; close under 1 % spread.
+5. Queue 16 (fork verify, offline on real dumps, bar +4 %) and queue 19 (earlier-session suffix index, bar +2 %).
+6. Merge sup-agent-workload properly (W4 copied only its bench files); bench.py's "path" hash differs between
+   identical runs (ESTIMATED cause: random tool-call ids), fix before using it as an identity test.
+7. Async prompt-end snapshot (~1.2 ms per turn, ESTIMATED): only if nothing larger is open.
+
+(07:57, supervising session: USER ORDER: stop all research; take only what actually gave an improvement
+and integrate it into PickleEngine; turn the multilingual-fix LoRA on. Done: the loop has ended (33 iterations);
+the two exactness workers (sup-exact-greedy, sup-exact-sampling) are STOPPED, unfinished and unreviewed, their
+branches/worktrees (pickle-engine-sup5, -sup3) hold whatever they committed; the exactness problems themselves are
+NOT fixed (0.73 % greedy argmax misses; sampled distribution off by ~0.04 width bias and up to 0.12 from the
+screened head): open debt, resume from those branches. Still running, narrowed to delivery only: sup-wezgine-port
+(keep only cherry-picks that are gate-exact and measurably faster) and sup-lmhead-lora (gate-exact with the switch
+off, implementation check, QA/code, Swedish leakage; then it is turned on for the live server). Everything that
+measured as a win during the night is already in main and in the live build (integration section above).)
+
+### Supervisor worker: multilingual-fix LoRA on lm_head (branch sup-lmhead-lora @ fa6734f)
+LoRA: LPFchan/Qwen4-35B-A3B-Multilingual-Fix-LoRA, peft/ (r 37, alpha 37, scale 1.0, target_modules [lm_head] only;
+A [37, 2048], B [248320, 37] bf16, 223,789 of 248,320 vocab rows touched; confirmed from the files). Download (not in
+the repo): `curl -L -o peft/adapter_model.safetensors https://huggingface.co/LPFchan/Qwen4-35B-A3B-Multilingual-Fix-LoRA/resolve/main/peft/adapter_model.safetensors`
+(+ peft/adapter_config.json) into ~/Work/basalt-test/ckpt/loras/multilingual-fix/ (desktop and aidator have it).
+Compatibility (MEASURED): the live checkpoint's lm_head.weight (OpenUncensored-NVFP4-qe, BF16 in the checkpoint) is
+bit-identical (sha1 4756e1ee4bec8542) to the stock Qwen4-35B-A3B-BF16 lm_head; not tied to the embeddings. The engine
+quantizes it to FP8 row-scaled at load. The hidden states differ from stock (fine-tuned layers), so the detectors'
+behaviour is measured, not assumed.
+Design: (a) MERGE at load, chosen. `PICKLE_LMHEAD_LORA=<dir>` merges W' = bf16(W + (alpha/r)·B·A) (FP32 accumulate)
+into the BF16 lm_head BEFORE the FP8 quantization (src/model/lmhead_lora.cpp, hook in weights.cpp). Every derived
+table (Q2 proxy for the screened greedy/sampled head, NVFP4 screen proxy, DFlash/MTP draft-vocab head and its
+supplement) is built afterwards from the merged FP8 head, so prefill, T=1 decode, batched verify, screened and full
+head all use the same W' by construction; zero runtime cost, 1.8 s at load. (b) runtime B·(A·h) rejected: an extra
+18 MB read per step and the screen bounds would need the term.
+1. Switch off (MEASURED, aidator, merged with main 56633ec): `tools/pickle-gate check --exact` GATE PASS, 8010/8010
+   rows bit-identical, 16/16 termination texts identical.
+2. Switch on, implementation (MEASURED, aidator, bench/lmhead_lora_check.py on 273 rows dumped with
+   PICKLE_LMHEAD_HDUMP): engine logits vs deq(Q8(bf16(W')))·h computed independently in FP32 on the CPU: max |d|
+   1.4e-5, argmax 273/273, top-5 identical. Vs the exact FP32 W'·h: max |d| 0.47, mean 0.049 = the same FP8 noise the
+   head already has without the LoRA (Q8(W)·h vs W·h: max 0.47, mean 0.045). Screen miss rate on/off: the probe runs
+   (greedy sv/th/ja with PICKLE_GREEDY_PROBE) finished on aidator (results/lora/probe-{off,on}.json.server.log in
+   ~/Work/pickle-engine-lora there) but were NOT analysed (tool permission check failing at the end); consistency is
+   by construction (proxies rebuilt from the merged FP8 head).
+3. Switch on, damage (MEASURED, aidator, ONE pickle-bench run per side, same build):
+   | | off | on |
+   |---|---|---|
+   | QA / code | 20/20, 5/5 | 20/20, 5/5 |
+   | svg / codegen / longcode | 1296 / 1073 / 1071 | 1301 / 1144 / 1007 |
+   | chat / prose / prefill | 636 / 613 / 26459 | 608 / 592 / 26442 |
+   | real (chat, code, mixed) | 856.9 (702.7, 857.0, 1044.7) | 825.1 (686.0, 794.9, 1030.3) |
+   Greedy texts change with the LoRA, so greedy deltas are partly content; real -3.7 % in one run (path changes,
+   not separated from noise). Draft acceptance on the leak test (non-streamed): sv 0.290 -> 0.288, de 0.338 -> 0.335.
+   Gate (numeric) vs the switch-off reference: argmax 0.982, top-5 0.967, KL mean 4.1e-3 (card: 6.5e-3), PPL ratio
+   1.0012; English prose argmax 0.928, toolcall 0.982, code 0.995; 8/16 greedy termination lengths changed. Detector
+   activations on English chat rows are not zero (|A h| median 0.15, max 0.38, mostly the last rank = pan-latin
+   English), i.e. English tokens are damped slightly on English text too.
+4. Benefit (MEASURED, aidator, 50 prompts x 2 seeds per language, T 0.7 top_p 0.8 top_k 20, thinking off, 400
+   tokens; Hanzi = any CJK ideograph; English = whole ASCII words from a fixed common-English list minus words that are
+   also Swedish/German, not in the prompt, not ALL CAPS, not in `code`; bench/leak_report.py):
+   | language | Hanzi off | Hanzi on | English word off | on |
+   |---|---|---|---|---|
+   | Swedish | 6/100 | 0/100 | 13/100 | 16/100 |
+   | German | 6/100 | 0/100 | 25/100 | 22/100 |
+   Thai/ja/ko runs finished (results/lora/leak-{off,on}-as.json on aidator) but not analysed (same permission issue).
+   FROM THE CARD (not measured here): Thai Hanzi 93.8 % -> 0 %, German English slips 23.8 % -> 11.9 %, MMLU 79.0 ->
+   78.7, GSM8K 98.0 -> 97.3.
+Enable on the live server: start it with `PICKLE_LMHEAD_LORA=/home/jojomondag/Work/basalt-test/ckpt/loras/multilingual-fix`
+(the dir or its peft/ subfolder both work) in basalt-serve's environment, on a build that contains this branch; the
+log line "lm_head LoRA merged (PICKLE_LMHEAD_LORA)" confirms it. KV persistence is unaffected (lm_head does not touch KV).
+Ready to merge (default off): yes (switch-off exact). Recommendation for a Swedish-speaking user: it removes the
+stray Chinese characters (6 % of Swedish answers -> 0) at a small, real distribution change on English/code
+(gate argmax 0.982) and a possible few-percent real-decode cost that one run cannot separate from noise.
+
+(08:26, supervising session: sup-lmhead-lora MERGED to main by the user's order ("put it on"), default off
+in the engine; it is switched on for the live server by one line in ~/.local/bin/basalt-serve
+(PICKLE_LMHEAD_LORA, backup of the script kept). Owed: a paired speed comparison (the single runs gave real
+857 -> 825, inside one run's spread; draft acceptance unchanged 0.290 -> 0.288) and the unanalysed Thai /
+screen-miss runs.)
+
+(08:36, supervising session: LoRA released to :8090 (build 3f57784, PICKLE_LMHEAD_LORA set in
+~/.local/bin/basalt-serve). Paired off/on on aidator (bench/ab-real.py, 8 pairs, results/ab-1207-0829.json in the
+lora worktree there): tokens-weighted +3.0 % [-3.6, +10.1], acceptance 0.453/0.518/0.642 -> 0.470/0.543/0.653:
+INCONCLUSIVE, no measured loss. Desktop single run with the live configuration (bench-live-lora-0835): QA 20/20,
+code 5/5, svg 1264, codegen 1112, longcode 1035, chat 593, prose 582, prefill 25651, real 810; agent-only run
+bench-live-lora-0832: fixed cost 4.6-6.2 ms per turn at 115K/172K, 0 cache misses in 64 turns.)

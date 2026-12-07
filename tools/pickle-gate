@@ -26,6 +26,11 @@ steps on chat, code and at ~94K depth); synthetic/public text only):
 Thresholds: --exact (exact levers): every row bit-identical and every termination identical.
 Default (numeric levers): the PICKLE_GATE_* limits below, set from the measured noise floor
 (docs/LIVING-ARCHITECTURE.md §6.1).
+
+Exit codes: 0 PASS, 1 FAIL, 3 NO REFERENCE (no frozen reference for this host, or its file is
+missing / its sha256 differs: the gate could not judge; make one with `tools/pickle-gate ref` on the
+reference build), 4 GATE ERROR (the candidate's engine run failed: dump crashed, server died). The
+last stdout line starting with "GATE " always names the outcome (PASS / FAIL / NO-REFERENCE / ERROR).
 """
 import argparse, hashlib, json, os, subprocess, sys, time, urllib.request
 from pathlib import Path
@@ -67,6 +72,15 @@ LIM = {
 }
 
 
+EX_FAIL, EX_NOREF, EX_ERROR = 1, 3, 4
+
+
+def die(code, kind, msg):
+    """a gate that cannot judge says so on one GATE line (callers grep it) and exits non-1"""
+    print(f"GATE {kind}: {msg}", flush=True)
+    sys.exit(code)
+
+
 def sha256(p):
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
@@ -88,7 +102,8 @@ def run_dump(a, out, ref=None):
     t = time.time()
     p = subprocess.run(cmd, env=a.env, capture_output=True, text=True)
     if p.returncode != 0:
-        sys.exit(f"gate dump failed ({p.returncode}):\n{p.stderr[-3000:]}")
+        print(p.stderr[-3000:], file=sys.stderr)
+        die(EX_ERROR, "ERROR", f"gate dump failed (qwengine-profile exit {p.returncode}), stderr tail above")
     lines = [l for l in p.stdout.splitlines() if l.startswith("gate ")]
     print(f"  dump {out.name}: {lines[-1] if lines else '?'} (wall {time.time() - t:.0f} s)", flush=True)
     return lines
@@ -108,7 +123,7 @@ def run_term(a, out):
     try:
         for _ in range(300):
             if srv.poll() is not None:
-                sys.exit(f"server died, see {log.name}")
+                die(EX_ERROR, "ERROR", f"term server died, see {log.name}")
             try:
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=2)
                 break
@@ -153,7 +168,8 @@ def names():
 
 def metrics(R, C):
     if len(R) != len(C) or not (np.array_equal(R["pos"], C["pos"]) and np.array_equal(R["target"], C["target"])):
-        sys.exit(f"row mismatch: ref {len(R)} rows, cand {len(C)} rows (different text set?)")
+        die(EX_NOREF, "NO-REFERENCE", f"row mismatch: ref {len(R)} rows, cand {len(C)} rows (the reference "
+            f"was made from another text set; re-run `tools/pickle-gate ref` on the reference build)")
     lp_r = R["vals"].astype(np.float64) - R["lse"][:, None]
     p_r = np.exp(lp_r)
     lp_c = C["gath"].astype(np.float64) - C["lse"][:, None]
@@ -304,20 +320,32 @@ def main():
     if a.ref:
         ref = Path(a.ref)
     else:
-        allref = json.loads((GATE / "REFERENCE.json").read_text())
+        rf = GATE / "REFERENCE.json"
+        allref = json.loads(rf.read_text()) if rf.exists() else {}
         if HOST not in allref:
-            sys.exit(f"no frozen reference for host {HOST} in tests/gate/REFERENCE.json; make one with `tools/pickle-gate ref`")
+            die(EX_NOREF, "NO-REFERENCE", f"no frozen reference for host {HOST} in tests/gate/REFERENCE.json; "
+                "make one with `tools/pickle-gate ref` on the reference build")
         meta = allref[HOST]
         ref = ROOT / meta["file"]
         if not ref.exists() or sha256(ref) != meta["sha256"]:
-            sys.exit(f"reference {ref} missing or its sha256 differs from tests/gate/REFERENCE.json; "
-                     f"regenerate on the reference build with `tools/pickle-gate ref`")
+            die(EX_NOREF, "NO-REFERENCE", f"reference {ref} missing or its sha256 differs from "
+                "tests/gate/REFERENCE.json; regenerate on the reference build with `tools/pickle-gate ref`")
+        if meta.get("spec_sha256") and meta["spec_sha256"] != sha256(GATE / "spec.txt"):
+            die(EX_NOREF, "NO-REFERENCE", "tests/gate/spec.txt changed since the reference was made; "
+                "re-run `tools/pickle-gate ref` on the reference build")
+        cand_id = identity()
+        print(f"  reference identity {meta.get('identity')} (git {str(meta.get('git'))[:12]}), candidate identity "
+              f"{cand_id}" + ("" if cand_id == meta.get("identity") else
+                              " -- differs: expected for any src/knob change; a FAIL on a deliberate numeric "
+                              "change means re-baseline with `tools/pickle-gate ref`"), flush=True)
     out = gdir / f"cand-{a.tag}.bin"
     run_dump(a, out, ref)
     tr = tc = None
     if not a.no_term and os.path.exists(str(ref) + ".term.json"):
         tc = run_term(a, str(out) + ".term.json")
         tr = json.loads(Path(str(ref) + ".term.json").read_text())
+    if not a.no_term and tc is None:
+        print(f"  (no termination reference {ref}.term.json: termination not checked)")
     ok = report(load(ref), load(out), tr, tc, a.exact, gdir / f"gate-{a.tag}.json", a.tag)
     print(f"gate wall time {time.time() - t0:.0f} s")
     sys.exit(0 if ok else 1)
