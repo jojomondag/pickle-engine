@@ -29,6 +29,7 @@ def main():
     ap.add_argument("--max-tokens", type=int, default=0)
     ap.add_argument("--port", type=int, default=8097)
     ap.add_argument("--prefix", default="", help="command prefix for the server, e.g. 'setarch -R'")
+    ap.add_argument("--temp", type=float, default=None, help="override the sampling temperature (0 = greedy)")
     ap.add_argument("--tag", default=time.strftime("%m%d-%H%M"))
     ap.add_argument("--no-lock", action="store_true")
     ap.add_argument("--out-dir", default=os.path.join(HERE, "..", "results"))
@@ -41,6 +42,8 @@ def main():
         fd = os.open(os.path.expanduser("~/.pickle-gpu.lock"), os.O_RDWR | os.O_CREAT)
         fcntl.flock(fd, fcntl.LOCK_EX)
     bench.PORT = args.port
+    if args.temp is not None:
+        bench.REAL_TEMP = args.temp
     stem = bench.PACKS["pickle"]
     out = {"env": env, "prefix": args.prefix, "requests": reqs, "servers": []}
     for n in range(args.servers):
@@ -53,14 +56,16 @@ def main():
             for k, seed in reqs:
                 prompt, mt = bench.REAL[k]
                 r = bench.real_stream_speed(prompt, args.max_tokens or mt, seed, timeout=120)
-                rows.append({kk: r[kk] for kk in ("path", "tokens", "reasoning", "draft_n", "draft_acc", "decode")})
+                rows.append({kk: r[kk] for kk in ("path", "text", "tokens", "reasoning", "draft_n", "draft_acc", "decode")})
         finally:
             ab.stop_server(p, args.port)
         out["servers"].append(rows)
-        print(n, " ".join(f"{r['path'][:8]}/{r['draft_acc']}/{r['draft_n']}/{r['decode']:.0f}" for r in rows), flush=True)
+        print(n, " ".join(f"{r['text'][:8]}:{r['path'][:8]}/{r['draft_acc']}/{r['draft_n']}/{r['decode']:.0f}" for r in rows), flush=True)
     for i in range(len(reqs)):
         c = collections.Counter(s[i]["path"] for s in out["servers"])
-        print(f"request {i}: {len(c)} distinct paths, majority {c.most_common(1)[0][1]}/{args.servers}")
+        t = collections.Counter(s[i]["text"] for s in out["servers"])
+        print(f"request {i}: {len(c)} distinct paths, majority {c.most_common(1)[0][1]}/{args.servers}; "
+              f"{len(t)} distinct texts")
     json.dump(out, open(os.path.join(args.out_dir, f"flip-{args.tag}.json"), "w"), indent=1)
 
 

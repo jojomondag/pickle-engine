@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 
@@ -380,9 +381,17 @@ StepResult StepRunner::first_token(int32_t length) {
     const bool draft        = draft_mtp || draft_dflash;
     if (draft_dflash) {
         rt_.sync_dflash_supplement(s);
+        // PICKLE_FIRST_CONF=1: also write this block's draft confidences. Without it the first
+        // verify round of a request decides its width from the previous request's last
+        // confidences (state leaking between requests and sessions; sup-fast-path).
+        static const bool kFirstConf = [] {
+            const char* v = std::getenv("PICKLE_FIRST_CONF");
+            return v != nullptr && std::atoi(v) != 0;
+        }();
         fwd.dflash_draft_block(&out_dev_->anchor, &in_dev_->length, nullptr, &in_dev_->seq,
                                config_dev_, out_dev_->mtp_drafts, dists_->next,
-                               rt_.options().dflash_use_draft_head, s);
+                               rt_.options().dflash_use_draft_head, s,
+                               kFirstConf ? out_dev_->mtp_conf : nullptr);
     } else if (draft_mtp) {
         CUDA_CHECK(cudaMemcpyAsync(x_ar_, x_last, sizeof(float) * dims::kStreamHidden,
                                    cudaMemcpyDeviceToDevice, s));

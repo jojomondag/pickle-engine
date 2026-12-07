@@ -502,6 +502,15 @@ void Engine::Impl::process(RequestState& rq) {
     sampling.frequency_penalty = rq.sampling.frequency_penalty;
     sampling.seed              = rq.sampling.seed;
     runner_->set_sampling(sampling);
+    // PICKLE_LOCAL_DRAFT_RNG=1: the DFlash draft draws are keyed by (seed, position, pass number);
+    // by default the pass number counts every pass since the server started, so the same request
+    // samples different drafts (and so different text) depending on what the server did before.
+    // With the switch the count restarts with every request (sup-fast-path).
+    static const bool kLocalDraftRng = [] {
+        const char* v = std::getenv("PICKLE_LOCAL_DRAFT_RNG");
+        return v != nullptr && std::atoi(v) != 0;
+    }();
+    if (kLocalDraftRng) rt_->reset_seq();
 
     // Session reuse.
     std::int32_t reused = 0;
