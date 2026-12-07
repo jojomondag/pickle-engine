@@ -143,6 +143,20 @@ bool ConversationCache::evict_lru(SessionStore& store, std::uint64_t protect) {
     return true;
 }
 
+ConversationCache::Shortfall ConversationCache::shortfall(const model::ModelRuntime& rt,
+                                                         const SessionStore& store) const {
+    const std::int32_t tokens = store.newest_position().value_or(0);
+    if (tokens < kMinParkTokens) return {};
+    const std::size_t nchunks = (rt.kv_prefix_bytes(tokens) + kChunkBytes - 1) / kChunkBytes;
+    const std::size_t nsnap   = store.entries().size();
+    const std::size_t snap    = rt.snapshot_bytes();
+    if (used_bytes() + nchunks * kChunkBytes + nsnap * snap > budget_) return {};
+    Shortfall out;
+    out.chunks = pool_.size() < nchunks ? nchunks - pool_.size() : 0;
+    out.spares = spare_.size() < nsnap ? nsnap - spare_.size() : 0;
+    return out;
+}
+
 void ConversationCache::reserve(const model::ModelRuntime& rt, const SessionStore& store,
                                 const std::function<bool()>& waiting) {
     const std::int32_t tokens = store.newest_position().value_or(0);

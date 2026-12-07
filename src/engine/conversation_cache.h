@@ -68,6 +68,15 @@ public:
     void reserve(const model::ModelRuntime& rt, const SessionStore& store,
                  const std::function<bool()>& waiting = {});
 
+    // What reserve() would pin now (KV chunks, spare snapshot buffers of rt.snapshot_bytes()),
+    // for a helper thread to pin instead (Engine, PICKLE_PIN_REFILL). {0, 0} when nothing is
+    // missing or parking the current sequence would need an eviction anyway.
+    struct Shortfall {
+        std::size_t chunks = 0;
+        std::size_t spares = 0;
+    };
+    [[nodiscard]] Shortfall shortfall(const model::ModelRuntime& rt, const SessionStore& store) const;
+
     // Startup: hands the cache pinned KV chunks (kChunkBytes each) and snapshot buffers
     // allocated ahead of time (see Engine start-up, PICKLE_PIN_PREALLOC), so neither reserve()
     // nor park() nor load_file() pins memory on the engine thread for a conversation up to the

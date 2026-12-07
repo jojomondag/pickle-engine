@@ -98,6 +98,7 @@ public:
     [[nodiscard]] std::size_t entry_bytes() const noexcept;
 
     [[nodiscard]] std::uint32_t slots() const noexcept { return slots_; }
+    [[nodiscard]] std::size_t free_buffers() const noexcept { return free_.size(); }
     [[nodiscard]] std::uint32_t occupied() const noexcept {
         return static_cast<std::uint32_t>(entries_.size());
     }

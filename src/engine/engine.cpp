@@ -190,6 +190,10 @@ PreparedPrompt::operator bool() const noexcept { return impl_ != nullptr; }
 // ---------------------------------------------------------------------------------------------
 // Engine::Impl
 
+namespace {
+class PinnedRefiller;
+}
+
 class Engine::Impl {
 public:
     explicit Impl(EngineOptions engine_options);
@@ -231,6 +235,8 @@ private:
     std::unique_ptr<engine::SpeculationController> controller_;
     std::unique_ptr<engine::SessionStore> sessions_;
     std::unique_ptr<engine::ConversationCache> conversations_;  // null when disabled
+    std::unique_ptr<PinnedRefiller> refill_;  // null when PICKLE_PIN_REFILL=0 or no cache
+    void top_up_pinned();
     text::PromptLookup lookup_;
     std::vector<std::int32_t> seq_;
     std::size_t last_prompt_len_ = 0;  // prompt that started seq_
@@ -399,6 +405,93 @@ struct PinnedPrealloc {
     }
 };
 
+// Tops up the conversation cache's pools and the SessionStore's free snapshot buffers on a
+// helper thread (PICKLE_PIN_REFILL, default on), so pinning never runs on the engine thread
+// between requests (ConversationCache::reserve did, and every allocation in progress when the
+// next request arrived delayed it). Buffers are built with PinnedHostBuffer(Registered): the
+// pages are faulted in outside the driver and only the registration runs in it.
+class PinnedRefiller {
+public:
+    explicit PinnedRefiller(int device) : device_(device), thread_([this] { loop(); }) {}
+    ~PinnedRefiller() {
+        {
+            std::lock_guard lock(mu_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        thread_.join();
+    }
+    // Asks for `chunks` more KV chunks and `snaps` more snapshot buffers of `snap_bytes` than
+    // the engine holds now (what it has not harvested yet counts as held).
+    void want(std::size_t chunks, std::size_t snaps, std::size_t snap_bytes) {
+        {
+            std::lock_guard lock(mu_);
+            const std::size_t have_c = ready_chunks_.size() + (busy_ == Kind::Chunk ? 1 : 0);
+            const std::size_t have_s = ready_snaps_.size() + (busy_ == Kind::Snap ? 1 : 0);
+            want_chunks_ = chunks > have_c ? chunks - have_c : 0;
+            want_snaps_  = snaps > have_s ? snaps - have_s : 0;
+            snap_bytes_  = snap_bytes;
+        }
+        cv_.notify_all();
+    }
+    void harvest(std::vector<std::unique_ptr<PinnedHostBuffer>>& chunks,
+                 std::vector<std::unique_ptr<PinnedHostBuffer>>& snaps) {
+        std::lock_guard lock(mu_);
+        for (auto& b : ready_chunks_) chunks.push_back(std::move(b));
+        for (auto& b : ready_snaps_) snaps.push_back(std::move(b));
+        ready_chunks_.clear();
+        ready_snaps_.clear();
+    }
+    [[nodiscard]] std::size_t built() const noexcept { return built_.load(); }
+
+private:
+    enum class Kind { None, Chunk, Snap };
+    void loop() {
+        const bool device_ok = cudaSetDevice(device_) == cudaSuccess;
+        std::unique_lock lock(mu_);
+        for (;;) {
+            cv_.wait(lock, [this] { return stop_ || want_chunks_ > 0 || want_snaps_ > 0; });
+            if (stop_ || !device_ok) return;
+            // Snapshot buffers first: the SessionStore needs one for every new snapshot.
+            const Kind kind        = want_snaps_ > 0 ? Kind::Snap : Kind::Chunk;
+            const std::size_t size = kind == Kind::Snap ? snap_bytes_
+                                                        : engine::ConversationCache::kChunkBytes;
+            if (kind == Kind::Snap) --want_snaps_; else --want_chunks_;
+            busy_ = kind;
+            lock.unlock();
+            std::unique_ptr<PinnedHostBuffer> buffer;
+            try {
+                buffer = std::make_unique<PinnedHostBuffer>(PinnedHostBuffer::Registered{}, size);
+            } catch (const std::exception& error) {
+                spdlog::warn("pinned refill: allocation failed: {}", error.what());
+            }
+            lock.lock();
+            busy_ = Kind::None;
+            if (!buffer) {
+                want_chunks_ = want_snaps_ = 0;  // the engine falls back to lazy pinning
+                continue;
+            }
+            ++built_;
+            (kind == Kind::Snap ? ready_snaps_ : ready_chunks_).push_back(std::move(buffer));
+        }
+    }
+
+    int device_;
+    std::mutex mu_;
+    std::condition_variable cv_;
+    bool stop_ = false;
+    Kind busy_ = Kind::None;
+    std::size_t want_chunks_ = 0, want_snaps_ = 0, snap_bytes_ = 0;
+    std::vector<std::unique_ptr<PinnedHostBuffer>> ready_chunks_, ready_snaps_;
+    std::atomic<std::size_t> built_{0};
+    std::thread thread_;
+};
+
+bool pin_refill_enabled() {
+    const char* v = std::getenv("PICKLE_PIN_REFILL");
+    return v == nullptr || v[0] != '0';
+}
+
 const char* kv_persist_env() {
     const char* v = std::getenv("PICKLE_KV_PERSIST");
     return v != nullptr && v[0] != '\0' && v[0] != '0' ? v : nullptr;
@@ -557,6 +650,7 @@ void Engine::Impl::start_runtime() {
                      double(pinned.bytes) / double(1ull << 30), pinned.ms, wait_ms,
                      pinned.error.empty() ? "" : "; stopped early: ", pinned.error);
     }
+    if (conversations_ && pin_refill_enabled()) refill_ = std::make_unique<PinnedRefiller>(options.device);
     if (kv_persist_env() == nullptr) {
         // Switch off: a conversation left from an earlier run must not linger on disk.
         std::error_code ec;
@@ -613,6 +707,7 @@ void Engine::Impl::run(std::promise<void>* ready) {
     try {
         start_runtime();
     } catch (...) {
+        refill_.reset();
         runner_.reset();
         rt_.reset();
         ready->set_exception(std::current_exception());
@@ -631,12 +726,19 @@ void Engine::Impl::run(std::promise<void>* ready) {
             active  = true;
             current = request;
         }
+        if (refill_) top_up_pinned();
         try {
             process(*request);
         } catch (...) {
             request->fail(std::current_exception());
         }
-        if (conversations_) {
+        if (refill_) {
+            try {
+                top_up_pinned();
+            } catch (const std::exception& error) {
+                spdlog::warn("pinned refill failed: {}", error.what());
+            }
+        } else if (conversations_) {
             try {
                 conversations_->reserve(*rt_, *sessions_, [this] {
                     std::lock_guard lock(mu);
@@ -670,8 +772,22 @@ void Engine::Impl::run(std::promise<void>* ready) {
             spdlog::warn("kv persist: save failed: {}", error.what());
         }
     }
+    refill_.reset();
     runner_.reset();
     rt_.reset();
+}
+
+void Engine::Impl::top_up_pinned() {
+    std::vector<std::unique_ptr<PinnedHostBuffer>> chunks, snaps;
+    refill_->harvest(chunks, snaps);
+    if (!snaps.empty()) snaps = sessions_->add_free(std::move(snaps));
+    if (!chunks.empty() || !snaps.empty()) {
+        conversations_->add_pool(std::move(chunks), std::move(snaps));
+    }
+    const auto need       = conversations_->shortfall(*rt_, *sessions_);
+    const std::size_t own = std::size_t(sessions_->occupied()) + sessions_->free_buffers();
+    const std::size_t store_need = own < sessions_->slots() ? sessions_->slots() - own : 0;
+    refill_->want(need.chunks, need.spares + store_need, rt_->snapshot_bytes());
 }
 
 std::string Engine::Impl::kv_identity() const {
