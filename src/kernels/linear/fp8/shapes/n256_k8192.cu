@@ -2,6 +2,8 @@
 #include "kernels/linear/fp8/fp8_a8_schedule.cuh"
 #include "kernels/linear/fp8/fp8_launch.cuh"
 
+#include <cstdlib>
+
 namespace qwengine::kernels::detail {
 namespace {
 using Geometry       = Fp8Geometry<256, 8192>;
@@ -26,10 +28,26 @@ Fp8LaunchFn select_a16(std::int32_t tokens) {
 }
 using Gemm      = Fp8A16GemmSchedule<32, 64, 64, 32, 16, 2, 4, Cache::cg, Cache::cg, true>;
 using GemmSmall = Fp8A16GemmSchedule<32, 32, 128, 32, 8, 2, 4, Cache::cg, Cache::cg, true>;
+
+// PICKLE_SPLITK_MAX=<T> (default 0 = off): A16 calls with 16 < T <= <T> split K over 16 CTAs
+// per tile (8 row tiles x T/32 token tiles otherwise leave the GPU idle with K = 8192 serial:
+// ~55 us per GR read at T = 17..128, 80 reads per prefill chunk). FP32 summation order differs.
+void launch_a16(const Fp8Call& call) {
+    static const int kSplitMax = [] {
+        const char* e = std::getenv("PICKLE_SPLITK_MAX");
+        return (e != nullptr && e[0] != '\0') ? std::atoi(e) : 0;
+    }();
+    if (call.tokens > kFp8A16MaxVerifyTokens && call.tokens <= kSplitMax &&
+        launch_fp8_a16_gemm_splitk<Geometry, kKind, GemmSmall, 16>(call)) {
+        return;
+    }
+    launch_fp8_a16_any<Geometry, kKind, launch_fp8_a16_chunks<16, select_a16, Geometry>, GemmSmall,
+                       Gemm, 256>(call);
+}
 } // namespace
 
 const Fp8ShapeEntry kFp8N256K8192{
-    256, 8192, kKind, launch_fp8_a16_any<Geometry, kKind, launch_fp8_a16_chunks<16, select_a16, Geometry>, GemmSmall, Gemm, 256>,
+    256, 8192, kKind, launch_a16,
     launch_fp8_a8<Geometry, kKind, Fp8A8SmallTokenSchedule, 1024, Fp8A8Rows64Schedule>,
     kFp8AutoNeverA8};
 } // namespace qwengine::kernels::detail

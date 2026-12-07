@@ -18,6 +18,7 @@
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -490,6 +491,7 @@ int main(int argc, char** argv) {
         int dump_tokens = 0;
         bool draft_graph = false;
         bool rounds_only = false;
+        std::vector<int32_t> delta_sweep;  // --delta-sweep 8,16,...: small-delta TTFT at depth
         for (int i = 1; i < argc; ++i) {
             std::string_view a = argv[i];
             if (a == "--model-dir" && i + 1 < argc) opt.model_dir = argv[++i];
@@ -505,6 +507,14 @@ int main(int argc, char** argv) {
             else if (a == "--no-mtp") opt.mtp = false;
             else if (a == "--draft-graph") draft_graph = true;
             else if (a == "--rounds-only") rounds_only = true;
+            else if (a == "--delta-sweep" && i + 1 < argc) {
+                std::string_view list = argv[++i];
+                while (!list.empty()) {
+                    const std::size_t comma = list.find(',');
+                    delta_sweep.push_back(std::stoi(std::string(list.substr(0, comma))));
+                    list = comma == std::string_view::npos ? "" : list.substr(comma + 1);
+                }
+            }
             else if (a == "--widths" && i + 1 < argc) ++i;  // width list; parsed by the breakdown loop below
             else throw std::invalid_argument("unknown arg: " + std::string(a));
         }
@@ -518,6 +528,54 @@ int main(int argc, char** argv) {
         rt.prefill(prompt);
         if (draft_graph) {
             profile_draft_graph(rt, std::max(iters, 200));
+            return 0;
+        }
+        if (!delta_sweep.empty()) {
+            // Small-delta TTFT at depth: (a) exact eager prefill of T fresh tokens + first_token,
+            // (b) ceil(T/8) verify-width steps over the same count of tokens (timing only: the
+            // step accepts what greedy accepts; its cost does not depend on acceptance).
+            auto first = runner.first_token(ctx_pos);
+            (void)first;
+            for (int i = 0; i < 20; ++i) runner.step(100 + i, {}, false);  // graphs + clocks
+            const int reps = std::max(iters, 3);
+            uint32_t salt = 1;
+            auto toks = [&](int32_t T) {
+                std::vector<int32_t> v(static_cast<std::size_t>(T));
+                for (int32_t i = 0; i < T; ++i)
+                    v[std::size_t(i)] = 1000 + int32_t((uint32_t(i) * 7919u + salt * 104729u) % 90000u);
+                ++salt;
+                return v;
+            };
+            using C = std::chrono::steady_clock;
+            std::cout << "delta-sweep pos " << rt.position() << " reps " << reps << "\n";
+            for (int32_t T : delta_sweep) {
+                std::vector<double> pre, win;
+                for (int r = 0; r < reps; ++r) {
+                    auto v  = toks(T);
+                    CUDA_CHECK(cudaStreamSynchronize(rt.stream()));
+                    auto t0 = C::now();
+                    rt.prefill(v);
+                    auto f  = runner.first_token(rt.position());
+                    auto t1 = C::now();
+                    pre.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+                    (void)f;
+                    auto w  = toks(T);
+                    t0      = C::now();
+                    for (int32_t o = 0; o < T; o += 8) {
+                        const int32_t n = std::min<int32_t>(8, T - o);
+                        std::vector<int32_t> d(w.begin() + o + 1, w.begin() + o + n);
+                        runner.step(w[std::size_t(o)], d, false);
+                    }
+                    t1 = C::now();
+                    win.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+                }
+                std::sort(pre.begin(), pre.end());
+                std::sort(win.begin(), win.end());
+                std::cout << std::fixed << std::setprecision(2) << "delta T=" << T
+                          << " prefill+first median " << pre[pre.size() / 2] << " ms (min "
+                          << pre.front() << ")  windows x" << (T + 7) / 8 << " median "
+                          << win[win.size() / 2] << " ms (min " << win.front() << ")\n";
+            }
             return 0;
         }
 
@@ -573,13 +631,27 @@ int main(int argc, char** argv) {
             const char* tag = rt.has_dflash() ? "DFlash2" : "MTP";
             auto measure_width = [&](int drafts) {
                 std::vector<int32_t> d(std::size_t(drafts), 100);
+                // PICKLE_PROF_TOKENS=varied: distinct ordinary token ids per draft row and step
+                // (all-100 rows route every row to the same 8 experts and understate a real
+                // verify step's expert reads).
+                static const bool varied = [] {
+                    const char* tv = std::getenv("PICKLE_PROF_TOKENS");
+                    return tv && std::string_view(tv) == "varied";
+                }();
+                auto vary = [&](int step) {
+                    if (!varied) return;
+                    for (int j = 0; j < drafts; ++j)
+                        d[std::size_t(j)] = 1000 + (j * 7919 + step * 104729 + rt.position() * 31) % 90000;
+                };
                 for (int i = 0; i < 8; ++i) {
+                    vary(i);
                     auto r = runner.step(anchor, d, false);
                     anchor = r.licensed[r.count - 1];
                 }
                 double sum = 0.0;
                 const int n = rounds_only ? 400 : 40;
                 for (int i = 0; i < n; ++i) {
+                    vary(100 + i);
                     auto r = runner.step(anchor, d, false);
                     sum += r.seconds;
                     anchor = r.licensed[r.count - 1];
