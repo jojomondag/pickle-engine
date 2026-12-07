@@ -3,6 +3,8 @@
 
 #include <cuda_runtime.h>
 
+#include <sys/mman.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -271,23 +273,56 @@ PinnedHostBuffer::PinnedHostBuffer(std::size_t size_bytes) {
     size_ = size_bytes;
 }
 
-PinnedHostBuffer::~PinnedHostBuffer() { free_pinned(data_); }
+PinnedHostBuffer::PinnedHostBuffer(Registered, std::size_t size_bytes) {
+    if (size_bytes == 0) { throw std::invalid_argument("PinnedHostBuffer size must be nonzero"); }
+    void* ptr = mmap(nullptr, size_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (ptr == MAP_FAILED) { throw std::runtime_error("PinnedHostBuffer: mmap failed"); }
+    auto* bytes = static_cast<volatile unsigned char*>(ptr);
+    for (std::size_t off = 0; off < size_bytes; off += 4096) bytes[off] = 0;
+    const cudaError_t err =
+        cudaHostRegister(ptr, size_bytes, cudaHostRegisterPortable | cudaHostRegisterMapped);
+    if (err != cudaSuccess) {
+        munmap(ptr, size_bytes);
+        throw std::runtime_error(cuda_error_message("cudaHostRegister failed", err));
+    }
+    data_       = ptr;
+    size_       = size_bytes;
+    registered_ = true;
+}
+
+void PinnedHostBuffer::release() noexcept {
+    if (data_ == nullptr) return;
+    if (registered_) {
+        log_cuda_error("cudaHostUnregister", cudaHostUnregister(data_));
+        munmap(data_, size_);
+        data_ = nullptr;
+    } else {
+        free_pinned(data_);
+    }
+    size_       = 0;
+    registered_ = false;
+}
+
+PinnedHostBuffer::~PinnedHostBuffer() { release(); }
 
 PinnedHostBuffer::PinnedHostBuffer(PinnedHostBuffer&& other) noexcept
-    : data_(other.data_), size_(other.size_) {
-    other.data_ = nullptr;
-    other.size_ = 0;
+    : data_(other.data_), size_(other.size_), registered_(other.registered_) {
+    other.data_       = nullptr;
+    other.size_       = 0;
+    other.registered_ = false;
 }
 
 PinnedHostBuffer& PinnedHostBuffer::operator=(PinnedHostBuffer&& other) noexcept {
     if (this == &other) { return *this; }
 
-    free_pinned(data_);
-    data_ = other.data_;
-    size_ = other.size_;
+    release();
+    data_       = other.data_;
+    size_       = other.size_;
+    registered_ = other.registered_;
 
-    other.data_ = nullptr;
-    other.size_ = 0;
+    other.data_       = nullptr;
+    other.size_       = 0;
+    other.registered_ = false;
     return *this;
 }
 

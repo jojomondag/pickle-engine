@@ -75,6 +75,41 @@ ConversationCache::Match ConversationCache::best_match(std::span<const std::int3
     return best;
 }
 
+void ConversationCache::add_pool(std::vector<std::unique_ptr<PinnedHostBuffer>> chunks,
+                                 std::vector<std::unique_ptr<PinnedHostBuffer>> spares) {
+    for (auto& c : chunks) {
+        if (!c || c->size() != kChunkBytes) continue;
+        pool_.push_back(std::move(c));
+        chunk_bytes_allocated_ += kChunkBytes;
+    }
+    for (auto& b : spares) {
+        if (b) spare_.push_back(std::move(b));
+    }
+    trim_pool();
+}
+
+std::unique_ptr<PinnedHostBuffer> ConversationCache::take_chunk() {
+    if (!pool_.empty()) {
+        auto c = std::move(pool_.back());
+        pool_.pop_back();
+        return c;
+    }
+    auto c = std::make_unique<PinnedHostBuffer>(kChunkBytes);
+    chunk_bytes_allocated_ += kChunkBytes;
+    return c;
+}
+
+std::unique_ptr<PinnedHostBuffer> ConversationCache::take_spare(std::size_t bytes) {
+    for (auto it = spare_.begin(); it != spare_.end(); ++it) {
+        if ((*it)->size() == bytes) {
+            auto b = std::move(*it);
+            spare_.erase(it);
+            return b;
+        }
+    }
+    return std::make_unique<PinnedHostBuffer>(bytes);
+}
+
 void ConversationCache::release_chunks(std::vector<std::unique_ptr<PinnedHostBuffer>>& chunks) {
     for (auto& c : chunks) pool_.push_back(std::move(c));
     chunks.clear();
@@ -106,6 +141,20 @@ bool ConversationCache::evict_lru(SessionStore& store, std::uint64_t protect) {
     for (auto& e : victim->entries) give_back(store, std::move(e.buffer));
     parked_.erase(victim);
     return true;
+}
+
+ConversationCache::Shortfall ConversationCache::shortfall(const model::ModelRuntime& rt,
+                                                         const SessionStore& store) const {
+    const std::int32_t tokens = store.newest_position().value_or(0);
+    if (tokens < kMinParkTokens) return {};
+    const std::size_t nchunks = (rt.kv_prefix_bytes(tokens) + kChunkBytes - 1) / kChunkBytes;
+    const std::size_t nsnap   = store.entries().size();
+    const std::size_t snap    = rt.snapshot_bytes();
+    if (used_bytes() + nchunks * kChunkBytes + nsnap * snap > budget_) return {};
+    Shortfall out;
+    out.chunks = pool_.size() < nchunks ? nchunks - pool_.size() : 0;
+    out.spares = spare_.size() < nsnap ? nsnap - spare_.size() : 0;
+    return out;
 }
 
 void ConversationCache::reserve(const model::ModelRuntime& rt, const SessionStore& store,
@@ -367,7 +416,7 @@ bool ConversationCache::load_file(const std::filesystem::path& path, const std::
         }
         try {
             for (std::size_t i = 0; i < nchunks; ++i) {
-                c.chunks.push_back(std::make_unique<PinnedHostBuffer>(kChunkBytes));
+                c.chunks.push_back(take_chunk());
                 buf.kv_chunks.push_back(c.chunks.back()->data());
             }
             for (const auto& e : m.entries) {
@@ -376,7 +425,7 @@ bool ConversationCache::load_file(const std::filesystem::path& path, const std::
                 entry.rope_delta    = e.rope_delta;
                 entry.history.prev1 = e.prev1;
                 entry.history.prev2 = e.prev2;
-                entry.buffer        = std::make_unique<PinnedHostBuffer>(snap);
+                entry.buffer        = take_spare(snap);
                 buf.entry_data.push_back(entry.buffer->data());
                 c.entries.push_back(std::move(entry));
             }
@@ -391,6 +440,13 @@ bool ConversationCache::load_file(const std::filesystem::path& path, const std::
     std::uint64_t checksum = 0;
     auto meta = read_persist_file(path, identity, alloc, &why, &checksum);
     if (!meta) {
+        // Buffers taken from the pools (or pinned for this file) go back to the pools.
+        release_chunks(c.chunks);
+        for (auto& e : c.entries) {
+            if (e.buffer) spare_.push_back(std::move(e.buffer));
+        }
+        c.entries.clear();
+        trim_pool();
         spdlog::info("kv persist: ignoring {} ({}); removed", path.string(), why);
         std::filesystem::remove(path, ec);
         return false;
@@ -430,7 +486,6 @@ bool ConversationCache::load_file(const std::filesystem::path& path, const std::
     c.kv_tokens  = meta->kv_tokens;
     c.last_use   = ++clock_;
     c.from_file  = true;
-    chunk_bytes_allocated_ += nchunks * kChunkBytes;
     const std::size_t tokens = c.seq.size();
     parked_.push_back(std::move(c));
     spdlog::info("kv persist: loaded a conversation of {} tokens from {} in {:.0f} ms; checksum {:016x}",

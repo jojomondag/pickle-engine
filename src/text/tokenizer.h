@@ -19,6 +19,8 @@ namespace qwengine::text {
 struct EncodeOptions {
     bool parse_added_tokens = true;
     std::size_t max_tokens  = std::numeric_limits<std::size_t>::max();
+    // Long texts are encoded on several threads (identical ids); false forces one thread.
+    bool parallel = true;
 };
 
 struct DecodeOptions {
