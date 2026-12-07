@@ -724,6 +724,13 @@ __global__ void __launch_bounds__(NT, 1) fp4_gemm_kernel(const Fp4Args g) {
     const std::uint8_t* code_tile = g.codes + (static_cast<std::int64_t>(e) * NE + n0) * CODE_ROW;
     const std::uint8_t* scale_tile =
         g.scales + (static_cast<std::int64_t>(e) * NE + n0) * SCALE_ROW;
+    // For Mode::Up, a4x is quantized once per token [T] (8x less quantize work & L2-resident)
+    // and gathered via pair_token[pb + r]; for Mode::Down, a4h is contiguous [pb + r].
+    __shared__ int row_tok[TM];
+    if constexpr (MODE == Mode::Up) {
+        if (tid < n) row_tok[tid] = g.w.pair_token[pb + tid];
+        __syncthreads();
+    }
     const std::uint8_t* a_code_tile = g.a_codes + static_cast<std::size_t>(pb) * (TERMS * CODE_ROW);
     const std::uint8_t* a_scale_tile =
         g.a_scales + static_cast<std::size_t>(pb) * (TERMS * SCALE_ROW);
@@ -739,15 +746,20 @@ __global__ void __launch_bounds__(NT, 1) fp4_gemm_kernel(const Fp4Args g) {
             for (int i = 0; i < (TM * 4 + NT - 1) / NT; ++i) {
                 const int id = tid + i * NT, r = id >> 2, q = id & 3;
                 if (r < n) {  // n <= TM
+                    const std::uint8_t* src_code =
+                        (MODE == Mode::Up)
+                            ? (g.a_codes + static_cast<std::size_t>(row_tok[r]) * (TERMS * CODE_ROW))
+                            : (a_code_tile + static_cast<std::size_t>(r) * (TERMS * CODE_ROW));
                     cp_async16(as + r * 64 + ((q ^ ((r >> 1) & 3)) << 4),
-                               a_code_tile + static_cast<std::size_t>(r) * (TERMS * CODE_ROW) +
-                                   ka * (KT / 2) + q * 16);
+                               src_code + ka * (KT / 2) + q * 16);
                 }
             }
             if (tid < n) {
-                cp_async8(as + C::A_CODE + tid * 8,
-                          a_scale_tile + static_cast<std::size_t>(tid) * (TERMS * SCALE_ROW) +
-                              ka * (KT / 16));
+                const std::uint8_t* src_scale =
+                    (MODE == Mode::Up)
+                        ? (g.a_scales + static_cast<std::size_t>(row_tok[tid]) * (TERMS * SCALE_ROW))
+                        : (a_scale_tile + static_cast<std::size_t>(tid) * (TERMS * SCALE_ROW));
+                cp_async8(as + C::A_CODE + tid * 8, src_scale + ka * (KT / 16));
             }
         }
         // Weight rows: two threads per row, one 64-value group (4 scales + 32 codes) each.
@@ -830,7 +842,7 @@ __global__ void __launch_bounds__(NT, 1) fp4_gemm_kernel(const Fp4Args g) {
         for (int h = 0; h < 2; ++h) {
             const int t = mt * 16 + group + 8 * h;
             if (t >= n) continue;
-            const float gr = g.a_gs[pb + t];
+            const float gr = g.a_gs[(MODE == Mode::Up) ? row_tok[t] : (pb + t)];
             const float fg0 = f0 * gr, fg1 = f1 * gr;
 #pragma unroll
             for (int r = 0; r < 2; ++r) {
@@ -894,9 +906,10 @@ MoePrefillWorkspace moe_prefill_layout(std::uint8_t* p, std::int32_t max_tokens,
     take(ws.act, pairs * kInter);
     take(ws.down, pairs * kHidden);
     if (fp4) {
-        take(ws.a4x_codes, pairs * (kFp4Terms * kHidden / 2));
-        take(ws.a4x_scales, pairs * (kFp4Terms * kHidden / 16));
-        take(ws.a4x_gs, pairs);
+        const std::size_t toks = static_cast<std::size_t>(max_tokens);
+        take(ws.a4x_codes, toks * (kFp4Terms * kHidden / 2));
+        take(ws.a4x_scales, toks * (kFp4Terms * kHidden / 16));
+        take(ws.a4x_gs, toks);
         take(ws.a4h_codes, pairs * (kFp4Terms * kInter / 2));
         take(ws.a4h_scales, pairs * (kFp4Terms * kInter / 16));
         take(ws.a4h_gs, pairs);
@@ -964,8 +977,8 @@ void moe_prefill(const __nv_bfloat16* x, const float* router_logits, std::int32_
     const int pairs = T * kTopK;
     if (ws.fp4 && fast_prefill(T)) {
         // quantize x -> up (+SwiGLU) -> quantize h -> down, all on NVFP4 x NVFP4 MMAs.
-        launch_fp4_quantize<kHidden, true>(x, ws.pair_token, pairs, ws.a4x_codes, ws.a4x_scales,
-                                           ws.a4x_gs, stream);
+        launch_fp4_quantize<kHidden, false>(x, nullptr, T, ws.a4x_codes, ws.a4x_scales,
+                                            ws.a4x_gs, stream);
         Fp4Args up_args;
         up_args.codes = experts.w13;
         up_args.scales = experts.w13_scale;
