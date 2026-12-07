@@ -18,6 +18,7 @@
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -67,6 +68,11 @@ void profile_step_breakdown(ModelRuntime& rt, int32_t T, int iters) {
 
     // Prepare T dummy tokens at current position
     std::vector<int32_t> h_toks(T, 100);
+    // PICKLE_PROF_TOKENS=varied: distinct ordinary token ids per row (dummy all-100 rows route
+    // every row to the same 8 experts, which understates the expert bytes of a real verify row).
+    if (const char* tv = std::getenv("PICKLE_PROF_TOKENS"); tv && std::string_view(tv) == "varied") {
+        for (int32_t i = 0; i < T; ++i) h_toks[i] = 1000 + (i * 7919 + rt.position() * 31) % 90000;
+    }
     std::vector<int32_t> h_pos(T);
     for (int32_t i = 0; i < T; ++i) h_pos[i] = rt.position() + i;
     CUDA_CHECK(cudaMemcpy(ws.tokens, h_toks.data(), sizeof(int32_t) * T, cudaMemcpyHostToDevice));
@@ -331,6 +337,82 @@ void profile_step_breakdown(ModelRuntime& rt, int32_t T, int iters) {
                 fwd.mtp_layer(ws.X, aio, s);
             });
         }
+    }
+
+    // PICKLE_PROF_MOE_BW=1: achieved DRAM bandwidth of the routed-expert kernels. The routing of
+    // every layer (as produced by the serialized pass above, i.e. the real hidden states of these
+    // T tokens) is kept per layer; then the 40 moe_up launches (and separately the 40
+    // moe_down_combine launches) are captured into one CUDA graph each, exactly as the step graph
+    // runs them (PDL on), and replayed. Each layer touches different weights (~1.7 GB in all for
+    // 40 layers at T=8, far beyond L2), so the replay reads cold weights like a real step.
+    // Bytes = unique experts per layer x (codes + E4M3 scales) of that projection.
+    if (const char* bw = std::getenv("PICKLE_PROF_MOE_BW"); bw && std::atoi(bw) != 0) {
+        constexpr int L = dims::kLayers;
+        const int slots = T * dims::kTopK;
+        int32_t* idx_all = nullptr;
+        float* x_save    = nullptr;
+        const std::size_t x_bytes = sizeof(float) * std::size_t(T) * dims::kStreamHidden;
+        CUDA_CHECK(cudaMalloc(&idx_all, sizeof(int32_t) * L * 64));
+        CUDA_CHECK(cudaMalloc(&x_save, x_bytes));
+        std::vector<int> uniq(L, 0);
+        // Re-run one full forward pass, grabbing each layer's routing (route kernel output).
+        fwd.embed(io, s);
+        for (int32_t l = 0; l < L; ++l) {
+            fwd.layer(l, io, s);
+            CUDA_CHECK(cudaMemcpyAsync(idx_all + l * 64, ws.moe_decode.idx, sizeof(int32_t) * slots,
+                                       cudaMemcpyDeviceToDevice, s));
+        }
+        CUDA_CHECK(cudaStreamSynchronize(s));
+        std::vector<int32_t> h(std::size_t(L) * 64);
+        CUDA_CHECK(cudaMemcpy(h.data(), idx_all, sizeof(int32_t) * L * 64, cudaMemcpyDeviceToHost));
+        double uniq_sum = 0;
+        for (int l = 0; l < L; ++l) {
+            std::vector<int32_t> v(h.begin() + l * 64, h.begin() + l * 64 + slots);
+            std::sort(v.begin(), v.end());
+            uniq[l] = int(std::unique(v.begin(), v.end()) - v.begin());
+            uniq_sum += uniq[l];
+        }
+        CUDA_CHECK(cudaMemcpyAsync(x_save, ws.X, x_bytes, cudaMemcpyDeviceToDevice, s));
+        auto graph_time = [&](auto&& body) {
+            cudaGraph_t g;
+            cudaGraphExec_t ge;
+            CUDA_CHECK(cudaStreamBeginCapture(s, cudaStreamCaptureModeThreadLocal));
+            body();
+            CUDA_CHECK(cudaStreamEndCapture(s, &g));
+            CUDA_CHECK(cudaGraphInstantiate(&ge, g, 0));
+            for (int i = 0; i < 3; ++i) CUDA_CHECK(cudaGraphLaunch(ge, s));
+            std::vector<double> t;
+            for (int i = 0; i < 25; ++i) {
+                t.push_back(timer.measure_us(s, [&] { CUDA_CHECK(cudaGraphLaunch(ge, s)); }));
+            }
+            CUDA_CHECK(cudaGraphExecDestroy(ge));
+            CUDA_CHECK(cudaGraphDestroy(g));
+            std::sort(t.begin(), t.end());
+            return t[t.size() / 2];
+        };
+        const double up_us = graph_time([&] {
+            for (int32_t l = 0; l < L; ++l)
+                k::moe_up_decode(ws.mix, T, idx_all + l * 64, wts.layer(l).experts, ws.moe_decode.act,
+                                 true, s);
+        });
+        const double down_us = graph_time([&] {
+            for (int32_t l = 0; l < L; ++l)
+                k::moe_down_combine_decode(ws.moe_decode.act, T, idx_all + l * 64, ws.moe_decode.wts,
+                                           wts.layer(l).experts, ws.y_shared, ws.inj, ws.X,
+                                           ws.moe_decode.ypart, ws.moe_decode.done, true, s);
+        });
+        CUDA_CHECK(cudaMemcpyAsync(ws.X, x_save, x_bytes, cudaMemcpyDeviceToDevice, s));
+        CUDA_CHECK(cudaStreamSynchronize(s));
+        const double up_b   = 1024.0 * 1024 + 1024.0 * 128;    // w13 codes + scales per expert
+        const double down_b = 2048.0 * 256 + 2048.0 * 32;      // w2 codes + scales per expert
+        const double up_bytes = uniq_sum * up_b, down_bytes = uniq_sum * down_b;
+        std::cout << std::fixed << std::setprecision(2) << "MOE-BW T=" << T
+                  << " uniq_experts/layer=" << uniq_sum / L << " | up " << up_us << " us/40L "
+                  << up_bytes / 1e6 << " MB " << up_bytes / (up_us * 1e3) << " GB/s | down "
+                  << down_us << " us/40L " << down_bytes / 1e6 << " MB "
+                  << down_bytes / (down_us * 1e3) << " GB/s\n";
+        CUDA_CHECK(cudaFree(idx_all));
+        CUDA_CHECK(cudaFree(x_save));
     }
 
     double total = 0.0;
