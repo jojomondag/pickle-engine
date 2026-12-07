@@ -31,7 +31,7 @@ def run(a):
         k, v = kv.split("=", 1)
         env[k] = v
     cmd = [a.binary, "--model-dir", longqa.MODEL, "--dflash-dir", longqa.DFLASH, "--ctx", str(a.ctx),
-           "--prefill-chunk", "4096", "--kv", a.kv, "--spec", "auto", "--no-cuda-graph",
+           "--prefill-chunk", "4096", "--kv", a.kv, "--spec", a.spec, "--no-cuda-graph",
            "--host", "127.0.0.1", "--port", str(a.port)]
     log = open(a.out + ".log", "w")
     proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -78,6 +78,8 @@ def main():
     ap.add_argument("--ctx", type=int, default=262144)
     ap.add_argument("--chars", type=int, default=700000)
     ap.add_argument("--kv", default="k8v8")
+    ap.add_argument("--spec", default="auto", help="none: no speculation (verify width is timing-adaptive "
+                                                  "under auto, so dumps of two runs can differ in T only)")
     ap.add_argument("--port", type=int, default=8098)
     ap.add_argument("--max-tokens", type=int, default=48)
     ap.add_argument("--env", action="append", default=[])
