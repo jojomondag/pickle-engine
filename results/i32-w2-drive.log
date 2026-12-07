@@ -53,3 +53,5 @@
 05:41:50 bench AB5 start (PICKLE_QSA_FIXED_SPLITS=1 PICKLE_SMALL_PREFILL=1)
 05:42:40 bench AB5 rc=0
 05:42:40 DONE bench
+05:43:35 ab-real A dropped (queue too long), AB instead
+06:07:21 ab-real AB rc=0
