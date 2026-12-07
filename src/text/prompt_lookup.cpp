@@ -26,8 +26,13 @@ constexpr double kMatchWeight     = 1.0;
 // turns at 70K depth: 0.66, 0.72, 0.87, 0.85; the last bucket assumed 0.9), worth kCalPrior
 // observed tokens; counts decay by kCalDecay per observation of their bucket.
 constexpr std::array<double, 5> kCalPriorP{0.65, 0.72, 0.85, 0.85, 0.90};
-constexpr double kCalPrior = 8.0;
-constexpr double kCalDecay = 0.995;
+// PICKLE_LOOKUP_CAL_PRIOR / PICKLE_LOOKUP_CAL_DECAY override the two (A/B of how fast it follows).
+double cal_env(const char* name, double fallback) {
+    const char* v = std::getenv(name);
+    return v && *v ? std::atof(v) : fallback;
+}
+const double kCalPrior = cal_env("PICKLE_LOOKUP_CAL_PRIOR", 8.0);
+const double kCalDecay = cal_env("PICKLE_LOOKUP_CAL_DECAY", 0.995);
 
 bool lookup_cal_enabled() {
     static const bool on = [] {
