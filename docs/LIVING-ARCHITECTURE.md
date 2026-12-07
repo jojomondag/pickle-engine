@@ -174,7 +174,7 @@ appends the `results/gate/gate-<tag>.json` verdict to the result json. Until the
 | Input | PickleEngine source |
 |---|---|
 | Fsrc | content hash of the files that build the binary: `src/ apps/ include/ cmake/ third_party/ CMakeLists.txt CMakePresets.json` (working tree, so dirty edits count). NOT docs/, PROGRESS.md, RALPH.md, results/, bench/, tests/, tools/ |
-| Ccfg | model `config.json` + draft (DFlash2) `config.json` + the behaviour-changing knobs that are set, with their values. The whitelist is derived from the sources (every `PICKLE_*`/`QW_*` name the engine reads) minus diagnostics (dump/trace/profile/stats/debug/verify knobs), so bookkeeping variables the engine never reads (`PICKLE_BENCH`, `PICKLE_HOST`, `PICKLE_REMOTE_DIR`, `PICKLE_IDENTITY`, `PICKLE_GATE_*`) never enter. A knob set explicitly to its default counts as set (conservative) |
+| Ccfg | model `config.json` + draft (DFlash2) `config.json` + the behaviour-changing knobs that are set, with their values. The whitelist is derived from the sources (every `PICKLE_*`/`QW_*` name the engine reads) (`PICKLE_*`, `QW_*`, `QWENGINE_*`, `WEZGINE_*`) minus diagnostics (dump/trace/profile/stats/debug/verify knobs), so bookkeeping variables the engine never reads (`PICKLE_BENCH`, `PICKLE_HOST`, `PICKLE_REMOTE_DIR`, `PICKLE_IDENTITY`, `PICKLE_GATE_*`) never enter. A knob set explicitly to its default counts as set (conservative) |
 | Dlock | build type + CUDA arch + nvcc/c++ versions (`build/CMakeCache.txt`) |
 | Ttopo | GPU name + bus id (`nvidia-smi`) |
 | Aweights | model + draft checkpoint manifests: their json + per-file sizes (not the bytes) |
@@ -183,7 +183,7 @@ appends the `results/gate/gate-<tag>.json` verdict to the result json. Until the
 Checked 2026-12-07: identical before/after a commit touching only docs/, PROGRESS.md, results/
 and bench/; different after a one-line `src/` change (dirty or committed); unchanged by
 `PICKLE_BENCH/HOST/REMOTE_DIR/IDENTITY` and by the diagnostic `PICKLE_TRACE_STEPS`; different
-with `PICKLE_SPEC_K=3`. Server CLI flags (`--ctx`, `--prefill-chunk`, `--kv`, `--spec`) are not
+with `PICKLE_SPEC_K=3` and with `WEZGINE_SCREEN_LM_HEAD=0`. Server CLI flags (`--ctx`, `--prefill-chunk`, `--kv`, `--spec`) are not
 in it (the bench and the live server fix them in their command lines).
 
 - **Recorded** with every result: `results/*.json` gains an `identity` field; pickle-bench

@@ -9,7 +9,7 @@
 #           NOT hashed: docs/, PROGRESS.md, RALPH.md, results/, bench/, tests/, tools/, scripts/.
 #   Ccfg    config — model config.json + draft (DFlash) config.json + the behaviour-changing
 #           engine knobs with their values. The knob whitelist is DERIVED from the sources (every
-#           "PICKLE_*"/"QW_*" name the engine reads), minus pure diagnostics (dumps, traces,
+#           "PICKLE_*"/"QW_*"/"QWENGINE_*"/"WEZGINE_*" name the engine reads), minus diagnostics (dumps, traces,
 #           profilers, stats, debug, verify checks; DIAG below). Variables the engine never
 #           reads (PICKLE_BENCH, PICKLE_HOST, PICKLE_REMOTE_DIR, PICKLE_IDENTITY, PICKLE_GATE_*)
 #           can therefore never enter. Unset or empty = engine default; a knob set explicitly to
@@ -55,7 +55,7 @@ fsrc="src:$(src_files | sort -z | while IFS= read -r -d '' f; do [ -f "$f" ] && 
 # --- Ccfg -------------------------------------------------------------------
 # diagnostics only: they print, dump, time or check, but never change a generated token
 DIAG='^(QW_SEL_(DBG|PROF|DUMP|DUMP_ALL)|PICKLE_(TIER_DEBUG|MOE_DEBUG|PREFILL_TIMING|PREFILL_PROFILE|TURN_PROF|PROF_TOKENS|TRACE_STEPS|WIDTH_STATS|SPEC_STATS|YIELD_DUMP|LOGIT_DUMP|LM_DUMP|DRAFT_DUMP|VERIFY_STATE|PREP_CHECK|KV_PERSIST_VERIFY|KV_PERSIST_PATH))$'
-knob_names="$(grep -rhoE '"(PICKLE|QW)_[A-Z0-9_]+"' src apps include 2>/dev/null | tr -d '"' | sort -u | grep -vE "$DIAG" || true)"
+knob_names="$(grep -rhoE '"(PICKLE|QW|QWENGINE|WEZGINE)_[A-Z0-9_]+"' src apps include 2>/dev/null | tr -d '"' | sort -u | grep -vE "$DIAG" || true)"
 knobs=""
 for k in $knob_names; do
   v="${!k-}"
