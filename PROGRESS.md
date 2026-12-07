@@ -3094,3 +3094,10 @@ ready: at depth 0 the real_* bench drops 4 % (KEY=3, key matched >= 4 tokens, st
 FOR THE LOOP: a depth- or source-gated version (use the agreement switch only where the prompt is long and the
 lookup has history, i.e. the user's real turns) is the one realisable draft lever with a positive real-turn
 measurement tonight; it needs the real-turn replay, which needs the desktop GPU, i.e. a night slot.)
+
+(06:56, supervising session: the user is awake and asked why the desktop CPU is at 100 %. Cause: four
+parallel tools/dadapt/train.py runs (iter33, started ~06:39) each spawning a full thread pool on 24 cores, load
+average 83. The live server on :8090 is up, so this slows the user's turns (host-side prepare, tokenise). I
+lowered their priority with renice 19 (nothing stopped). RULE FOR DAYTIME: CPU-heavy jobs on the desktop run with
+nice 19 and a thread cap (OMP_NUM_THREADS / torch.set_num_threads so that the total stays <= 12 threads), or on
+aidator.)
