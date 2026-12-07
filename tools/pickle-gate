@@ -143,7 +143,7 @@ def names():
     out = []
     for l in (GATE / "spec.txt").read_text().splitlines():
         f = l.split()
-        if len(f) >= 4 and f[0] == "score":
+        if len(f) >= 4 and f[0] in ("score", "decode"):
             out.append(f[1])
     return out
 

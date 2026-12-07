@@ -7,3 +7,7 @@ score prose corpus/prose.txt 100000
 score license corpus/prose_license.txt 100000
 score toolcall corpus/toolcall.txt 100000
 score long100k corpus/long.txt 512
+# decode path (StepRunner::step, T = 1, CUDA graphs) on the same texts: the last n positions
+decode chat_dec corpus/chat.txt 256
+decode code_dec corpus/code.txt 256
+decode long_dec corpus/long.txt 128

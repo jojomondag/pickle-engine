@@ -3,11 +3,11 @@
  "mode": "numeric",
  "pass": false,
  "fails": [
-  "argmax 0.9156 < 0.99",
-  "top5 0.8287 < 0.98",
-  "mean KL 1.21e-01 > 0.005",
+  "argmax 0.9177 < 0.99",
+  "top5 0.8300 < 0.98",
+  "mean KL 1.19e-01 > 0.005",
   "max KL 11.265 > 1.0",
-  "PPL ratio 1.0063 > 1.005",
+  "PPL ratio 1.0053 > 1.005",
   "chat argmax 0.8524 < 0.95",
   "chat mean KL 1.52e-01 > 0.02",
   "code argmax 0.9299 < 0.95",
@@ -17,6 +17,9 @@
   "toolcall argmax 0.8293 < 0.95",
   "toolcall mean KL 3.54e-01 > 0.02",
   "long100k mean KL 2.77e-02 > 0.02",
+  "chat_dec argmax 0.8750 < 0.95",
+  "chat_dec mean KL 1.73e-01 > 0.02",
+  "code_dec mean KL 4.37e-02 > 0.02",
   "termination length diff 0.66 > 0.5"
  ],
  "dist": {
@@ -83,19 +86,46 @@
     "kl_max": 0.6139527144321243,
     "ppl_ref": 2.040677355583105,
     "ppl_cand": 2.03987543678233
+   },
+   "chat_dec": {
+    "rows": 256,
+    "bit_identical": 0,
+    "argmax": 0.875,
+    "kl_mean": 0.1729008713378762,
+    "kl_max": 3.5559064876390463,
+    "ppl_ref": 6.150088924075106,
+    "ppl_cand": 5.919931785425876
+   },
+   "code_dec": {
+    "rows": 256,
+    "bit_identical": 0,
+    "argmax": 0.98828125,
+    "kl_mean": 0.0437403997483925,
+    "kl_max": 3.220900441711783,
+    "ppl_ref": 1.2348447966385052,
+    "ppl_cand": 1.25920497298522
+   },
+   "long_dec": {
+    "rows": 128,
+    "bit_identical": 0,
+    "argmax": 0.984375,
+    "kl_mean": 0.014902702341945183,
+    "kl_max": 0.34400735401024846,
+    "ppl_ref": 1.4839876984555191,
+    "ppl_cand": 1.498455043663892
    }
   },
-  "rows": 7370,
+  "rows": 8010,
   "bit_identical": 0,
-  "argmax": 0.9156037991858887,
-  "argmax_rows": 6748,
-  "top5": 0.8287109905020353,
-  "kl_mean": 0.12141776524568573,
+  "argmax": 0.9177278401997503,
+  "argmax_rows": 7351,
+  "top5": 0.8299625468164794,
+  "kl_mean": 0.11887848204226688,
   "kl_max": 11.264686321845586,
-  "kl_p99": 2.1277433282805323,
-  "ppl_ref": 4.099119997798395,
-  "ppl_cand": 4.1248813350773545,
-  "ppl_ratio": 1.0062846018884044
+  "kl_p99": 2.0539072421916753,
+  "ppl_ref": 3.932028522123702,
+  "ppl_cand": 3.953021396964661,
+  "ppl_ratio": 1.005338942666067
  },
  "term": {
   "prompts": 16,

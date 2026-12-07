@@ -1,28 +1,15 @@
 {
- "aidator": {
-  "bytes": 2977480,
-  "chunk": 4096,
-  "env": {},
-  "file": "results/gate/ref-4883ace9c28e1599.bin",
-  "git": "1d8ebce (rsynced working tree, no .git on aidator)",
-  "host": "aidator",
-  "identity": "4883ace9c28e1599",
-  "rows": 7370,
-  "sha256": "373dcb5a355c54e08af522bee79b391bf605056ddf05fd212e2c07c265295d0b",
-  "spec_sha256": "27e235fdad513e3f8960e6fd058984df95ce06921b72208e21a9c158580a9922",
-  "term_sha256": "af7747e0360e95bf97e30b8255ff1b386f2e056cd19120bd6e3a62147a543a48"
- },
  "jojomondag": {
-  "bytes": 2977480,
+  "bytes": 3236040,
   "chunk": 4096,
   "env": {},
-  "file": "results/gate/ref-81a35bc9ba117081.bin",
-  "git": "ab9bc4c175f5f39d60650708d584915fcf4fbe6e",
+  "file": "results/gate/ref-33bb8a86c27a507f.bin",
+  "git": "e365a0f42566adf5c99fab8d02e0129099c6c0aa",
   "host": "jojomondag",
-  "identity": "81a35bc9ba117081",
-  "rows": 7370,
-  "sha256": "28597fe2db76534ab5ff468813bfdf530d53348906c894991abcdf6fd1c937fe",
-  "spec_sha256": "27e235fdad513e3f8960e6fd058984df95ce06921b72208e21a9c158580a9922",
+  "identity": "33bb8a86c27a507f",
+  "rows": 8010,
+  "sha256": "500e71a6eb6a703ff9cc7c8e5e2382f583ae60f1ea4c8fb8788710b3d4370c99",
+  "spec_sha256": "92823c173f3cb445db686a8be13ac65c8cb554c739d83c6f13bbd061b8ac0926",
   "term_sha256": "af7747e0360e95bf97e30b8255ff1b386f2e056cd19120bd6e3a62147a543a48"
  }
 }
