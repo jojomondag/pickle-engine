@@ -1160,6 +1160,8 @@ RuntimeStats Engine::runtime_stats() const {
     RuntimeStats stats     = impl_->stats;
     stats.waiting_requests = static_cast<std::uint32_t>(impl_->queue.size());
     stats.active_request   = impl_->active;
+    stats.prep_cache_hits  = impl_->frontend.incremental_prepare_hits();
+    stats.prep_cache_bytes = impl_->frontend.incremental_prepare_cache_bytes();
     return stats;
 }
 

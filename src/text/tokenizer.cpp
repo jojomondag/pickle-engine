@@ -978,6 +978,22 @@ BoundaryEncodedText Tokenizer::encode_with_boundaries(
     return encoded;
 }
 
+bool Tokenizer::splits_before(std::string_view anchor) const noexcept {
+    if (anchor.empty()) return false;
+    bool is_added = false;
+    for (const AddedToken& token : added_tokens_) {
+        const std::string_view t = token.content;
+        if (t == anchor) is_added = true;
+        // A match starting j bytes before the cut covers it when t[j:] and the text from the cut
+        // (which starts with the anchor) agree on their common length.
+        for (std::size_t j = 1; j < t.size(); ++j) {
+            const std::string_view tail = t.substr(j);
+            if (anchor.starts_with(tail) || tail.starts_with(anchor)) return false;
+        }
+    }
+    return is_added;
+}
+
 std::string Tokenizer::decode(std::span<const int> ids, DecodeOptions options) const {
     std::string text;
     const std::size_t terminal_stop_index =
