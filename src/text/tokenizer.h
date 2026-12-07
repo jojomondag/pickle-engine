@@ -152,6 +152,10 @@ public:
     [[nodiscard]] bool is_special_token(int id) const noexcept;
     [[nodiscard]] bool is_valid_token(int id) const noexcept;
     [[nodiscard]] bool has_exact_token_domain(std::size_t size) const noexcept;
+    // True when encoding always cuts right before `anchor`, whatever text precedes it: the anchor
+    // is an added token and no added token can start earlier and run into it. Ordinary BPE runs
+    // stop at added tokens, so the tokens before such a cut never depend on the text after it.
+    [[nodiscard]] bool splits_before(std::string_view anchor) const noexcept;
 
 private:
     std::vector<std::string> decoded_token_bytes_;

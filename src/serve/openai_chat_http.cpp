@@ -9,6 +9,8 @@
 #include <spdlog/spdlog.h>
 
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -43,11 +45,21 @@ std::string request_summary(const OpenAIChatRequest& request, int prompt_tokens)
 } // namespace
 
 void HttpServer::handle_chat_completions(const httplib::Request& req, httplib::Response& res) {
+    using TpClock = std::chrono::steady_clock;
+    static const bool turn_prof = [] {
+        const char* v = std::getenv("PICKLE_TURN_PROF");
+        return v != nullptr && std::atoi(v) != 0;
+    }();
+    const auto tp0 = TpClock::now();
+    auto tp_json = tp0, tp_req = tp0;
     OpenAIChatRequest request;
     try {
         RequestLimits limits;
         limits.default_max_tokens = options_.default_max_tokens;
-        request                   = parse_chat_completion_request(parse_json_body(req), limits);
+        auto body = parse_json_body(req);
+        tp_json   = TpClock::now();
+        request   = parse_chat_completion_request(std::move(body), limits);
+        tp_req    = TpClock::now();
         validate_openai_model(request.model, options_.model_id);
     } catch (const ApiException& exception) {
         write_openai_error(res, exception.error());
@@ -77,6 +89,16 @@ void HttpServer::handle_chat_completions(const httplib::Request& req, httplib::R
         return;
     }
 
+    if (turn_prof) {
+        const auto ms = [](TpClock::time_point a, TpClock::time_point b) {
+            return std::chrono::duration<double, std::milli>(b - a).count();
+        };
+        logger_->info("turnprof http body={}B json={:.2f} request={:.2f} prepare={:.2f} (render={:.2f} "
+                      "tokenize={:.2f}) ms",
+                      req.body.size(), ms(tp0, tp_json), ms(tp_json, tp_req), ms(tp_req, TpClock::now()),
+                      prepared.preparation.render_seconds * 1e3,
+                      prepared.preparation.tokenize_seconds * 1e3);
+    }
     const OpenAIChatResponseIdentity identity = make_openai_chat_response_identity(request.model);
     auto lifecycle = std::make_shared<RequestLifecycle>(
         *this, req_id, request_summary(request, prepared.prompt_tokens));

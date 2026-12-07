@@ -292,7 +292,11 @@ def agent_turn(messages, seed, max_tokens=None, timeout=300, nothink=False):
         body.update(enable_thinking=False, reasoning_effort="none")
     t0 = time.time(); first = None; usage = {}; tm = {}; h = hashlib.sha1()
     content, reasoning, calls = "", "", {}
-    for line in post(body, timeout=min(timeout, 600)):
+    data = json.dumps(body).encode()       # client-side serialization, timed apart (pi does it in JS)
+    t_json = time.time()
+    resp = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions", data,
+                                  {"Content-Type": "application/json"}), timeout=min(timeout, 600))
+    for line in resp:
         if time.time() - t0 > timeout:
             raise TimeoutError(f"turn exceeded {timeout}s")
         line = line.decode().strip()
@@ -322,7 +326,7 @@ def agent_turn(messages, seed, max_tokens=None, timeout=300, nothink=False):
             h.update(json.dumps(delta, sort_keys=True).encode())
     t1 = time.time()
     ct = usage.get("completion_tokens", 0)
-    rec = {"wall": t1 - t0, "ttft": (first or t1) - t0, "tokens": ct,
+    rec = {"wall": t1 - t0, "ttft": (first or t1) - t0, "tokens": ct, "client_json_ms": (t_json - t0) * 1000,
            "reasoning": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens", 0),
            "prompt_tokens": usage.get("prompt_tokens", 0), "prompt_n": tm.get("prompt_n", 0), "cache_n": tm.get("cache_n", 0),
            "prompt_ms": tm.get("prompt_ms", 0.0), "predicted_ms": tm.get("predicted_ms", 0.0),
