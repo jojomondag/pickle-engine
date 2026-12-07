@@ -2919,7 +2919,7 @@ copies (splice a lookup continuation where a key first matches inside the block;
 tools/lookup_key_oracle.py first, build only at >= +3 % time-adjusted). The loop need not take item 2. Deadline 07:30.)
 (06:30 release: tools/pickle-release released 3dd5e65; :8090 is up on it with the pinned pools and PICKLE_KV_PERSIST=1.)
 
-## Iteration 33 (in progress, started 06:35)
+## Iteration 33 (plan, started 06:35)
 Plan (orchestrator; five foreground opus-workers, worktrees pickle-engine-i33-w1..w5, branches iter33-*; the supervising
 session's sup2 (mid-block copies) and sup3 (sampling exactness) are NOT duplicated):
 - W1 iter33-small-prefill (r1, aidator GPU): root cause of PICKLE_SMALL_PREFILL failing the gate at 50x the floor
@@ -3176,3 +3176,48 @@ Owed: the merge changed src/engine/engine.cpp (PICKLE_ROUND_TRACE, default off),
 from the release worktree; `tools/pickle-release` is owed for bookkeeping only. With the switch off the change is
 behaviour-neutral (gate exact, bench unchanged), so a release brings the user nothing; it can ride along with the
 next real release (e.g. the exactness workers).
+
+## Iteration 33: results and verdict (orchestrator, 08:10)
+Five foreground workers (worktrees pickle-engine-i33-w1..w5); numbers MEASURED unless marked.
+| lever (rung) | result | verdict |
+|---|---|---|
+| W1 PICKLE_SMALL_PREFILL vs the gate (r0), iter33-small-prefill f173dec | No bug. Per stage: only the GR-down [256,8192] split-K (n256_k8192.cu:36) is exercised by the gate items; its output differs from the unsplit GEMM by <= 1 bf16 ulp on 0.2-0.9 % of elements, writing the unsplit result back gives 8010/8010 identical, and against an FP64 reference split and tiled have the same error (0.0035). Plain main with only the chunk size changed fails the same way: --chunk 512 argmax 0.9597 / mean KL 3.3e-2, --chunk 32 argmax 0.9604 / 4.0e-2 and 8/16 greedy texts. Every last-bit perturbation saturates at argmax ~0.96, KL 3-4e-2 (tool-call item 0.88-0.90). | NO FIX NEEDED. Corrects iter32: the "50x floor" was a wrong floor (chunk 2048 vs 4096 leaves every item < 2048 tokens bit-identical). The gate's numeric thresholds cannot pass ANY summation-order change; it is valid only as an exactness gate until re-floored. Test kernel test_splitk_gr merged. SMALL_PREFILL speed table still owed |
+| W2 DFlash candidate recall on real turns (r0), iter33-recall b288f5a | 17 real sessions, 370K slots, offline. Free-argument first rejections: true token in top-16 61-62 % of the time already, rank 17-64 only 11.5-12.5 %, outside the draft vocabulary 6.5-8.2 %. Wider set with the stock selector: -0.1 % (32) / -0.2 % (64) tokens/round ESTIMATED; with a retrained head +0.6-0.9 pp, below its cost (k=64 ~-1.4 % of a round). Draft vocabulary 49K or full: +0.1 %. Body-level proxy (rank-256 adapter on the final hidden state): +1.0-1.5 %. Perfect selector over the existing 16: +25-26 %. | CLOSED (queue 14), built nothing. The loss is the selector's q over candidates it already has, not recall |
+| W3 tooling, iter33-tooling dc0a4e2 | Best-file bug root cause: the remote merged into aidator's stale best copy and rsync pulled it back over the local files. Now tools/best_merge.py (per-metric max, only from runs with QA >= 19, code >= 4, gate not FAIL; best_tags provenance; 14 offline cases), merge done locally, best*.json excluded from the pull-back. pickle-bench runs `pickle-gate check` after build + ctest (27 s; `--env K=V`, PICKLE_GATE=0, PICKLE_GATE_EXACT=1) and stores it in the result json; each worktree now gets its own aidator dir. pickle-release refuses a build whose gate FAILS (old build restored; PICKLE_RELEASE_GATE_OVERRIDE=1), warns on NO-REFERENCE; 43 stub cases pass. pickle-gate exit codes 0/1/3/4. Tests built by the scripts (build time 31 s either way). | KEPT |
+| W4 per-turn fixed cost (r1), iter33-turn-fixed eaa24a2 | The 69-74 ms "fixed" of real_agent2 was the old engine under that workload (before iter31's incremental prepare); reproduced with PICKLE_PREP_INCREMENTAL=0 (render 47-53 ms). On main: fixed 6.5 ms median, host work ~9.5 ms per turn incl. snapshot + reuse = ~5 % of a 167 ms turn; spans sum to the client wall exactly (96/96 turns): decode 67.3 %, prefill + first token 26.7 %, JSON parse 1.7 %, prepare 1.1 %. Fast exact JSON parser: parse 2.6 -> 1.3 ms, turn wall -0.89 ms (0.6 %), 11,204 documents identical to nlohmann. | Diagnostics KEPT (PICKLE_TURN_TS, tools/turn_spans.py, turn_ab.py, real_agent2 bench files). Parser merged DEFAULT OFF (PICKLE_FAST_JSON=1): 0.6 % does not pay for a hand-written parser on the request path. Per-turn host cost is CLOSED as a lever (< 5 % of wall left) |
+| W5 research scan, iter33-research 3cccbb8 | 18 ledger rows, 4 queue items: 16 fork verify inside the 8 rows (+0.6-2.2 % wall EST.), 17 expert-aware verify width (+0.6-1.7 % EST.), 18 on-policy drafter-body distillation on rejected positions (+2.8-5.3 % EST.), 19 suffix index over earlier sessions (0-1.5 % EST.). Nothing new for small-delta prefill or host cost. TreeWY on our model family: 39 tree nodes lift acceptance only 3.24 -> 3.58. | MERGED (docs) |
+
+COMBINED CANDIDATE iter33-merge (main + W1 test + W3 + W4 with parser off + W5), aidator:
+- gate: PASS exact, 8010/8010 bit-identical, 16/16 termination texts, ctest 7/7.
+- bench run 1: QA 20/20, code 5/5, svg 1297, codegen 1073, longcode 1075, chat 637, prose 608, prefill 26470, real 839.6;
+  run 2: svg 1296, codegen 1071, longcode 1071, chat 640, prose 613, prefill 26465, real 856.9 (main the same morning:
+  1296 / 1073 / 637 / 608 / 26461 / 856.8). Run 1's real (-2 %, real_code 831.6, real_mixed 999.9) did not repeat; the
+  aidator queue held 3-4 other jobs. Best file unchanged (the new merge refuses to lower it).
+- desktop: not benched (day rule from 07:30; nothing in the default path changed). No release: defaults are
+  unchanged, so :8090 stays on 3dd5e65 without a daytime restart; the next real lever's release picks this up.
+Verdict: MERGED to main (782b990). HONEST SIZE: no speed change this iteration. Decode under sampling did not move.
+What the iteration bought is knowledge and safety: (1) two more draft-side levers closed on real turns (recall,
+wider candidates) and per-turn host cost closed; (2) the gate is now in the bench and the release path, and its
+numeric mode is known to be mis-floored; (3) bests can no longer be lowered by a run.
+Rungs: W1/W2 r0, W3 tooling, W4 r1 (default off), W5 research. Identity: aidator reference 424fcb3497fd47cc still
+bit-identical to main; candidate identity 1810cba6faea1e73 (src changed: parser + turn stamps, default off).
+
+Where the wall is now (real_agent2 on main, aidator): decode 67 %, small-delta prefill + first token 27 %, host 5 %.
+Draft side after iters 30-33: closed = lookup probability, lookup key, forced tokens, selector-head adaptation,
+wider rows, wider candidates, draft vocabulary. Open = the selector's q (perfect selector over the same 16 = +25 %
+tokens/round, the largest measured gap), lookup-vs-DFlash choice (+10 % ceiling), mid-block copies (supervisor).
+
+NEXT (ordered):
+1. PICKLE_SMALL_PREFILL is numerically clean: size it. Prefill time at T = 16/32/64/128/400 at 100-150K depth off vs
+   on, real_agent2 turn wall (3 fresh servers per side) and ab-real --workload agent2; prefill is 27 % of the turn.
+   Default flip needs the user's answer on re-baselining greedy texts (it changes them like a chunk-size change does).
+2. Re-floor the gate's numeric mode: floor = main --chunk 512 / 32 vs 4096 (argmax ~0.96, mean KL 3.3-4e-2), thresholds
+   ~2x that or a per-item paired test; add items at T 17..256 (the regime SMALL_PREFILL changes) and decode rows at T > 1
+   with the screened head (needs qwengine-profile --gate, engine src). Until then only `--exact` verdicts count.
+3. Selector q on real turns (the +25 % gap): W5 iter32 got +1.9-2.8 % with a TV-loss head; try an acceptance objective
+   on block positions 1-4 where rounds end (queue 18 is the body-level form), offline on ~/scratch/i32-w5 first, bar +5 %.
+4. Queue 17 (expert-aware width): GPU test on aidator, fit step time against unique experts; close under 1 % spread.
+5. Queue 16 (fork verify, offline on real dumps, bar +4 %) and queue 19 (earlier-session suffix index, bar +2 %).
+6. Merge sup-agent-workload properly (W4 copied only its bench files); bench.py's "path" hash differs between
+   identical runs (ESTIMATED cause: random tool-call ids), fix before using it as an identity test.
+7. Async prompt-end snapshot (~1.2 ms per turn, ESTIMATED): only if nothing larger is open.
