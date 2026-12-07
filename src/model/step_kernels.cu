@@ -534,6 +534,27 @@ void step_logit_gaps(const float* logits, int32_t rows, StepOutDev* out, cudaStr
   CUDA_CHECK(cudaGetLastError());
 }
 
+__global__ void mix_probe_kernel(const __nv_bfloat16* mix, StepOutDev* out) {
+  __shared__ uint32_t h[256];
+  const auto* row = reinterpret_cast<const uint16_t*>(mix) + std::size_t(blockIdx.x) * dims::kHidden;
+  uint32_t acc = 0;
+  for (int i = threadIdx.x; i < dims::kHidden; i += blockDim.x) {
+    acc += (uint32_t(row[i]) + 1u) * (2654435761u * uint32_t(i + 1));
+  }
+  h[threadIdx.x] = acc;
+  __syncthreads();
+  for (int st = 128; st; st >>= 1) {
+    if (int(threadIdx.x) < st) h[threadIdx.x] += h[threadIdx.x + st];
+    __syncthreads();
+  }
+  if (threadIdx.x == 0) out->probe_mix[blockIdx.x] = h[0];
+}
+
+void step_mix_probe(const __nv_bfloat16* mix, int32_t rows, StepOutDev* out, cudaStream_t s) {
+  mix_probe_kernel<<<rows, 256, 0, s>>>(mix, out);
+  CUDA_CHECK(cudaGetLastError());
+}
+
 void step_logit_probe(const float* logits, int32_t rows, StepOutDev* out, cudaStream_t s) {
   logit_probe_kernel<<<rows, 256, 0, s>>>(logits, out);
   CUDA_CHECK(cudaGetLastError());

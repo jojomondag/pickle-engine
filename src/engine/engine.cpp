@@ -655,9 +655,10 @@ void Engine::Impl::process(RequestState& rq) {
             for (int j = 0; j < sr.count; ++j) {
                 std::uint32_t b1 = 0;
                 std::memcpy(&b1, &sr.probe_v[j][0], sizeof(b1));
-                spdlog::info("gprobe p={} T={} j={} c={} a={} {:.5f} b={} {:.5f} x={:08x}",
+                spdlog::info("gprobe p={} T={} j={} c={} a={} {:.5f} b={} {:.5f} x={:08x} m={:08x}",
                              first_pos + j, width, j, sr.licensed[j], sr.probe_id[j][0],
-                             sr.probe_v[j][0], sr.probe_id[j][1], sr.probe_v[j][1], b1);
+                             sr.probe_v[j][0], sr.probe_id[j][1], sr.probe_v[j][1], b1,
+                             sr.probe_mix[j]);
             }
         };
         if (model::greedy_probe()) {

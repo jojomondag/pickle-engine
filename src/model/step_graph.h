@@ -30,6 +30,7 @@ struct StepResult {
   float draft_conf[kStepMaxTokens] = {};  // DFlash2: selected-token prob per draft slot (0 = none)
   int32_t probe_id[kStepMaxTokens][2] = {};  // PICKLE_GREEDY_PROBE: full-head top-2 per row
   float probe_v[kStepMaxTokens][2] = {};
+  uint32_t probe_mix[kStepMaxTokens] = {};
   double seconds = 0;    // launch -> outputs available
   [[nodiscard]] std::span<const int32_t> tokens() const { return {licensed, std::size_t(count)}; }
 };
