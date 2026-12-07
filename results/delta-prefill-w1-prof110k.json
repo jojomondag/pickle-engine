@@ -1,0 +1,244 @@
+{
+ "cmd": [
+  "/home/jojomondag/scratch/w1/serve-prof",
+  "--model-dir",
+  "/home/jojomondag/Work/basalt-test/ckpt/Qwen4-35B-A3B-OpenUncensored-NVFP4-qe",
+  "--dflash-dir",
+  "/home/jojomondag/Work/basalt-test/ckpt/Qwen4-35B-A3B-Dflash2",
+  "--ctx",
+  "262144",
+  "--prefill-chunk",
+  "4096",
+  "--kv",
+  "k8v8",
+  "--spec",
+  "auto",
+  "--default-thinking-budget",
+  "8192",
+  "--snapshots",
+  "16",
+  "--log-stats-interval-ms",
+  "0",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  "8097"
+ ],
+ "depth": 110000,
+ "deltas": [
+  100,
+  400,
+  1500
+ ],
+ "turns": [
+  {
+   "text": "case_3072 (src/core/arena.cpp:32) at 931ms.",
+   "ttft_ms": 65.24,
+   "total_ms": 105.94,
+   "prompt_tokens": 109578,
+   "cached": 109383,
+   "prompt_ms": 36.371995,
+   "target_delta": 100,
+   "prof": {
+    "n": 109578,
+    "reused": 109383,
+    "delta": 195,
+    "prep_ms": 10.87,
+    "queue_ms": 4.08,
+    "reuse_ms": 0.25,
+    "prefill_ms": 35.0,
+    "first_ms": 1.12,
+    "feed_snap_ms": 16.13,
+    "ttft_engine_ms": 36.37
+   }
+  },
+  {
+   "text": "case_7045 (lib/util/strings.h:590) at 989ms.",
+   "ttft_ms": 99.01,
+   "total_ms": 137.98,
+   "prompt_tokens": 110262,
+   "cached": 109601,
+   "prompt_ms": 71.35004,
+   "target_delta": 400,
+   "prof": {
+    "n": 110262,
+    "reused": 109601,
+    "delta": 661,
+    "prep_ms": 10.78,
+    "queue_ms": 3.95,
+    "reuse_ms": 0.27,
+    "prefill_ms": 69.55,
+    "first_ms": 1.53,
+    "feed_snap_ms": 16.16,
+    "ttft_engine_ms": 71.35
+   }
+  },
+  {
+   "text": "case_9852 (src/net/socket.cpp:665) at 972ms.",
+   "ttft_ms": 171.83,
+   "total_ms": 215.08,
+   "prompt_tokens": 112715,
+   "cached": 110285,
+   "prompt_ms": 144.29326700000001,
+   "target_delta": 1500,
+   "prof": {
+    "n": 112715,
+    "reused": 110285,
+    "delta": 2430,
+    "prep_ms": 11.08,
+    "queue_ms": 3.5,
+    "reuse_ms": 0.27,
+    "prefill_ms": 142.77,
+    "first_ms": 1.25,
+    "feed_snap_ms": 14.81,
+    "ttft_engine_ms": 144.29
+   }
+  },
+  {
+   "text": "case_4053 (tests/test_cache.cpp:566) at 917ms.",
+   "ttft_ms": 62.82,
+   "total_ms": 101.1,
+   "prompt_tokens": 112933,
+   "cached": 112738,
+   "prompt_ms": 35.67881,
+   "target_delta": 100,
+   "prof": {
+    "n": 112933,
+    "reused": 112738,
+    "delta": 195,
+    "prep_ms": 10.64,
+    "queue_ms": 4.58,
+    "reuse_ms": 0.27,
+    "prefill_ms": 34.24,
+    "first_ms": 1.18,
+    "feed_snap_ms": 17.61,
+    "ttft_engine_ms": 35.68
+   }
+  },
+  {
+   "text": "case_3668 (docs/notes.md:367) at 970ms.",
+   "ttft_ms": 101.61,
+   "total_ms": 127.26,
+   "prompt_tokens": 113619,
+   "cached": 112956,
+   "prompt_ms": 71.071156,
+   "target_delta": 400,
+   "prof": {
+    "n": 113619,
+    "reused": 112956,
+    "delta": 663,
+    "prep_ms": 11.9,
+    "queue_ms": 4.43,
+    "reuse_ms": 0.27,
+    "prefill_ms": 69.56,
+    "first_ms": 1.24,
+    "feed_snap_ms": 1.94,
+    "ttft_engine_ms": 71.07
+   }
+  },
+  {
+   "text": "case_3996 (src/io/reader.cpp:547) at 991ms.",
+   "ttft_ms": 243.65,
+   "total_ms": 264.56,
+   "prompt_tokens": 116077,
+   "cached": 113642,
+   "prompt_ms": 214.663572,
+   "target_delta": 1500,
+   "prof": {
+    "n": 116077,
+    "reused": 113642,
+    "delta": 2435,
+    "prep_ms": 20.74,
+    "queue_ms": 0.11,
+    "reuse_ms": 0.25,
+    "prefill_ms": 213.28,
+    "first_ms": 1.13,
+    "feed_snap_ms": 1.91,
+    "ttft_engine_ms": 214.66
+   }
+  },
+  {
+   "text": "case_4516 (src/io/reader.cpp:124) at 966ms.",
+   "ttft_ms": 65.65,
+   "total_ms": 83.17,
+   "prompt_tokens": 116298,
+   "cached": 116100,
+   "prompt_ms": 36.209466000000006,
+   "target_delta": 100,
+   "prof": {
+    "n": 116298,
+    "reused": 116100,
+    "delta": 198,
+    "prep_ms": 20.54,
+    "queue_ms": 0.15,
+    "reuse_ms": 0.28,
+    "prefill_ms": 34.83,
+    "first_ms": 1.1,
+    "feed_snap_ms": 1.93,
+    "ttft_engine_ms": 36.21
+   }
+  },
+  {
+   "text": "case_9073 (src/io/reader.cpp:23) at 887ms.",
+   "ttft_ms": 100.39,
+   "total_ms": 118.09,
+   "prompt_tokens": 116976,
+   "cached": 116321,
+   "prompt_ms": 70.944567,
+   "target_delta": 400,
+   "prof": {
+    "n": 116976,
+    "reused": 116321,
+    "delta": 655,
+    "prep_ms": 21.02,
+    "queue_ms": 0.03,
+    "reuse_ms": 0.27,
+    "prefill_ms": 69.55,
+    "first_ms": 1.12,
+    "feed_snap_ms": 1.93,
+    "ttft_engine_ms": 70.94
+   }
+  },
+  {
+   "text": "case_6497 (tools/gen_table.py:280) at 934ms.",
+   "ttft_ms": 238.61,
+   "total_ms": 273.62,
+   "prompt_tokens": 119410,
+   "cached": 116999,
+   "prompt_ms": 209.484724,
+   "target_delta": 1500,
+   "prof": {
+    "n": 119410,
+    "reused": 116999,
+    "delta": 2411,
+    "prep_ms": 13.98,
+    "queue_ms": 6.89,
+    "reuse_ms": 0.28,
+    "prefill_ms": 208.09,
+    "first_ms": 1.12,
+    "feed_snap_ms": 1.92,
+    "ttft_engine_ms": 209.48
+   }
+  }
+ ],
+ "first": {
+  "text": "Entry 00042 was measured by station **Kiruna-73**, recording a pressure of **2",
+  "ttft_ms": 4621.89,
+  "total_ms": 4693.27,
+  "prompt_tokens": 109360,
+  "cached": 0,
+  "prompt_ms": 4613.713609,
+  "prof": {
+   "n": 109360,
+   "reused": 0,
+   "delta": 109360,
+   "prep_ms": 6.38,
+   "queue_ms": 0.09,
+   "reuse_ms": 0.18,
+   "prefill_ms": 4612.29,
+   "first_ms": 1.24,
+   "feed_snap_ms": 17.6,
+   "ttft_engine_ms": 4613.71
+  }
+ }
+}
