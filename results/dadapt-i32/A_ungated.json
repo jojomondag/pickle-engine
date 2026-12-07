@@ -1,0 +1,252 @@
+{
+ "args": {
+  "train": [
+   "/home/jojomondag/scratch/i32-w5/rt2/e-think.lab.npz:s=16,7,12,10,4,15,9,8,14,11",
+   "/home/jojomondag/scratch/i32-w5/rt2/e-nothink.lab.npz:s=16,7,12,10,4,15,9,8,14,11"
+  ],
+  "test": [
+   "/home/jojomondag/scratch/i32-w5/rt2/e-think.lab.npz:s=2,13,6,3,5,0,1",
+   "/home/jojomondag/scratch/i32-w5/rt2/e-nothink.lab.npz:s=2,13,6,3,5,0,1"
+  ],
+  "val_frac": 0.2,
+  "val_sess": "14,11",
+  "steps": 600,
+  "bs": 4096,
+  "lr": 0.0003,
+  "wd": 0.01,
+  "slr": 0.01,
+  "loss": "kl",
+  "mode": "head",
+  "tdraft": 0.7,
+  "boot": 1000,
+  "ckpt": "/home/jojomondag/Work/basalt-test/ckpt/Qwen4-35B-A3B-Dflash2/model.safetensors",
+  "load": "",
+  "classes": true,
+  "qrounds": true,
+  "json_out": "/home/jojomondag/scratch/i32-w5/runs/A_ungated.json",
+  "conf_gate": 0.0,
+  "no_select": false,
+  "save": "/home/jojomondag/scratch/i32-w5/runs/A_ungated.pt",
+  "drop_test_turns": "",
+  "rounds": false,
+  "gate": false,
+  "examples": ""
+ },
+ "test": {
+  "top1": {
+   "stock": 0.4666,
+   "tuned": 0.4666,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ]
+  },
+  "greedy_acc": {
+   "stock": 2.087,
+   "tuned": 2.087,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ]
+  },
+  "spec_acc": {
+   "stock": 1.962,
+   "tuned": 1.962,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "slot_class": {
+  "structure": {
+   "share": 0.18357654185022027,
+   "stock": 0.38418370485305786,
+   "tuned": 0.38418370485305786,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ]
+  },
+  "copy": {
+   "share": 0.5223878028634361,
+   "stock": 0.5217116475105286,
+   "tuned": 0.5217116475105286,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ]
+  },
+  "arg": {
+   "share": 0.24905355176211455,
+   "stock": 0.359979510307312,
+   "tuned": 0.359979510307312,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ]
+  },
+  "think": {
+   "share": 0.01471296806167401,
+   "stock": 0.3829251527786255,
+   "tuned": 0.3829251527786255,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ]
+  },
+  "prose": {
+   "share": 0.02431511563876652,
+   "stock": 0.36809131503105164,
+   "tuned": 0.36809131503105164,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ]
+  },
+  "eot": {
+   "share": 0.0059540198237885466,
+   "stock": 0.2936282753944397,
+   "tuned": 0.2936282753944397,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "block_class": {
+  "structure": {
+   "share": 0.19395017793594305,
+   "stock": 1.168143630027771,
+   "tuned": 1.168143630027771,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ],
+   "delta_share": 0.0
+  },
+  "copy": {
+   "share": 0.38137603795966785,
+   "stock": 2.0077359676361084,
+   "tuned": 2.0077359676361084,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ],
+   "delta_share": 0.0
+  },
+  "arg": {
+   "share": 0.28920521945432975,
+   "stock": 1.4131519794464111,
+   "tuned": 1.4131519794464111,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ],
+   "delta_share": 0.0
+  },
+  "think": {
+   "share": 0.01435349940688019,
+   "stock": 1.3686331510543823,
+   "tuned": 1.3686331510543823,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ],
+   "delta_share": 0.0
+  },
+  "prose": {
+   "share": 0.026809015421115065,
+   "stock": 1.259870171546936,
+   "tuned": 1.259870171546936,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ],
+   "delta_share": 0.0
+  },
+  "eot": {
+   "share": 0.011387900355871887,
+   "stock": 0.47408953309059143,
+   "tuned": 0.47408953309059143,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ],
+   "delta_share": 0.0
+  },
+  "none": {
+   "share": 0.08291814946619216,
+   "stock": 6.056462287902832,
+   "tuned": 6.056462287902832,
+   "rel": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ],
+   "delta_share": 0.0
+  }
+ },
+ "qrounds": {
+  "rounds": 8430,
+  "measured": 3.8212336892052194,
+  "est": 3.8212336892052194,
+  "rel": 0.0,
+  "ci": [
+   0.0,
+   0.0
+  ],
+  "rel_w7": 0.0,
+  "ci_w7": [
+   0.0,
+   0.0
+  ],
+  "lookup_share": 0.3117437722419929,
+  "dflash_share": 0.6882562277580071,
+  "bycls": {
+   "structure": {
+    "rounds": 0.09739027283511269,
+    "gain_tok_per_round": 0.0
+   },
+   "copy": {
+    "rounds": 0.21672597864768683,
+    "gain_tok_per_round": 0.0
+   },
+   "arg": {
+    "rounds": 0.2398576512455516,
+    "gain_tok_per_round": 0.0
+   },
+   "think": {
+    "rounds": 0.010201660735468564,
+    "gain_tok_per_round": 0.0
+   },
+   "prose": {
+    "rounds": 0.01886120996441281,
+    "gain_tok_per_round": 0.0
+   },
+   "eot": {
+    "rounds": 0.006049822064056939,
+    "gain_tok_per_round": 0.0
+   },
+   "none": {
+    "rounds": 0.4109134045077106,
+    "gain_tok_per_round": 0.0
+   }
+  }
+ }
+}

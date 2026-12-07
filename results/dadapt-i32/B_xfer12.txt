@@ -1,0 +1,35 @@
+train: 290339 slots, 41744 blocks, 352 turns
+test: 79408 slots, 11439 blocks, 192 turns
+validation: 64 turns (sessions 14,5)
+train slots 247533  val slots 42806  y-in-cands train 0.685 test 0.687
+sanity slot0 stock: mean log q(engine draft) -0.4485  mean q(engine draft) 0.7914  mean sum q^2 0.7915  draft-in-cands 1.000
+sanity slot0 lm-only: mean log q(engine draft) -0.7317  mean q(engine draft) 0.7606  mean sum q^2 0.8138  draft-in-cands 1.000
+loaded head /home/jojomondag/scratch/i32-w5/syn/head_gated_agent12.pt
+val stock alpha 0.4417
+training pool 123072 slots (inside tool calls)
+best val step 0 alpha 0.3476
+a [0.472, 0.52, 0.473, 0.462, 0.436, 0.417, 0.424] b [0.495, 0.81, 0.852, 0.878, 0.914, 0.888, 0.887] |dWg|/|Wg| 0.0089 |A|/|Wg| 0.0152
+TEST per-slot alpha stock/tuned: 0:0.683/0.624 1:0.584/0.521 2:0.493/0.414 3:0.427/0.354 4:0.365/0.296 5:0.334/0.275 6:0.295/0.239
+[train(in-sample)] top1: 0.4504 -> 0.4073 (-9.57 % [-11.52, -7.27]) | greedy_acc: 1.9609 -> 1.6723 (-14.72 % [-17.68, -11.48]) | spec_acc: 1.8187 -> 1.4827 (-18.47 % [-22.21, -14.39])
+[TEST] top1: 0.4710 -> 0.4190 (-11.05 % [-14.43, -7.85]) | greedy_acc: 2.1085 -> 1.6950 (-19.61 % [-24.62, -14.53]) | spec_acc: 1.9936 -> 1.4599 (-26.77 % [-33.06, -20.20])
+JSON {"args": {"train": ["/home/jojomondag/scratch/i32-w5/rt2/e-think.lab.npz:s=16,12,10,15,9,14,11,13,6,5,0", "/home/jojomondag/scratch/i32-w5/rt2/e-nothink.lab.npz:s=16,12,10,15,9,14,11,13,6,5,0"], "test": ["/home/jojomondag/scratch/i32-w5/rt2/e-think.lab.npz:s=7,4,8,2,3,1", "/home/jojomondag/scratch/i32-w5/rt2/e-nothink.lab.npz:s=7,4,8,2,3,1"], "val_frac": 0.2, "val_sess": "14,5", "steps": 0, "bs": 4096, "lr": 0.0003, "wd": 0.01, "slr": 0.01, "loss": "kl", "mode": "head", "tdraft": 0.7, "boot": 1000, "ckpt": "/home/jojomondag/Work/basalt-test/ckpt/Qwen4-35B-A3B-Dflash2/model.safetensors", "load": "/home/jojomondag/scratch/i32-w5/syn/head_gated_agent12.pt", "classes": true, "qrounds": true, "json_out": "/home/jojomondag/scratch/i32-w5/runs/B_xfer12.json", "conf_gate": 0.0, "no_select": false, "save": "", "drop_test_turns": "", "rounds": false, "gate": true, "examples": ""}, "train": {"top1": {"stock": 0.4504, "tuned": 0.4073, "rel": -0.0957, "ci": [-0.1152, -0.0727]}, "greedy_acc": {"stock": 1.9609, "tuned": 1.6723, "rel": -0.1472, "ci": [-0.1768, -0.1148]}, "spec_acc": {"stock": 1.8187, "tuned": 1.4827, "rel": -0.1847, "ci": [-0.2221, -0.1439]}}, "test": {"top1": {"stock": 0.471, "tuned": 0.419, "rel": -0.1105, "ci": [-0.1443, -0.0785]}, "greedy_acc": {"stock": 2.1085, "tuned": 1.695, "rel": -0.1961, "ci": [-0.2462, -0.1453]}, "spec_acc": {"stock": 1.9936, "tuned": 1.4599, "rel": -0.2677, "ci": [-0.3306, -0.202]}}, "best_step": 0}
+CLASS per-slot acceptance alpha (class of the true token):
+  structure share 0.122  alpha 0.379 -> 0.531  (+40.0 % [+37.6, +42.4])
+  copy      share 0.461  alpha 0.541 -> 0.405  (-25.1 % [-26.5, -23.4])
+  arg       share 0.171  alpha 0.398 -> 0.269  (-32.3 % [-34.0, -30.8])
+  think     share 0.174  alpha 0.391 -> 0.391  (+0.0 % [+0.0, +0.0])
+  prose     share 0.069  alpha 0.335 -> 0.335  (+0.0 % [+0.0, +0.0])
+  eot       share 0.003  alpha 0.225 -> 0.399  (+77.3 % [+56.2, +106.3])
+CLASS per block (class at the stock greedy first mismatch): expected accepted drafts/block
+  structure blocks 0.127  acc/block 1.091 -> 1.731  (+58.6 % [+50.7, +66.6])  share of total gain -0.15
+  copy      blocks 0.345  acc/block 2.006 -> 1.304  (-35.0 % [-37.5, -32.1])  share of total gain +0.45
+  arg       blocks 0.186  acc/block 1.504 -> 0.872  (-42.0 % [-43.8, -40.3])  share of total gain +0.22
+  think     blocks 0.168  acc/block 1.384 -> 1.384  (+0.0 % [+0.0, +0.0])  share of total gain -0.00
+  prose     blocks 0.079  acc/block 1.208 -> 1.208  (+0.0 % [+0.0, +0.0])  share of total gain -0.00
+  eot       blocks 0.007  acc/block 0.650 -> 0.902  (+38.9 % [+22.5, +59.8])  share of total gain -0.00
+  none      blocks 0.089  acc/block 6.198 -> 3.314  (-46.5 % [-49.9, -41.3])  share of total gain +0.48
+qrounds /home/jojomondag/scratch/i32-w5/rt2/e-think.lab.npz: 6738 rounds, DFlash rounds without a dumped block 0
+qrounds /home/jojomondag/scratch/i32-w5/rt2/e-nothink.lab.npz: 4702 rounds, DFlash rounds without a dumped block 0
+QROUNDS: 11440 rounds, measured 3.759 tok/round; lookup share 0.295, DFlash share 0.705; teacher-forced stock accepted on DFlash rounds 1.950; ESTIMATED tok/round with tuned head 3.381 (-10.06 % [-12.67, -7.31])
+QROUNDS width-7 upper bound (every DFlash round widened to 7, time ignored): 3.355 (-10.76 % [-13.57, -7.82])
+  gain by round class (tokens/round contributed): {'structure': 0.0273, 'copy': -0.0953, 'arg': -0.0578, 'think': 0.0, 'prose': 0.0, 'eot': 0.0003, 'none': -0.2529}
