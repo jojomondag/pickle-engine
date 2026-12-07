@@ -3231,3 +3231,63 @@ screened head): open debt, resume from those branches. Still running, narrowed t
 (keep only cherry-picks that are gate-exact and measurably faster) and sup-lmhead-lora (gate-exact with the switch
 off, implementation check, QA/code, Swedish leakage; then it is turned on for the live server). Everything that
 measured as a win during the night is already in main and in the live build (integration section above).)
+
+### Supervisor worker: multilingual-fix LoRA on lm_head (branch sup-lmhead-lora @ fa6734f)
+LoRA: LPFchan/Qwen4-35B-A3B-Multilingual-Fix-LoRA, peft/ (r 37, alpha 37, scale 1.0, target_modules [lm_head] only;
+A [37, 2048], B [248320, 37] bf16, 223,789 of 248,320 vocab rows touched; confirmed from the files). Download (not in
+the repo): `curl -L -o peft/adapter_model.safetensors https://huggingface.co/LPFchan/Qwen4-35B-A3B-Multilingual-Fix-LoRA/resolve/main/peft/adapter_model.safetensors`
+(+ peft/adapter_config.json) into ~/Work/basalt-test/ckpt/loras/multilingual-fix/ (desktop and aidator have it).
+Compatibility (MEASURED): the live checkpoint's lm_head.weight (OpenUncensored-NVFP4-qe, BF16 in the checkpoint) is
+bit-identical (sha1 4756e1ee4bec8542) to the stock Qwen4-35B-A3B-BF16 lm_head; not tied to the embeddings. The engine
+quantizes it to FP8 row-scaled at load. The hidden states differ from stock (fine-tuned layers), so the detectors'
+behaviour is measured, not assumed.
+Design: (a) MERGE at load, chosen. `PICKLE_LMHEAD_LORA=<dir>` merges W' = bf16(W + (alpha/r)·B·A) (FP32 accumulate)
+into the BF16 lm_head BEFORE the FP8 quantization (src/model/lmhead_lora.cpp, hook in weights.cpp). Every derived
+table (Q2 proxy for the screened greedy/sampled head, NVFP4 screen proxy, DFlash/MTP draft-vocab head and its
+supplement) is built afterwards from the merged FP8 head, so prefill, T=1 decode, batched verify, screened and full
+head all use the same W' by construction; zero runtime cost, 1.8 s at load. (b) runtime B·(A·h) rejected: an extra
+18 MB read per step and the screen bounds would need the term.
+1. Switch off (MEASURED, aidator, merged with main 56633ec): `tools/pickle-gate check --exact` GATE PASS, 8010/8010
+   rows bit-identical, 16/16 termination texts identical.
+2. Switch on, implementation (MEASURED, aidator, bench/lmhead_lora_check.py on 273 rows dumped with
+   PICKLE_LMHEAD_HDUMP): engine logits vs deq(Q8(bf16(W')))·h computed independently in FP32 on the CPU: max |d|
+   1.4e-5, argmax 273/273, top-5 identical. Vs the exact FP32 W'·h: max |d| 0.47, mean 0.049 = the same FP8 noise the
+   head already has without the LoRA (Q8(W)·h vs W·h: max 0.47, mean 0.045). Screen miss rate on/off: the probe runs
+   (greedy sv/th/ja with PICKLE_GREEDY_PROBE) finished on aidator (results/lora/probe-{off,on}.json.server.log in
+   ~/Work/pickle-engine-lora there) but were NOT analysed (tool permission check failing at the end); consistency is
+   by construction (proxies rebuilt from the merged FP8 head).
+3. Switch on, damage (MEASURED, aidator, ONE pickle-bench run per side, same build):
+   | | off | on |
+   |---|---|---|
+   | QA / code | 20/20, 5/5 | 20/20, 5/5 |
+   | svg / codegen / longcode | 1296 / 1073 / 1071 | 1301 / 1144 / 1007 |
+   | chat / prose / prefill | 636 / 613 / 26459 | 608 / 592 / 26442 |
+   | real (chat, code, mixed) | 856.9 (702.7, 857.0, 1044.7) | 825.1 (686.0, 794.9, 1030.3) |
+   Greedy texts change with the LoRA, so greedy deltas are partly content; real -3.7 % in one run (path changes,
+   not separated from noise). Draft acceptance on the leak test (non-streamed): sv 0.290 -> 0.288, de 0.338 -> 0.335.
+   Gate (numeric) vs the switch-off reference: argmax 0.982, top-5 0.967, KL mean 4.1e-3 (card: 6.5e-3), PPL ratio
+   1.0012; English prose argmax 0.928, toolcall 0.982, code 0.995; 8/16 greedy termination lengths changed. Detector
+   activations on English chat rows are not zero (|A h| median 0.15, max 0.38, mostly the last rank = pan-latin
+   English), i.e. English tokens are damped slightly on English text too.
+4. Benefit (MEASURED, aidator, 50 prompts x 2 seeds per language, T 0.7 top_p 0.8 top_k 20, thinking off, 400
+   tokens; Hanzi = any CJK ideograph; English = whole ASCII words from a fixed common-English list minus words that are
+   also Swedish/German, not in the prompt, not ALL CAPS, not in `code`; bench/leak_report.py):
+   | language | Hanzi off | Hanzi on | English word off | on |
+   |---|---|---|---|---|
+   | Swedish | 6/100 | 0/100 | 13/100 | 16/100 |
+   | German | 6/100 | 0/100 | 25/100 | 22/100 |
+   Thai/ja/ko runs finished (results/lora/leak-{off,on}-as.json on aidator) but not analysed (same permission issue).
+   FROM THE CARD (not measured here): Thai Hanzi 93.8 % -> 0 %, German English slips 23.8 % -> 11.9 %, MMLU 79.0 ->
+   78.7, GSM8K 98.0 -> 97.3.
+Enable on the live server: start it with `PICKLE_LMHEAD_LORA=/home/jojomondag/Work/basalt-test/ckpt/loras/multilingual-fix`
+(the dir or its peft/ subfolder both work) in basalt-serve's environment, on a build that contains this branch; the
+log line "lm_head LoRA merged (PICKLE_LMHEAD_LORA)" confirms it. KV persistence is unaffected (lm_head does not touch KV).
+Ready to merge (default off): yes (switch-off exact). Recommendation for a Swedish-speaking user: it removes the
+stray Chinese characters (6 % of Swedish answers -> 0) at a small, real distribution change on English/code
+(gate argmax 0.982) and a possible few-percent real-decode cost that one run cannot separate from noise.
+
+(08:26, supervising session: sup-lmhead-lora MERGED to main by the user's order ("put it on"), default off
+in the engine; it is switched on for the live server by one line in ~/.local/bin/basalt-serve
+(PICKLE_LMHEAD_LORA, backup of the script kept). Owed: a paired speed comparison (the single runs gave real
+857 -> 825, inside one run's spread; draft acceptance unchanged 0.290 -> 0.288) and the unanalysed Thai /
+screen-miss runs.)
