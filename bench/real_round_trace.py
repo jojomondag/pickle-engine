@@ -97,7 +97,7 @@ def extract(a):
         return sum(1 for i in c[3] if any(x.get("type") == "thinking" for x in c[2][i]["message"].get("content") or [])) / len(c[3])
     thinking = [c for c in cands if think_share(c) >= 0.5]
     plain = [c for c in cands if think_share(c) < 0.5]
-    picked = []
+    picked, meta = [], []
     for k in range(a.sessions):
         pool = (thinking if k % 2 == 0 else plain) or thinking or plain
         if pool:
@@ -134,7 +134,10 @@ def extract(a):
             for i in sel:
                 f.write(json.dumps(built[i]) + "\n")
         th = sum(1 for i in sel if any(x.get("type") == "thinking" for x in rows[i]["message"].get("content") or []))
+        meta.append({"session": si, "source": p, "turns": len(sel), "thinking": th,
+                     "ts": [str(rows[i].get("timestamp", "")) for i in sel]})
         print(f"session{si}: {len(sel)} turns, {th} recorded with thinking")
+    json.dump(meta, open(os.path.join(a.outdir, "sessions.meta.json"), "w"))   # private (source paths, times)
 
 
 def wait_up(port, p):
