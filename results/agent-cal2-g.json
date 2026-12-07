@@ -1,0 +1,276 @@
+{
+ "summary": {
+  "requests": 24,
+  "tok_s_tokens_weighted": 606710.7195829878,
+  "median_tok_s": 524959.0406408577,
+  "accept": 0.4305694305694306,
+  "mean_tokens": 51.875,
+  "prompt": 70324
+ },
+ "records": [
+  {
+   "decode": 453153.4472361809,
+   "ttft": 0.4374527931213379,
+   "tokens": 44,
+   "prompt": 70324,
+   "draft_n": 78,
+   "draft_acc": 29,
+   "text": "grep{\"pattern\":\"dflash_draft_block\",\"path\":\"src/model/forward.cpp\"}",
+   "seed": 1,
+   "q": "Open src/model/forward.cpp at the function dflash_draft_block."
+  },
+  {
+   "decode": 664200.633431085,
+   "ttft": 0.4869074821472168,
+   "tokens": 55,
+   "prompt": 70322,
+   "draft_n": 92,
+   "draft_acc": 29,
+   "text": "read{\"path\":\"src/engine/speculation.cpp\",\"offset\":180,\"limit\":60}",
+   "seed": 1,
+   "q": "Show me the definition of SpeculationController::decide."
+  },
+  {
+   "decode": 924550.8817204301,
+   "ttft": 0.4814722537994385,
+   "tokens": 83,
+   "prompt": 70336,
+   "draft_n": 101,
+   "draft_acc": 55,
+   "text": "edit{\"path\":\"src/text/prompt_lookup.h\",\"old_string\":\"    static constexpr float kConfident = 0.96F;\",\"new_string\":\"    static constexpr float kConfident = 0.95F;\"}",
+   "seed": 1,
+   "q": "In src/text/prompt_lookup.h change kConfident from 0.96F to 0.95F."
+  },
+  {
+   "decode": 567737.2817679557,
+   "ttft": 0.47174072265625,
+   "tokens": 50,
+   "prompt": 70318,
+   "draft_n": 61,
+   "draft_acc": 30,
+   "text": "bash{\"command\":\"ls; ls tests 2>/dev/null; find . -maxdepth 2 -name CMakeLists.txt | head\"}",
+   "seed": 1,
+   "q": "Run the text and speculation unit test."
+  },
+  {
+   "decode": 407924.82793017454,
+   "ttft": 0.4116337299346924,
+   "tokens": 40,
+   "prompt": 70319,
+   "draft_n": 50,
+   "draft_acc": 29,
+   "text": "grep{\"pattern\":\"kDflashBlockSize\",\"path\":\"src\"}",
+   "seed": 1,
+   "q": "Search the kernels for kDflashBlockSize."
+  },
+  {
+   "decode": 1446311.7241379311,
+   "ttft": 0.5077788829803467,
+   "tokens": 121,
+   "prompt": 70334,
+   "draft_n": 160,
+   "draft_acc": 90,
+   "text": "edit{\"path\":\"src/model/step_graph.cpp\",\"old_string\":\"        const bool overlap_fold               = draft || dflash_;\\n        const cudaStream_t bg                 = overlap_fold ? fwd.fork_background(s) : nullptr;\",\"new_string\":\"        const bool fold_in_background         = draft || dflash_;\\n        const cudaStream_t bg                 = fold_in_background ? fwd.fork_background(s) : nullptr;\"}",
+   "seed": 1,
+   "q": "In src/model/step_graph.cpp rename the local variable `overlap_fold` to `fold_in_background`, first occurrence."
+  },
+  {
+   "decode": 515611.8392434988,
+   "ttft": 0.49812984466552734,
+   "tokens": 53,
+   "prompt": 70324,
+   "draft_n": 120,
+   "draft_acc": 31,
+   "text": "read{\"path\":\"src/engine/speculation.h\",\"offset\":1,\"limit\":80}",
+   "seed": 1,
+   "q": "Read src/engine/speculation.h lines 1 to 80."
+  },
+  {
+   "decode": 475275.24079320114,
+   "ttft": 0.4617187976837158,
+   "tokens": 41,
+   "prompt": 70325,
+   "draft_n": 66,
+   "draft_acc": 30,
+   "text": "grep{\"pattern\":\"sync_dflash_supplement\",\"path\":\"src\"}",
+   "seed": 1,
+   "q": "Where is ModelRuntime::sync_dflash_supplement defined? Find it."
+  },
+  {
+   "decode": 848614.9953488372,
+   "ttft": 0.5301430225372314,
+   "tokens": 88,
+   "prompt": 70324,
+   "draft_n": 119,
+   "draft_acc": 58,
+   "text": "bash{\"command\":\"cd /work/pickle-engine && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release 2>&1 | tail -5 && cmake --build build -j 16 2>&1 | tail -20\",\"timeout\":1200}",
+   "seed": 1,
+   "q": "Build the project with cmake in build/ using 16 jobs."
+  },
+  {
+   "decode": 485780.97175141243,
+   "ttft": 0.5026285648345947,
+   "tokens": 42,
+   "prompt": 70346,
+   "draft_n": 87,
+   "draft_acc": 27,
+   "text": "grep{\"pattern\":\"log\",\"path\":\"src/serve/cli_common.h\"}",
+   "seed": 1,
+   "q": "In src/serve/cli_common.cpp, make --dflash-full-head also print a log line; show the edit for the branch that sets dflash_use_draft_head = false."
+  },
+  {
+   "decode": 304250.0310880829,
+   "ttft": 0.4127316474914551,
+   "tokens": 29,
+   "prompt": 70319,
+   "draft_n": 34,
+   "draft_acc": 24,
+   "text": "read{\"path\":\"src/text/prompt_lookup.h\"}",
+   "seed": 1,
+   "q": "Open the file that declares class PromptLookup."
+  },
+  {
+   "decode": 457144.8501362398,
+   "ttft": 0.5351908206939697,
+   "tokens": 41,
+   "prompt": 70320,
+   "draft_n": 78,
+   "draft_acc": 29,
+   "text": "grep{\"pattern\":\"PICKLE_SPEC_STATS\",\"path\":\"src\"}",
+   "seed": 1,
+   "q": "Grep for PICKLE_SPEC_STATS in src."
+  },
+  {
+   "decode": 445508.97409326426,
+   "ttft": 0.446136474609375,
+   "tokens": 42,
+   "prompt": 70355,
+   "draft_n": 61,
+   "draft_acc": 32,
+   "text": "grep{\"pattern\":\"use_short\",\"path\":\"src/model/forward.cpp\"}",
+   "seed": 1,
+   "q": "In src/model/forward.cpp replace `const bool use_short = use_draft_head && ctx_.weights->draft_head().codes != nullptr;` with a version that also checks an env switch PICKLE_NO_DRAFT_HEAD."
+  },
+  {
+   "decode": 371794.26038781164,
+   "ttft": 0.4330325126647949,
+   "tokens": 33,
+   "prompt": 70320,
+   "draft_n": 46,
+   "draft_acc": 24,
+   "text": "bash{\"command\":\"ls -la src/kernels/dflash\"}",
+   "seed": 1,
+   "q": "List the files in src/kernels/dflash."
+  },
+  {
+   "decode": 633754.7252747252,
+   "ttft": 0.48444056510925293,
+   "tokens": 56,
+   "prompt": 70329,
+   "draft_n": 129,
+   "draft_acc": 35,
+   "text": "read{\"path\":\"src/model/step_graph.cpp\",\"offset\":398,\"limit\":60}",
+   "seed": 1,
+   "q": "Read src/model/step_graph.cpp from line 398, 60 lines."
+  },
+  {
+   "decode": 453769.730994152,
+   "ttft": 0.42342686653137207,
+   "tokens": 38,
+   "prompt": 70326,
+   "draft_n": 40,
+   "draft_acc": 30,
+   "text": "bash{\"command\":\"git log --oneline -5 -- src/engine/speculation.cpp\"}",
+   "seed": 1,
+   "q": "Run git log for the last 5 commits touching src/engine/speculation.cpp."
+  },
+  {
+   "decode": 765916.3826086957,
+   "ttft": 0.48763155937194824,
+   "tokens": 64,
+   "prompt": 70332,
+   "draft_n": 122,
+   "draft_acc": 43,
+   "text": "edit{\"path\":\"src/engine/speculation.h\",\"old_string\":\"  void record_plain_round();\",\"new_string\":\"  void note_plain_round();\"}",
+   "seed": 1,
+   "q": "In src/engine/speculation.h, rename the member function record_plain_round to note_plain_round (declaration only)."
+  },
+  {
+   "decode": 479015.2200557103,
+   "ttft": 0.41345787048339844,
+   "tokens": 42,
+   "prompt": 70323,
+   "draft_n": 41,
+   "draft_acc": 36,
+   "text": "grep{\"pattern\":\"fork_aux\",\"path\":\"src/model/forward.cpp\"}",
+   "seed": 1,
+   "q": "Find every call to fork_aux in src/model/forward.cpp."
+  },
+  {
+   "decode": 299593.14285714284,
+   "ttft": 0.3766005039215088,
+   "tokens": 31,
+   "prompt": 70320,
+   "draft_n": 42,
+   "draft_acc": 25,
+   "text": "read{\"path\":\"src/kernels/dflash/dflash.h\"}",
+   "seed": 1,
+   "q": "Open src/kernels/dflash/dflash.h."
+  },
+  {
+   "decode": 590747.0422535212,
+   "ttft": 0.49526095390319824,
+   "tokens": 41,
+   "prompt": 70321,
+   "draft_n": 63,
+   "draft_acc": 31,
+   "text": "grep{\"pattern\":\"kMaxLookupDrafts\",\"path\":\"src\"}",
+   "seed": 1,
+   "q": "Show me how kMaxLookupDrafts is defined."
+  },
+  {
+   "decode": 969201.7211155378,
+   "ttft": 0.37443065643310547,
+   "tokens": 59,
+   "prompt": 70320,
+   "draft_n": 103,
+   "draft_acc": 42,
+   "text": "bash{\"command\":\"cd build && ctest --output-on-failure 2>&1 | tail -40\",\"timeout\":1200}",
+   "seed": 1,
+   "q": "Run ctest in build with output on failure."
+  },
+  {
+   "decode": 1242756.7407407407,
+   "ttft": 0.3956944942474365,
+   "tokens": 73,
+   "prompt": 70327,
+   "draft_n": 137,
+   "draft_acc": 51,
+   "text": "edit{\"path\":\"src/model/runtime.h\",\"old_string\":\"    bool dflash_use_draft_head       = true;\",\"new_string\":\"    bool dflash_use_draft_head       = false;\"}",
+   "seed": 1,
+   "q": "In src/model/runtime.h set the default of dflash_use_draft_head to false."
+  },
+  {
+   "decode": 534306.2420382166,
+   "ttft": 0.35326647758483887,
+   "tokens": 41,
+   "prompt": 70324,
+   "draft_n": 94,
+   "draft_acc": 26,
+   "text": "read{\"path\":\"src/engine/engine.cpp\",\"limit\":120}",
+   "seed": 1,
+   "q": "Read the first 120 lines of src/engine/engine.cpp."
+  },
+  {
+   "decode": 654806.9535864979,
+   "ttft": 0.34525418281555176,
+   "tokens": 38,
+   "prompt": 70318,
+   "draft_n": 78,
+   "draft_acc": 26,
+   "text": "grep{\"pattern\":\"TODO\",\"path\":\"src/model\"}",
+   "seed": 1,
+   "q": "Search for TODO comments in src/model."
+  }
+ ]
+}

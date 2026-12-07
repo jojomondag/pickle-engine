@@ -1,0 +1,36 @@
+# real-turn replay (bench/real_round_trace.py, desktop, aggregates only; prompts/traces private in ~/scratch)
+=== c0-think: 48 requests (0 think), ctx 61791-120093, 2030 rounds, 8089 tokens, 3.985 tok/round, 882 tok/s (round time)
+=== c0-think: 48 requests (1 think), ctx 92465-177131, 1875 rounds, 7310 tokens, 3.899 tok/round, 855 tok/s (round time)
+=== P-c0-think: 96 requests (1 think), ctx 61791-177131, 3905 rounds, 15399 tokens, 3.943 tok/round, 869 tok/s (round time)
+=== c2-think: 48 requests (0 think), ctx 61791-120093, 2269 rounds, 8998 tokens, 3.966 tok/round, 881 tok/s (round time)
+=== c2-think: 48 requests (1 think), ctx 92465-177131, 1192 rounds, 5252 tokens, 4.406 tok/round, 941 tok/s (round time)
+=== P-c2-think: 96 requests (1 think), ctx 61791-177131, 3461 rounds, 14250 tokens, 4.117 tok/round, 902 tok/s (round time)
+=== sp-think: 48 requests (0 think), ctx 61791-120093, 1935 rounds, 8090 tokens, 4.181 tok/round, 910 tok/s (round time)
+=== sp-think: 48 requests (1 think), ctx 92465-177131, 1237 rounds, 4970 tokens, 4.018 tok/round, 884 tok/s (round time)
+=== P-sp-think: 96 requests (1 think), ctx 61791-177131, 3172 rounds, 13060 tokens, 4.117 tok/round, 900 tok/s (round time)
+=== c0-nothink: 48 requests (0 think), ctx 61792-120094, 2001 rounds, 7804 tokens, 3.900 tok/round, 866 tok/s (round time)
+=== c0-nothink: 48 requests (0 think), ctx 92466-177132, 1237 rounds, 5372 tokens, 4.343 tok/round, 919 tok/s (round time)
+=== P-c0-nothink: 96 requests (0 think), ctx 61792-177132, 3238 rounds, 13176 tokens, 4.069 tok/round, 887 tok/s (round time)
+=== c2-nothink: 48 requests (0 think), ctx 61792-120094, 2022 rounds, 7780 tokens, 3.848 tok/round, 861 tok/s (round time)
+=== c2-nothink: 48 requests (0 think), ctx 92466-177132, 866 rounds, 4203 tokens, 4.853 tok/round, 1005 tok/s (round time)
+=== P-c2-nothink: 96 requests (0 think), ctx 61792-177132, 2888 rounds, 11983 tokens, 4.149 tok/round, 907 tok/s (round time)
+=== sp-nothink: 48 requests (0 think), ctx 61792-120094, 2086 rounds, 7972 tokens, 3.822 tok/round, 855 tok/s (round time)
+=== sp-nothink: 48 requests (0 think), ctx 92466-177132, 938 rounds, 4225 tokens, 4.504 tok/round, 956 tok/s (round time)
+=== P-sp-nothink: 96 requests (0 think), ctx 61792-177132, 3024 rounds, 12197 tokens, 4.033 tok/round, 888 tok/s (round time)
+=== c2sp-think: 48 requests (0 think), ctx 61791-120093, 2166 rounds, 8809 tokens, 4.067 tok/round, 891 tok/s (round time)
+=== c2sp-think: 48 requests (1 think), ctx 92465-177131, 1683 rounds, 6482 tokens, 3.851 tok/round, 853 tok/s (round time)
+=== P-c2sp-think: 96 requests (1 think), ctx 61791-177131, 3849 rounds, 15291 tokens, 3.973 tok/round, 875 tok/s (round time)
+=== c2sp-nothink: 48 requests (0 think), ctx 61792-120094, 2126 rounds, 8148 tokens, 3.833 tok/round, 854 tok/s (round time)
+=== c2sp-nothink: 48 requests (0 think), ctx 92466-177132, 906 rounds, 4371 tokens, 4.825 tok/round, 1001 tok/s (round time)
+=== P-c2sp-nothink: 96 requests (0 think), ctx 61792-177132, 3032 rounds, 12519 tokens, 4.129 tok/round, 900 tok/s (round time)
+
+# standard bench on aidator, merged build (CAL=0 lc0-3..5, CAL=2 lc2-1..3; old build lc0-1/2, CAL=1 lc1-1)
+pickle           QA 20/20  code 5/5  svg 1286  code-gen 1064  longcode 1067  chat 630  prose 602  prefill 26007 tok/s  | REAL chat 702.0 code 855.7 mixed 1043.0  real 855.7 tok/s  mem 14801 MHz profile serve
+pickle           QA 20/20  code 5/5  svg 1288  code-gen 1065  longcode 1067  chat 631  prose 603  prefill 26032 tok/s  | REAL chat 702.1 code 855.7 mixed 1042.9  real 855.7 tok/s  mem 14801 MHz profile serve
+pickle           QA 20/20  code 5/5  svg 1296  code-gen 1073  longcode 1074  chat 637  prose 608  prefill 26471 tok/s  | REAL chat 702.9 code 857.3 mixed 1045.2  real 857.1 tok/s  mem 14801 MHz profile serve
+pickle           QA 20/20  code 5/5  svg 1296  code-gen 1072  longcode 1074  chat 637  prose 608  prefill 26468 tok/s  | REAL chat 703.3 code 857.4 mixed 1045.2  real 857.4 tok/s  mem 14801 MHz profile serve
+pickle           QA 20/20  code 5/5  svg 1296  code-gen 1071  longcode 1074  chat 636  prose 608  prefill 26425 tok/s  | REAL chat 703.3 code 857.4 mixed 1045.1  real 857.3 tok/s  mem 14801 MHz profile serve
+pickle           QA 20/20  code 5/5  svg 1204  code-gen 1063  longcode 1057  chat 636  prose 608  prefill 26030 tok/s  | REAL chat 683.8 code 855.0 mixed 1005.1  real 837.6 tok/s  mem 14801 MHz profile serve
+pickle           QA 20/20  code 5/5  svg 1293  code-gen 1071  longcode 1064  chat 640  prose 613  prefill 26472 tok/s  | REAL chat 692.3 code 865.2 mixed 1010.5  real 845.9 tok/s  mem 14801 MHz profile serve
+pickle           QA 20/20  code 5/5  svg 1293  code-gen 1071  longcode 1067  chat 636  prose 608  prefill 26469 tok/s  | REAL chat 685.5 code 865.0 mixed 1010.4  real 843.0 tok/s  mem 14801 MHz profile serve
+pickle           QA 20/20  code 5/5  svg 1293  code-gen 1073  longcode 1067  chat 637  prose 608  prefill 26470 tok/s  | REAL chat 685.4 code 865.1 mixed 1010.5  real 843.0 tok/s  mem 14801 MHz profile serve
