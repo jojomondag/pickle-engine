@@ -61,6 +61,13 @@ def collect(a):
         env[k] = v
     cmd = bench.server_cmd(a.serve, bench.PACKS["pickle"], PORT)
     log = open(a.out + ".server.log", "w")
+    import signal
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # run the finally below: never orphan the server
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{PORT}/v1/models", timeout=2)
+        raise SystemExit(f"port {PORT} already answers (a stale server?)")
+    except OSError:
+        pass
     srv = subprocess.Popen(cmd, stdout=log, stderr=log, env=bench.server_env(env))
     try:
         t0 = time.time()
@@ -77,12 +84,18 @@ def collect(a):
         # warm the controller (confidence EMAs, acceptance estimates) on throwaway seeds
         for s in range(10**6, 10**6 + 40):
             one(s % len(PROMPTS), s, a.max_tokens)
-        jobs = [(p, s) for s in range(a.seed0, a.seed0 + a.n) for p in a.prompts]
         t1 = time.time()
+        done = 0
         with open(a.out, "w") as f, cf.ThreadPoolExecutor(a.workers) as ex:
-            for r in ex.map(lambda j: one(j[0], j[1], a.max_tokens), jobs):
-                f.write(json.dumps(r) + "\n")
-        print(f"{a.arm}: {len(jobs)} requests in {time.time() - t1:.0f}s env={env}", flush=True)
+            # seed-major blocks of all prompts, so a stop at the time budget keeps the prompts balanced
+            for s0 in range(a.seed0, a.seed0 + a.n, 50):
+                if time.time() - t0 > a.budget:
+                    break
+                jobs = [(p, s) for s in range(s0, min(s0 + 50, a.seed0 + a.n)) for p in a.prompts]
+                for r in ex.map(lambda j: one(j[0], j[1], a.max_tokens), jobs):
+                    f.write(json.dumps(r) + "\n")
+                done += len(jobs)
+        print(f"{a.arm}: {done} requests in {time.time() - t1:.0f}s env={env}", flush=True)
     finally:
         srv.terminate()
         try:
@@ -248,6 +261,7 @@ def main():
     c.add_argument("--max-tokens", type=int, default=6)
     c.add_argument("--prompts", type=lambda s: [int(x) for x in s.split(",")], default=list(range(len(PROMPTS))))
     c.add_argument("--workers", type=int, default=4)
+    c.add_argument("--budget", type=float, default=1000, help="seconds from server start to stop sending")
     c.add_argument("--out", required=True)
     t = sp.add_parser("test")
     t.add_argument("a")
