@@ -99,6 +99,11 @@ def main():
     print("for scale, the head without the LoRA on the same h (CPU):")
     cmp("Q8(W)·h vs W·h  [FP8 noise, off]", qbase, base)
     cmp("Q8(W')·h vs W'·h [FP8 noise, on]", qref, ref)
+    act = hid @ (A.T * np.float32(s))   # detector activations a_k·h per row [rows, r]
+    top = np.abs(act).max(1)
+    print(f"detector activations |A h| per row: median of row max {np.median(top):.3f}, p90 {np.quantile(top, .9):.3f}, "
+          f"max {top.max():.3f}; most active detector per row (counts): "
+          f"{dict(zip(*np.unique(np.abs(act).argmax(1), return_counts=True)))}")
     eff = ref - base
     print(f"size of the LoRA term (B·A)h: max |.| {np.abs(eff).max():.3f}, rows where it moves the argmax "
           f"(FP32): {(ref.argmax(1) != base.argmax(1)).sum()}/{rows}")
