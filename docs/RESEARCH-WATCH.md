@@ -41,6 +41,28 @@ what is slow). The research watch finds what *could* be fast.
 | Spec during cache-miss re-prefill (survival-prob early stop) | Callo 2611.18459 | **pending** | connects to iter17 splice resume |
 | Chain Cache: resume eviction across turns without re-prefill | SparseEngine 2609.39068 | **specced** | our splice-resume + KV eviction |
 | Cost-model gap location per iteration (find the biggest gap to ceiling) | SpecPilot 2611.02501 | **pending** | a loop step: profile → biggest gap → lever |
+| Draft-vocab subset (smaller draft head) | our own (sup-draft-vocab, iter28) | **rejected (loss)** | head is 1.3 % of a round; the measured A/B lost |
+| DRY sampler while thinking | our own (sup-dry-thinking, iter28) | **rejected (no speed effect)** | closed by the round budget |
+| Shared-expert fold into routed MoE | our own (sup-shared-expert-fold, iter28) | **rejected (loss)** | already overlapped on the aux stream; ceiling <= 6 %, measured a loss |
+| Schema/FSM-filled tool-call drafts + retrieval of earlier tool calls (lossless, target verifies every token) | ToolSpec arXiv 2604.13519 (opened, HTML v2) | **pending** | queue 7: forced-token fill of the DFlash row on tool-call JSON |
+| Grammar engine as a second drafter (forced tokens fill the draft row past the model proposal) | Grammar-as-a-Drafter arXiv 2611.28349 (opened) | **pending (lossless variant only)** | queue 7; their accept-without-logits mode is NOT lossless (grammar fixes text, not tokens) and is rejected for us |
+| Slot-parallel argument drafting for tool calls | SchemaFill arXiv 2610.07086 (abstract only) | **pending, low** | batch-oriented throughput claim (4.05x); revisit after queue 7 |
+| Out-of-order semantic speculation for tool calls | OoO-Spec arXiv 2608.00814 (not opened) | **unverified** | — |
+| Suffix-tree drafting for agentic workloads, hybrid with a model drafter | SuffixDecoding arXiv 2411.04975 (search snippet + project page listing only) | **pending** | queue 6: splice suffix lookup after the DFlash prefix (Basalt `src/spec/suffix_drafter.cpp`, `session_engine.cpp:864/1004`) |
+| Structure-isolated drafting for agents at large batch | AgentSpec arXiv 2608.24004 (abstract) | **rejected (batch-scale problem; we serve batch 1)** | — |
+| Test-time draft adaptation from the verify signal (draft = student, target = teacher), +41 % mean / +72 % max acceptance length over DFlash/EAGLE-3 | Test-Time Speculation arXiv 2605.09329 (abstract) | **pending** | queue 4 (online draft distillation), refined as queue 8 |
+| On-policy (reverse-KL) distillation of a diffusion drafter + online length head | AdaFlash arXiv 2607.19223 (abstract) | **pending** | queue 8 (offline variant first) |
+| Acceptance-derived weights / distributional loss for DFlash training | arXiv 2610.28355 (search snippet only) | **unverified** | input to queue 8's loss |
+| Ceiling-clipped acceptance histograms; post-train the drafter to a longer block (B16→B24) instead of widening at inference | arXiv 2608.30427 (abstract) | **pending** | queue 10: read our T=8 ceiling bin first |
+| Windowed draft attention at 1M context (sink + 4K window, acceptance unchanged) | Windowed-MTP arXiv 2607.21535 (alphaxiv abstract) | **rejected (already done)** | our DFlash draft already uses sliding-window attention (`dflash_swa_split_kernel`, `kDflashSlidingWindow`) |
+| Restore state from stored activations instead of KV or recompute (TTFT -1.93x vs KV offload, -5.73x vs recompute) | HCache arXiv 2410.05004, EuroSys'25 (abstract) | **pending** | supervisor branch sup-kv-persist (save/restore KV across a restart) is the first step; HCache is the follow-up if disk I/O dominates |
+| File-system persistent KV cache, restored output checked equal after re-creating the engine | TensorRT-LLM KV Cache Connector docs (search snippet only) | **unverified** | same lever as sup-kv-persist |
+| Output-centric MoE decode kernels ("warp decode": one warp per output neuron, routing weight folded into down-proj, no gather/scatter buffers), 1.84x on B200 | Cursor blog cursor.com/blog/warp-decode (opened) | **pending** | queue 9: roofline check of moe_up/down first |
+| Calibration-free channel selection in MoE experts (reads 17.8 % of expert weights) | arXiv 2610.37386 (abstract) | **rejected (lossy: 98.1 % of full accuracy; breaks greedy correctness)** | — |
+| Host/GPU overlap scheduling (SGLang Spec V2 + DFlash) | lmsys.org blog 2026-06-15 (opened) | **rejected (ceiling ~0: our host gap is 0.2 % of a round)** | — |
+| Short fresh parts (<= 64 tokens) go through the decode/verify windows instead of batched prefill | Strata `program/generate.cpp:20903-20924`, Basalt `models/qwen4exp/serve/qfn_slots.cpp:337` (read locally) | **pending** | queue 11 (coordinate with iter29 W1 delta-prefill) |
+| n-gram drafter runs before the model drafter, first non-empty draft wins; ngram-mod resets after low acceptance | llama.cpp `common/speculative.cpp:3345-3357, 3564, 2704` (read locally, commit 489b744) | **pending** | input to queue 6 |
+| llama.cpp b9235: fix of acceptance logic in combined ngram + draft configs | newreleases.io release page (search snippet only) | **unverified** | — |
 
 ## Latest research scan (2026-12-06)
 
@@ -82,7 +104,69 @@ Order matters; the loop works it top-down, but a benchmark finding outranks the 
    `YieldTable` (`PICKLE_SPEC_YIELD`, default on) picks the width by measured tokens per step
    millisecond per (source, observed-acceptance bucket, width), blended toward the model.
 4. **Online draft distillation** — the fast loop learning draft length from served tokens.
-5. **Learned KV eviction** — after measuring `nuniq` (the open lead).
+   (2026-12-07: see item 8 for the concrete, testable form.)
+5. ~~Learned KV eviction~~ — **parked**: the round budget puts its ceiling at 0 % for decode below 256K;
+   real turns are 144K deep. Revisit only for >256K sessions.
+- Also closed in iter28 (were supervisor levers, listed here so nobody re-tries them): draft-vocab subset
+  (loss), DRY while thinking (no speed effect), shared-expert fold (loss), MinBlocksPerSm (null, item 2).
+
+### Research scan 2026-12-07 (iter29 W5), aimed at the measured real-turn shares
+
+The shares every estimate below derives from (PROGRESS.md, supervisor sections of 2026-12-07): real turns are
+~144K deep, 98 % cached, ~120 output tokens, 97 % end in tool-call JSON, 39 % think. Wall = decode 70 %,
+small-delta prefill at depth 22 %, fixed per-turn cost 7 %; cache misses (3 % of turns, mostly restarts) are 25 % of
+wall. In a decode round: +10 % relative acceptance = +6.4 % decode (= ~4.5 % of wall); DFlash draft step 15.3 %;
+verify streaming GDN 23 %, GR 17 %, MoE 30 %. All gains below are ESTIMATES (share x plausible fraction), not
+measurements. Supervisor branch sup-json-accept (`results/agent-*.analysis.txt` there) measured on synthetic 70K
+agent turns: oracle best-of(DFlash, lookup) +31-37 % tokens, splice lookup after the DFlash prefix +28-33 % tok/s
+(cap 8), wider verify cap 16 -6 %; rejection classes: struct +10-45 %, copy +7-32 %, free +6-19 % tokens.
+
+6. **Splice suffix lookup after the DFlash prefix (tool-call turns).** When the DFlash block's tail has low
+   confidence and the context has a suffix match, fill the rest of the 8-wide row from the lookup continuation
+   (Basalt `session_engine.cpp:1004` tail extension; long-order key `suffix_drafter.cpp:68` finds old copies at depth).
+   Gain (est.): sup-json-accept's ceiling is +28-33 % tok/s on tool-call turns; if half is realised on the ~70 %
+   decode share of mostly tool-call turns, ~+5-10 % of real-turn wall. Test (<20 min): implement behind
+   `PICKLE_SPLICE_LOOKUP`, A/B with ab-real.py on the agent-turn workload (sup2's real_agent once merged) at seeds 8
+   rounds 4, plus one greedy pickle-bench for the guardrail. Effort medium (engine already has lookup + DFlash
+   sources and a splice path; this is the row composition); risk low (verify keeps it lossless). Sources: sup3
+   ceiling, Basalt, SuffixDecoding 2411.04975.
+7. **Forced-token fill of the draft row on tool-call JSON (lossless grammar drafter).** Where the Qwen tool-call
+   format or the request's tool schema allows exactly one next token (`<tool_call>`, `{"name": "`, known keys,
+   `", "arguments": {`, closing braces), put it in the draft row after the DFlash proposal; the target still
+   verifies every position. Gain (est.): 'struct' rejections are +10-45 % tokens on tool JSON; tool JSON is ~23 %
+   of output chars but most of the non-thinking turns' decode; ~+1-4 % of wall. Test (<20 min): first offline, replay
+   sup3's traces with a forced-token oracle (no GPU); then behind `PICKLE_FORCED_DRAFT` on the agent workload.
+   Effort medium (a small FSM for the tool-call wrapper + schema keys, no general grammar engine); risk low if
+   verification stays (never use GaaD's accept-without-logits mode: not lossless). Sources: ToolSpec 2604.13519,
+   Grammar-as-a-Drafter 2611.28349.
+8. **Draft adaptation to the served distribution (offline first, then online).** Distil the DFlash draft on the
+   target's own outputs for agent/tool-call turns (hidden states + target distribution; reverse-KL / acceptance-
+   weighted loss), offline on locally recorded traffic (data never leaves the machine); online test-time updates
+   (TTS) only if the offline step pays. Gain (est.): TTS reports +41 % mean acceptance length over DFlash; even
+   +10 % relative acceptance = +6.4 % decode = ~4.5 % of wall, +20 % = ~9 %. Test (<20 min): dump hidden states +
+   target top-k for 40 agent turns, fine-tune the draft's last layer for a few hundred steps in PyTorch, measure
+   teacher-forced acceptance on 10 held-out turns vs the stock draft (no engine change); build only if >= +5 %
+   relative. Effort high (training pipeline), risk medium (overfitting to one session; keep a held-out set).
+   Sources: TTS 2605.09329, AdaFlash 2607.19223, TIDE 2602.05145, 2610.28355 (unverified).
+9. **MoE decode bandwidth check, then an output-centric expert kernel.** Measure achieved GB/s of moe_up/moe_down
+   (and gdn_qkvz) at T=2..8 against the 5090's ~1.79 TB/s; if MoE runs below ~75 % of roofline, try warp-decode's
+   layout (one warp per output neuron, gate+up in one pass, routing weight folded into down, no per-expert
+   buffers). Gain (est.): MoE is ~30 % of a round; a 15 % faster MoE = ~4.5 % decode = ~3 % of wall; 0 if already
+   near roofline. Test (<20 min): `qwengine-profile --widths 2,3,4,8 --pos 1500` + bytes per kernel -> GB/s table.
+   Effort: check low, kernel high; risk: bit-exactness (summation order changes; gate on argmax/KL).
+   Source: cursor.com/blog/warp-decode.
+10. **Read the ceiling bin of the acceptance histogram at T=8.** If many T=8 rounds accept all 7 drafts, the
+    block cap strands speed; the fix is a drafter post-trained to a longer block (B16->B24 gave +5.7 -> +10.2 %
+    median decode in 2608.30427), not a wider verify at inference (sup3: cap 16 = -6 %). Gain (est.): unknown until
+    the histogram; likely <= 2 % of wall. Test (<20 min, no GPU): histogram from existing `PICKLE_ROUND_TRACE`
+    traces. Effort low for the check, high for retraining. Source: arXiv 2608.30427.
+11. **Small deltas through the verify windows.** Basalt/Strata send fresh parts of <= 64 tokens through the
+    decode windows (graphed; Strata's comment cites ~16 ms/token in a window vs ~300 ms per batched run on its
+    stack). Ours: ~400 new tokens at depth take ~55 ms of a 70 ms TTFT. Gain (est.): prefill 22 % + fixed 7 % of
+    wall; only the short-delta turns (median uncached 119 tokens) benefit, ~0-5 % of wall. Test (<20 min): first
+    measure prefill time vs T (16, 32, 64, 128, 400) at 100K depth against T/8 verify rounds; build only where
+    windows win. Effort medium, risk low (bit-identical KV is checkable). Coordinate with iter29 W1
+    (`iter29-delta-prefill`). Sources: Strata `program/generate.cpp:20903`, Basalt `qfn_slots.cpp:337`.
 
 When the queue empties, the loop does a **research scan**: web-search the sources above for a
 new advance, log it in the ledger, add its lever to the queue. Then keep going.
