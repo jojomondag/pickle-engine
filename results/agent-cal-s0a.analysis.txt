@@ -1,0 +1,22 @@
+requests 50, rounds 838, committed tokens 2407
+  source L: rounds 222, drafted 957, accepted 619, acceptance 0.647
+  source M: rounds 616, drafted 2442, accepted 950, acceptance 0.389
+  measured: tokens/round 2.872, tok/s 649.9
+  round us by width: T2=3315(n99), T3=3782(n102), T4=4041(n280), T5=4435(n33), T6=4769(n42), T7=4824(n60), T8=5504(n222)
+
+class     reached  accepted  cond.acc   rejections  share   lost-tokens  share
+struct       1018       811     0.797         207   37.0%         689   37.7%
+special        85        72     0.847          13    2.3%          31    1.7%
+copy          592       424     0.716         168   30.0%         593   32.4%
+number         73        55     0.753          18    3.2%          68    3.7%
+free          361       207     0.573         154   27.5%         449   24.5%
+
+ceilings (ESTIMATES vs the realized path; time from this trace's per-width round times):
+  oracle best-of(DFlash, engine lookup proposal), same widths: tokens +33.5% -> tok/s +33.5%
+  splice suffix-lookup after DFlash prefix, cap 8:  tok/s +29.7% (tokens +43.3%)
+  splice + wider verify, cap 16 (T>8 time extrapolated): tok/s -1.4% (tokens +63.4%)
+  fix every 'struct' rejection: +8.6% .. +28.6% tokens at equal round time
+  fix every 'special' rejection: +0.5% .. +1.3% tokens at equal round time
+  fix every 'copy' rejection: +7.0% .. +24.6% tokens at equal round time
+  fix every 'free' rejection: +6.4% .. +18.7% tokens at equal round time
+  fix every 'number' rejection: +0.7% .. +2.8% tokens at equal round time
