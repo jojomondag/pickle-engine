@@ -1,0 +1,83 @@
+{
+ "env": {
+  "PICKLE_SPEC_YIELD": "0",
+  "PICKLE_FIRST_CONF": "1",
+  "PICKLE_LOCAL_DRAFT_RNG": "1",
+  "PICKLE_SPEC_STATS": "2"
+ },
+ "prefix": "",
+ "requests": [
+  [
+   "real_chat",
+   1
+  ],
+  [
+   "real_code",
+   1
+  ],
+  [
+   "real_mixed",
+   1
+  ]
+ ],
+ "servers": [
+  [
+   {
+    "path": "d08df722154e7f41",
+    "text": "6e400f73da39a3ee",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 1932,
+    "draft_acc": 893,
+    "decode": 728.8241966516982
+   },
+   {
+    "path": "03c87777763aaebe",
+    "text": "d8f073f4da39a3ee",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 1920,
+    "draft_acc": 1004,
+    "decode": 834.8547226019507
+   },
+   {
+    "path": "83a3e9534d259fe0",
+    "text": "992fcd59b99b2f88",
+    "tokens": 1500,
+    "reasoning": 782,
+    "draft_n": 1836,
+    "draft_acc": 1124,
+    "decode": 1012.1605042336073
+   }
+  ],
+  [
+   {
+    "path": "d08df722154e7f41",
+    "text": "6e400f73da39a3ee",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 1932,
+    "draft_acc": 893,
+    "decode": 728.7038241855854
+   },
+   {
+    "path": "03c87777763aaebe",
+    "text": "d8f073f4da39a3ee",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 1920,
+    "draft_acc": 1004,
+    "decode": 834.6902443016872
+   },
+   {
+    "path": "83a3e9534d259fe0",
+    "text": "992fcd59b99b2f88",
+    "tokens": 1500,
+    "reasoning": 782,
+    "draft_n": 1836,
+    "draft_acc": 1124,
+    "decode": 1012.2025454216445
+   }
+  ]
+ ]
+}

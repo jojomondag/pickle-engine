@@ -1,0 +1,126 @@
+{
+ "env": {
+  "PICKLE_FIRST_CONF": "1",
+  "PICKLE_LOCAL_DRAFT_RNG": "1",
+  "PICKLE_SPEC_STATS": "2"
+ },
+ "prefix": "",
+ "requests": [
+  [
+   "real_code",
+   1
+  ],
+  [
+   "real_chat",
+   2
+  ],
+  [
+   "real_mixed",
+   3
+  ],
+  [
+   "real_chat",
+   4
+  ],
+  [
+   "real_code",
+   1
+  ]
+ ],
+ "servers": [
+  [
+   {
+    "path": "4b299dfe504778c8",
+    "text": "d930290fda39a3ee",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 1808,
+    "draft_acc": 983,
+    "decode": 814.1597683515978
+   },
+   {
+    "path": "ae492fab0d210c11",
+    "text": "14afc1dbda39a3ee",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 1885,
+    "draft_acc": 828,
+    "decode": 673.530784442697
+   },
+   {
+    "path": "e54ade5d856d709a",
+    "text": "73e76f89e153b728",
+    "tokens": 1197,
+    "reasoning": 502,
+    "draft_n": 1375,
+    "draft_acc": 892,
+    "decode": 1013.4439814442562
+   },
+   {
+    "path": "d435b48183073536",
+    "text": "1ab72da8da39a3ee",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 1805,
+    "draft_acc": 831,
+    "decode": 676.5853111447267
+   },
+   {
+    "path": "2f4d4286faf98b94",
+    "text": "1a0735eada39a3ee",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 1844,
+    "draft_acc": 1053,
+    "decode": 903.2438271808903
+   }
+  ],
+  [
+   {
+    "path": "4b299dfe504778c8",
+    "text": "d930290fda39a3ee",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 1808,
+    "draft_acc": 983,
+    "decode": 814.0320091459881
+   },
+   {
+    "path": "ae492fab0d210c11",
+    "text": "14afc1dbda39a3ee",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 1885,
+    "draft_acc": 828,
+    "decode": 673.4043242818292
+   },
+   {
+    "path": "e54ade5d856d709a",
+    "text": "73e76f89e153b728",
+    "tokens": 1197,
+    "reasoning": 502,
+    "draft_n": 1375,
+    "draft_acc": 892,
+    "decode": 1013.0336385595112
+   },
+   {
+    "path": "d435b48183073536",
+    "text": "1ab72da8da39a3ee",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 1805,
+    "draft_acc": 831,
+    "decode": 676.8443181838978
+   },
+   {
+    "path": "2f4d4286faf98b94",
+    "text": "1a0735eada39a3ee",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 1844,
+    "draft_acc": 1053,
+    "decode": 902.5435244874543
+   }
+  ]
+ ]
+}
