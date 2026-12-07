@@ -68,10 +68,21 @@ The server on :8090 is the brain of Fast Friend and the user's local agents by D
 costs a model load and blocks the next test). Stop it with `PICKLE_BENCH=1 basalt-serve stop`, but only when its log
 (~/.cache/basalt-serve.log) shows no request in the last 2 minutes. From 07:30 it must be up on the released build
 (`basalt-serve start`), and stay up.
+MEASURED COST OF RESTARTS (2026-12-07, 6,139 recorded turns): 81 of the 116 real cache misses were a freshly
+started server, about 18 % of ALL the time the user waited on Fast Friend; each one re-prefills ~140K tokens. So by
+DAY (07:30-23:00, or whenever a request reached the server in the last 10 minutes) never stop or restart :8090 for a
+bench: bench on aidator. Desktop GPU tests are night work. A release restart (`tools/pickle-release`) is the one
+allowed daytime restart; batch releases instead of doing one per lever.
 `bench/desktop-night.sh` (the old Track B) is stopped; the orchestrator schedules the desktop itself. The engine is
 ALWAYS EVOLVING against the user's metrics (SVG ≥ 1278, codegen ≥ 1034, chat ≥ 501, prose ≥ 413, prefill ≥ 17447;
 QA ≥ 19/20, code ≥ 4/5; primary = real-settings decode) — find a win, confirm it on real hardware, merge, serve,
 measure, repeat.
+
+**Workers must outlive nothing (learned 2026-12-07, iteration 29 died of this).** The iteration runs as
+`claude -p`: when the orchestrator's turn ends, every background agent and background shell is killed 10 minutes
+later. So start workers in the FOREGROUND (`run_in_background: false`; several Agent calls in one message still run
+in parallel) and never end the turn while a worker or a GPU job of yours is running. A worker must commit its work
+on its branch at every milestone, so a killed worker loses minutes, not its whole job.
 
 **How the work is split (the user's order 2026-12-06 23:10).** Build and research run side by side, never one
 waiting for the other:

@@ -1459,3 +1459,1037 @@ file), --out-dir chooses the output folder.)
   ~1 s; the "hot" window is the prompt PREFIX, so the newest pages are always cold (a design flaw for decode).
 - Tier OFF checked on one 150K run (same answers, prefill 22,794 vs 23,018 = -1 %, single run). ctest 7/7.
   Rung r2 (kernel fix behind a flag). Merge decision waits for the aidator greedy runs (attention.cu changed).
+
+(23:25, supervising session. The supervisor's workers are NOT allowed to stop the live server on :8090 (their
+permission layer refuses `basalt-serve stop`; not worked around). The loop's own workers can (W1 did). So while the
+server is up, desktop-GPU tests are the LOOP's: the desktop A/A of ab-real.py (2 passes, `--seeds 8 --rounds 4
+--tag aa-desktop`, release binary as both sides) is still to do and is yours. Supervisor workers use aidator.
+Night rule stands: once stopped, leave the server down between desktop tests until 07:30.)
+
+### Supervisor worker: ab-real.py A/A on aidator
+
+Worktree pickle-engine-nf (branch sup-noise-floor, ff-merged to main 535ef5b), synced to aidator Work/pickle-engine-nf, build up to date. Command (outer flock, so `--no-lock` to avoid a self-deadlock on the same lock file):
+`flock $HOME/.pickle-gpu.lock timeout 1200 python3 bench/ab-real.py --a build/apps/qwengine-serve --b build/apps/qwengine-serve --seeds 8 --rounds 4 --tag aa1|aa2 --no-lock`
+
+- aa1: 402 s. Primary (tokens-weighted) B/A -0.58 % [-1.68, +0.55]; geomean -0.40 % [-1.40, +0.64]; NO DIFFERENCE. Per-prompt: real_chat -2.1 % [-4.0, -0.6] (excludes 0).
+- aa2: 405 s (+197 s lock wait). Primary -0.78 % [-1.57, +0.01] (spans 0 by 0.01); geomean -0.74 % [-1.42, -0.06] (EXCLUDES 0); NO DIFFERENCE by the primary only. Per-prompt: real_code -1.6 % [-2.7, -0.6].
+- Paths flipped: yes, per SERVER, not per request. Each (prompt, seed) has one canonical path; a flipped server is off it on ~all 24 requests. aa1: runs 1B, 4A, 6B flipped (4A 835 tok/s, 6B 823 vs ~801 canonical). aa2: only run 3A flipped (24/24 off, 825 tok/s); the other 7 runs 0/24 off and all 801-805. The path hash is fine (identical hashes across non-flipped runs).
+- Defect: the noise is run-level (one flipped server = ~+3 % for all its requests), but the bootstrap resamples pairs as if independent, so the CI ignores the between-server variance and is too narrow. With 4 runs per side one flip shifts the result ~0.8 %, which is what made aa2's geomean CI exclude 0. Fix candidates (not applied): bootstrap/cluster by run, or more rounds; until then treat |delta| < ~1.5 % as unresolved. Also `same_path` needs all 8 runs identical, so one flip per side gives 0 % and always forces the tokens-weighted stat.
+
+harness trusted on aidator: no (verdict line held twice, but the CI is under-covered; aa2 geomean CI excluded 0 on identical binaries)
+
+### Supervisor worker: lever 6 draft-vocab subset (branch sup-draft-vocab @ 680f05e)
+**Finding: lever 6 has already been in main for a long time.** The DFlash drafter already scores only a 32,768-row FP8
+draft head (BPE ranks 0..32735 + 32 specials) plus a 512-token per-sequence supplement for out-of-vocab context tokens
+(`dflash_use_draft_head`, default true, runtime.cpp; this is TensorFold's DRAFT_HEAD_SEEN). Verify uses the full head.
+The only open question was whether a SMALLER subset (or a cheaper head format) would pay.
+
+Draft-step cost (aidator, qwengine-profile, pos 2048, T=8 serialized round ~6.17 ms):
+- full 248k head in the drafter: 26_df_head_x7 = 288 us (+ topk 30 us)
+- 32k draft head (today): 45 us (+ topk 17 us) = 0.7% of the round
+- 16k draft head (new): 25 us (+ topk 15.5 us). The most any head change can save is ~45 us, about 0.7-0.8% of a round.
+
+Coverage (CPU, the real tokenizer over 8.9M generated tokens of 152 local-model pi sessions: thinking 7.4M, tool/code 1.2M,
+answer 0.25M, svg 1k). Share of generated tokens the draft head can emit at all (+supplement / raw ranks only):
+| N | all | thinking | tool/code | answer | svg |
+|---|---|---|---|---|---|
+| 4k | 95.9 / 69.8 | 96.2 | 94.5 | 93.0 | 96.5 |
+| 8k | 97.5 / 78.6 | 97.7 | 96.7 | 95.3 | 97.5 |
+| 16k | 98.7 / 85.8 | 98.8 | 98.3 | 97.2 | 98.2 |
+| 32k (today) | 99.5 / 91.2 | 99.5 | 99.4 | 98.6 | 99.0 |
+Every uncovered token is a forced draft miss that also cuts off the rest of the block, so 16k (-0.8 pt coverage) was
+expected to cost more acceptance than the 20 us it saves.
+
+Built: `PICKLE_DFLASH_DRAFT_VOCAB=16384` (alias of QWENGINE_DFLASH_DRAFT_VOCAB, plus a 16384-row FP8 shape entry), default
+unchanged (32k). Exactness: greedy, 600 tokens: the token ids are identical between 32k and 16k (same md5), and accepted
+tokens are the same (456 of 850 drafted on 32k vs 456 of 875 on 16k).
+
+Real-settings A/B (aidator, `bench/ab-real.py`, same build, env switch, ABBA order, 32 seeds x 3 prompts, results/ab-dv16k.json on the branch):
+- runs: A(32k) 823.5 / 822.7, B(16k) 810.2 / 810.8 tok/s (every A run beat every B run)
+- tokens-weighted B/A -1.54% [-3.10, +0.03]; geomean pair ratio -1.67% [-3.02, -0.31]
+- acceptance A/B: chat 0.462/0.449, code 0.546/0.521 (-3.2% tok/s, CI excludes 0), mixed 0.645/0.632
+VERDICT: DROP 16k (it loses acceptance and saves only 20 us). Rejected without building them: 8k/4k (coverage is worse still)
+and an NVFP4/Q4 32k draft head (it could save 30 us at most, about 0.5%, and a coarser head moves the draft argmax, the
+iter11/12 failure mode). "Q4 MTP head" does not apply: the served path is DFlash, not MTP.
+Orchestrator: lever 6 is CLOSED. 32k + supplement (today's default) is the right point. Do not merge the branch (its switch
+only exists for the A/B). The draft step is no longer a lever worth working on: the head is 0.7% of a round. Look at the
+drafter body instead (swa_attn 133 us + mlp 163 us of ~600 us of draft work) only if a draft-side lever is wanted.
+
+(23:40, supervising session, verdict on lever 6: CLOSED, agreed. A 32k draft head is already default and costs
+45 us of a ~6.2 ms round (0.7 %); 16k measured -1.5 % real with lower acceptance. Do not merge sup-draft-vocab.
+Lesson for the queue: check a lever's CEILING from the round profile before building it. Next for that worker:
+queue item "cost-model gap location" (SpecPilot): a per-component time budget of one decode round under real
+settings on aidator, ranked, with the ceiling of each candidate lever, so the queue is ordered by what can pay.)
+
+### Supervisor worker: lever 5 DRY while thinking (branch sup-dry-thinking @ ea2b583)
+Built (rung r1, default OFF, PICKLE_DRY_THINKING=1; PICKLE_DRY="allowed,min_count,window,mult,base,cap"):
+host computes per-verify-column sequence-repeat penalties over the thinking span only
+(src/engine/dry_penalty.*), uploads them only while a sampling request is thinking; the sampled
+finalize kernels of sample()/speculative_accept() subtract them from the top-20 candidates.
+Greedy, draft sampling and the answer are untouched. Unit test in test_text_and_spec passes.
+CPU teacher-forced study (bench/dry_corpus.py, 555 looping / 3296 clean recorded thinking turns,
+penalty >= 3 logits on the written token): defaults allowed 8, min_count 2, window 512 bite in 81.1%
+of looping turns (median 277 tokens before the guard trips) and in 19.4% of clean turns (0.57% of tokens;
+mostly legit re-quoted identifiers/numbers -- a real disturbance risk). Classic DRY (min_count 1) separates worse.
+GPU A/B NOT finished when this worker had to report: aidator job ~/scratch/sup4/aidator-job.sh (replay of
+30 looping + 30 clean recorded turns x 2 seeds, DRY off vs on, then QA/code under T0.6+thinking x3 seeds)
+was running; results land in aidator ~/scratch/sup4/{replay,quality}-{off,on}.json
+(compare: python3 bench/dry_replay.py compare replay-off.json replay-on.json). pickle-bench tags
+sup4-dry-on / sup4-dry-off queued on aidator. Verdict: pending; do not merge until those numbers are read.
+- sup4 addendum (measured, aidator, pickle-bench tag sup4-dry-on, PICKLE_DRY_THINKING=1): QA 20/20, code 5/5, svg 1287,
+  codegen 1064, chat 631, prose 603, prefill 26036; REAL chat 735.4 code 866.1 mixed 1020.1 (real 866.1 vs best 859.2) —
+  greedy gates hold, real_* within noise. DRY-off bench and the replay A/B were still running at this note.
+
+### Supervisor worker: lever 2 shared-expert fold (branch sup-shared-expert-fold @ 5af1fa8)
+- **Change** (gate `PICKLE_MOE_SHARED_FOLD`, default 0, so main behaviour is unchanged): the shared expert's gate|up+SwiGLU runs as 2 extra
+  blockIdx.y lanes of moe_up_decode, and its down projection runs on 32 extra CTAs of moe_down_combine_decode (128+32 = 160 CTAs, one wave).
+  Per tile, whichever finishes second (the routed CTA or the shared CTA, counted by a fold_done atomic) adds y_shared and writes X.
+  There is no aux fork/join. Exactness comes from sharing code: fp8_gemv/fp8_simt kernels are now `*_body(block, thread, ...)` device
+  functions, and the extra CTAs run virtual 64-thread CTAs with the SAME schedule (moved to fp8/shapes/shared_expert.cuh) that
+  linear_fp8 picks for each width. `=2` is a probe: gate|up folded, down as a standalone PDL GEMV on the main stream.
+  This is not iter23's FUSE (that one recomputed the down inside every tile CTA).
+- **Exactness: bit-exact.** New test_nvfp4_moe check: h, y_shared and X are bit-identical to the standalone path for T=1..8, 3 reps each.
+  On the real model (aidator), qwengine-profile's logit fingerprint and 96-token trace were identical for FOLD=0/1/2.
+  A greedy server probe (6 prompts, spec auto, 1970 tokens, run as 0,1,0,1) gave identical SHA-256 for every prompt.
+- **Step time** (aidator, qwengine-profile CUDA-graph, ctx 256, same build, alternating, 0.1 % run-to-run):
+  | FOLD | T=1 us | T=4 us | T=8 us |
+  |------|--------|--------|--------|
+  | 0 (aux stream) | 2569.7 / 2571.6 / 2557.1 | 3095.5 / 3095.9 / 3086.6 | 3995.4 / 3997.7 / 3997.6 |
+  | 1 (fold) | 2622.1 / 2621.4 / 2619.7 / 2617.6 | 3168.5 / 3168.8 / 3162.0 / 3160.9 | 4051.6 / 4051.7 / 4060.3 / 4061.5 |
+  | 2 (up-fold only) | 2655.1 | 3236.8 | 4173.6 / 4173.9 |
+  FOLD=1 costs +50..75 us per step (+2.0 % at T=1, +2.3 % at T=4, +1.4 % at T=8). FOLD=2 costs +3..4.5 %.
+- **Verdict: LOSS (exact, but slower).** The shared expert is not free when it moves into moe_down. Its two-pass virtual-CTA chain
+  (pdl_wait, then 16 GEMV CTAs on 16 warps) becomes the tail of a latency-bound kernel. The aux-stream GEMVs it replaces were
+  fully hidden under route+moe_up. FOLD=2 shows that any serial placement of the shared down costs even more. I did not run
+  pickle-bench real_*: a steady 2 % step-time loss is below that bench's ~5 % noise, and the GPU was contested.
+- **For the orchestrator:** do not merge (default 0, harmless if merged). Close lever 2 in ITER23-NEXT as tried: exact, -2 %.
+  The fp8 `*_body` refactor and shared_expert.cuh are reusable for future folds. Any further shared-expert work should keep it
+  overlapped with moe_up, not on the moe_down critical path.
+
+(23:50, supervising session, verdict on lever 2 (shared-expert fold): CLOSED as a LOSS, agreed. Bit-exact, but every
+decode step is 1.4-2.3 % slower (T=1 2565 -> 2620 us, T=4 3096 -> 3165, T=8 3997 -> 4056; qwengine-profile,
+alternating runs, ~0.1 % spread): the old aux-stream GEMV was already hidden under route+moe_up. Do not merge
+sup-shared-expert-fold. Two things worth keeping from it:
+- `qwengine-profile` step time repeats to ~0.1 %: for kernel-only (exact) levers it is the sharpest and fastest
+  instrument we have, far better than real_* benches. Judge exact kernel levers on step time first.
+- The release preset builds with tests OFF, so the `ctest` step inside bench/pickle-bench runs no tests: the
+  "ctest passed" gate of every bench tonight was empty. Worth a loop fix (build tests in the bench preset).
+Closed tonight so far: MinBlocks=8 (no effect), lever 6 draft-vocab (-1.5 %), lever 2 shared-expert fold (-2 %).
+The next builder waits for the round time budget (worktree pickle-engine-sup3) so it is aimed at something that
+can pay.)
+
+### Supervisor worker: lever 5 DRY while thinking — follow-up and verdict (branch sup-dry-thinking @ 5c9d5e7)
+All measured on aidator.
+- Replay A/B: 30 looping and 30 clean recorded turns, 2 seeds each, at T 0.6 / top_p 0.95 / top_k 20 with thinking on, loop guard off.
+  Turns that started looping: off 0/120, on 0/120, so no wasted loop tokens either way. On today's build the model writes
+  almost no thinking in these agent turns (median 0-41 chars). The fix that drops earlier thinking from the prompt
+  (b6ad3e7) already removed the loops this lever was meant to stop.
+- Quality at the same sampling settings with thinking on, 3 seeds: QA off 57/60 and on 57/60; code off 15/15 and on 15/15.
+- Greedy bench (pickle-bench sup4-dry-off vs sup4-dry-on): QA 20/20 and code 5/5 both; svg 1293 vs 1287, codegen 1068 vs 1064,
+  chat 632 vs 631, prose 604 vs 603. Greedy output is unchanged by construction; the small differences are run noise.
+  real 857.0 vs 866.1, which is noise.
+- CPU trade-off grid (bench/dry_grid, 555 looping and 3296 clean recorded turns; a hit is a penalty of at least 3 logits on the token written):
+  whatever the settings (min repeat length, repeat count, window, exempting digits/identifiers/punctuation and code spans),
+  the clean-turn hit rate is never well under 2 % while most loops are still hit.
+  On the best trade-off line: 2 % clean hits keeps about 10 % of loops hit (A12 R3 W512 with exemptions); 1 % keeps 5 % (A12 R8 W2048);
+  81 % of loops hit costs 19 % of clean turns.
+  Confirming replay with A12 R8 W2048: 0/120 loops, QA 57/60, code 15/15.
+Verdict: DROP. Keep it off. Do not merge. The loops no longer reproduce, and an exact-repeat penalty cannot tell loops
+apart from legitimate repeats (identifiers, numbers). If loops return, a semantic rule in the loop guard is the better lever.
+
+(00:15, supervising session, verdict on lever 5 (DRY while thinking): CLOSED, agreed. 0 of 120 replays looped with
+it off or on: on today's build the recorded agent turns barely think (median 0-41 chars), the earlier fix (not
+sending old thinking back) already removed the loops. No setting separates loops from clean turns (2 % clean hits
+keeps only ~10 % of loops). Quality and greedy bench unchanged. Do not merge sup-dry-thinking.
+Closed tonight: MinBlocks=8, lever 6, lever 2, lever 5. No win yet.
+A question this raises: if real agent turns barely think, is the real_* bench (sampling + thinking) still what the
+user feels? That worker now measures where wall time goes in real recorded turns (prefill on cache miss, TTFT,
+decode, tool-call output), so the next levers aim at the biggest real share.)
+
+### Supervisor worker: where real turns spend wall time (branch sup-real-profile @ 691a32b)
+Corpus: 6,139 recorded Fast Friend turns (provider pickleengine), all from 2026-12-05/06 and dominated by a few long agent sessions.
+The tool is bench/real_profile.py; aggregates only, the data stays private.
+MEASURED (from the recorded usage and durationMs fields):
+- Prompt median 144K tokens (p90 199K). 98.0 % of prompt tokens come from the cache; uncached median 119, p90 1,434.
+- Output median 120 tokens (p90 1,616).
+- 97 % of turns end in a tool call. Thinking level is "off" on every turn, yet 39 % of turns still think,
+  and reasoning is 67 % of all output tokens. Output chars: thinking 72 %, tool JSON 23 %, prose 5 %, code 0.1 %.
+- Turn wall time median 0.28 s, p90 3.3 s; 2.3 h in total.
+- 3.3 % of turns are cache misses (>8K uncached; about 140K-token re-prefills). They carry 86 % of all uncached tokens
+  and 25 % of all wall time. Turns that think take 74 % of all wall time.
+ESTIMATED (least-squares fit of durationMs = a + b*uncached + c*output, R2 0.93): 97 ms fixed per turn,
+prefill 18.8K tok/s, decode 644 tok/s client-side. Wall split: decode 79 %, prefill 12 %, fixed overhead 9 %.
+MEASURED on GPU (aidator, 40 consecutive recorded turns in order, the way pi sends them: reasoning_effort none, T0.7, top_p 0.8):
+- Rebuilt prompts were about 50-68K tokens, smaller than recorded.
+- Warm 39 turns: prefill 22.5 %, TTFT overhead 6.9 %, decode 70.5 %. Median turn 0.20 s, TTFT 70 ms
+  (55 ms of it prefilling about 400 new tokens deep in the context).
+- Tool-call output: 956 tok/s, draft acceptance 0.613.
+- bench real_* on the same server: 868 tok/s, acceptance 0.575.
+- The recorded misses did not reproduce, because the rebuilt history stays a stable prefix.
+Conclusions:
+(1) The user mostly waits on decode, and most decoded tokens are thinking the model writes even with thinking "off".
+(2) Cache misses: 3 % of turns cost 25 % of wall time.
+(3) Each turn pays a fixed 70-100 ms: prefilling a few hundred tokens at 50-150K depth runs at about 7K tok/s, plus overhead.
+Bench gap: real_* runs at depth 0 with long thinking prose. Real turns are 60-200K deep, have short tool-JSON outputs,
+and think in bursts.
+Top levers: (a) find the causes of cache misses (compaction or context edits, eviction of parked conversations);
+(b) decode at 100K+ depth, and acceptance on tool-call JSON;
+(c) faster small-delta prefill at depth / per-turn fixed cost.
+Proposal: a real_agent workload in bench.py with synthetic turns: a 120K-token code/tool-log history, then 20 turns,
+each adding about 300 tokens of tool result and asking for a short JSON tool call, with one forced cache miss.
+Report turn wall time, TTFT and decode separately.
+Open question: why do turns with thinking "off" think (39 %)? It looks like the template does not enforce reasoning_effort none in every path.
+
+### Supervisor worker: decode round time budget and lever ceilings (branch sup-round-budget @ df7e8cf)
+Method (aidator, main 1676435 + an instrumentation switch only). `PICKLE_ROUND_PROF=1` puts CUDA events around the graphed
+round and steady_clock timestamps on host pre-launch, launch-to-sync, post and the gap between rounds.
+`PICKLE_ROUND_PROF=2` enqueues the same round without a graph, with events at phase boundaries. The workload is bench.py's
+real_* settings (T 0.7, top_p 0.95, thinking, 1500 tokens) via `bench/ab-real.py --seeds 8`: 24 requests, 12,000 rounds per mode,
+the same token paths in both modes. The per-kernel split inside the verify forward comes from `qwengine-profile --widths 2,3,4,8
+--pos 1500`, a serialized in-isolation profile. Data: results/round-prof-mode{1,2}.txt, results/prof-widths.txt,
+tools/round_budget.py.
+- MEASURED: round wall and GPU time per width (mode 1), tokens per round, host times, and the non-layer phases (mode 2;
+  non-graph, so launch overhead may inflate them a little).
+- ESTIMATED: the split of the verify-layer time into components. Layer time = graphed GPU time minus the measured non-layer phases.
+  It is divided in proportion to the serialized profile. Serialized sums exceed the graphed time (scale 0.55 at T=2, 0.78 at T=8)
+  because aux-stream work (router/shared expert/indexer) overlaps in the graph, so the shares of overlapped parts are upper bounds.
+
+The rounds explain the decode speed: the round walls predict 795 tok/s and the run measured 802. Mean round 3.50 ms (not the
+6.2 ms serialized figure), 2.785 tokens per round. Width mix (rounds / time / tokens): T=2 26%/21%/13%, T=3 18%/16%/13%,
+T=4 23%/22%/20%, T=5-7 10%/12%/13%, T=8 23%/29%/40%.
+
+| component (us) | T=2 | T=3 | T=4 | T=8 | mix-weighted | % of round |
+|---|---|---|---|---|---|---|
+| GDN attention, 30 layers (qkvz, ab, conv/rec/norm, outproj) | 649 | 697 | 760 | 1048 | 789 | 22.8% (est) |
+| GR mixers (gr_down/up, attn+mlp) | 462 | 500 | 549 | 879 | 598 | 17.3% (est) |
+| QSA attention, 10 layers, incl. indexer | 270 | 299 | 319 | 461 | 337 | 9.7% (est) |
+| MoE experts up | 253 | 299 | 334 | 453 | 334 | 9.7% (est) |
+| MoE experts down | 203 | 232 | 260 | 347 | 260 | 7.5% (est) |
+| MoE router + route | 178 | 193 | 210 | 284 | 216 | 6.3% (est) |
+| MoE shared expert (aux stream, partly hidden) | 150 | 186 | 204 | 290 | 206 | <=6.0% (est) |
+| embed + PLE | 19 | 20 | 22 | 30 | 23 | 0.7% (est) |
+| DFlash draft forward (5 layers: conv/qkv/swa/oproj/mlp) | 406 | 408 | 414 | 428 | 414 | 12.0% (meas, non-graph) |
+| draft head 32k FP8 | 43 | 43 | 43 | 44 | 43 | 1.3% |
+| draft topk16 + selector | 16 | 16 | 16 | 17 | 16 | 0.5% |
+| draft context materialize | 46 | 52 | 48 | 63 | 52 | 1.5% (meas) |
+| lm_head (screened, sampled) + spec accept + fold launch | 132 | 135 | 138 | 150 | 139 | 4.0% (meas) |
+| mixer, in/out copies, join (folds fully hidden: join 0.4 us) | 23 | 23 | 23 | 27 | 24 | 0.7% (meas) |
+| host: pre-launch + launch/sync + post + gap between rounds | 7 | 8 | 8 | 8 | 8 | 0.2% (meas) |
+| ROUND wall (measured, graphed) | 2857 | 3108 | 3346 | 4527 | 3457* | 100% |
+| tokens per round (measured) | 1.459 | 1.968 | 2.436 | 4.959 | 2.785 (all T) | |
+| tok/s at that width | 511 | 633 | 728 | 1095 | 795 | |
+(*the mix over T=2,3,4,8 only; the mean over all widths is 3502 us.)
+
+Ceilings, as % of real decode = the round shrink if the component went to zero, at fixed acceptance:
+1. **Acceptance (largest).** 1.785 accepted drafts per round. A +10% relative rise in acceptance at the same widths gives about
+   +6.4% decode, and more once the controller widens. Every round at T=8 behaviour would be 1095 tok/s (+38%).
+   Queue: online draft distillation (#4) and anything that raises DFlash acceptance under sampling. This is where the big money is.
+2. **DFlash draft step, 15.3%** (forward 12.0, ctx 1.5, head 1.3, topk/sel 0.5). It runs serially after verify on every round,
+   at every width, so its share is 21% of a T=2 round. Candidates: swa_attn 111 us + mlp 163 us for B=8 rows over 5 layers
+   (fusion, a smaller mlp tile, attention split). A 2x faster draft forward = about +6-7%.
+3. **Verify weight streaming: GDN 22.8% + GR 17.3% + MoE 29.5%.** The single biggest kernels at T=2..4 are gdn_qkvz (~550 us
+   serialized, flat in T: bandwidth-bound) and moe_up/down. Any GEMV bandwidth win here is worth its share times the fraction saved.
+   Shared-expert fold (sup2): ceiling <=6%, realistically the 1-3% already estimated, because it already overlaps on aux.
+Cannot pay (ceiling about 0 for real decode): host gaps/launch overhead (0.2%: graphs already hide it, so sup5's 3% server
+difference is not host overhead in the round); lever 6 draft-vocab (1.3%, closed); lever 7 p_min early stop (DFlash drafts the
+block in parallel, so stopping early saves no draft time); lever 1 auto-selector (greedy only); lever 5 DRY (no speed effect);
+MinBlocks (closed); learned KV eviction and Chain Cache (only past 256K or on TTFT, 0% at 32K decode); Callo (prefill path);
+idx_select/ram_gather (~1% at 32K). lm_head+accept: ceiling 4%.
+Orchestrator: next build items = (a) acceptance under sampling (draft distillation), (b) a faster DFlash draft forward
+(swa_attn + mlp, B=8), (c) a GDN qkvz / MoE GEMV bandwidth check against the HBM roofline. `PICKLE_ROUND_PROF` stays on
+the branch as a reusable measuring tool; there is nothing to merge.
+
+(00:30, supervising session. IMPORTANT for the next iteration's planning: read "### Supervisor worker: where real
+turns spend wall time" above. Measured on 6,139 recorded Fast Friend turns: prompts are ~144K tokens deep and 98 %
+cached, outputs are ~120 tokens and 97 % end in a tool call; 39 % of turns THINK although thinking is "off" (67 % of
+output tokens, 74 % of wall time); 3.3 % of turns are cache misses (~140K re-prefill) and cost 25 % of wall time.
+Replay of 40 turns on aidator: decode 70.5 %, prefill 22.5 %, TTFT overhead 6.9 %. The real_* bench runs at depth 0
+with long thinking, so it does not measure what the user waits for. Tonight's four closed levers were all aimed at
+depth-0 decode. The supervisor now has three workers on what the map says pays:
+- A: why turns think with thinking "off" (engine path / template / client setting): read-only investigation.
+- B: what causes the cache misses (worktree pickle-engine-sup4, branch sup-cache-miss).
+- C: a synthetic `real_agent` bench workload at 100K+ depth with short tool-call outputs, and decode step time /
+  acceptance at depth vs depth 0 (worktree pickle-engine-sup2, branch sup-real-agent-bench).
+Suggested for the loop: judge levers on the real_agent workload once C lands, and treat W1's long-context/tier
+work as main-track, not side-track: depth is where the user lives.)
+
+(00:35, supervising session, judged the round budget (branch sup-round-budget): at depth 0 under real settings a
+round is 3.50 ms for 2.785 tokens (T=2 rounds give 511 tok/s, T=8 rounds 1095); host overhead is 8 us (0.2 %), so
+host gaps, draft-vocab, p_min, MinBlocks and DRY cannot pay. What can: draft ACCEPTANCE (+10 % relative = +6.4 %)
+and the draft forward (15.3 % of the round). Combined with the real-turn map (97 % tool-call JSON at ~144K depth,
+acceptance 0.613), the supervisor's fourth worker now measures where drafts are rejected on tool-call output and
+the ceiling of copy/lookup and grammar-aware drafting there (worktree pickle-engine-sup3, branch sup-json-accept).)
+
+### Supervisor worker: what causes the cache misses (branch sup-cache-miss @ 5b73f58)
+Data: 6,139 recorded turns (bench/cache_miss_classify.py; aggregates only). Of the 201 turns with more than 8K uncached tokens,
+74 are not misses: the cache covered the whole previous prompt and the turn simply carried a large new tool result.
+The 116 real misses, MEASURED (cause from the session record, wall = recorded turn time):
+| cause | misses | share of miss wall |
+| an agent's own tool call borrowed/restarted :8090 (desktop pickle-bench, basalt-serve, A/B serve scripts) | 31 | 41.2 % |
+| cache 0, no own restart in the record (other workers' desktop benches/releases; pi retries after ECONNREFUSED) | 23 | 20.5 % |
+| client context_edit (all cache 0, mostly next to a restart command) | 15 | 20.1 % |
+| client compaction (only the 28,672-token system prefix reused) | 31 | 10.5 % |
+| cache 0 with another pi session in between | 12 | 6.3 % |
+| partial loss | 4 | 1.3 % |
+INFERRED: every cache-0 miss (81 misses, about 88 % of miss wall, about 18 % of ALL turn wall) is a freshly started server.
+Evidence: a live server always reuses at least the shared system-prompt prefix (all 11 first turns of new sessions got
+12-29K cached; compactions got 28,672; partial losses reused up to 202K). The LCP-to-snapshot reuse (SessionStore::restore_best,
+ConversationCache) works as designed. Eviction and an idle timeout show no sign of being causes.
+Compaction is client-side: pi replaces the history with a summary, so the rest of the prompt really is new.
+Fixes, not built tonight (none is small and clearly correct):
+(1) Biggest: restarts. Policy: never stop :8090 for tests while Fast Friend works; aidator-only benches; release only when idle.
+    Engine: persist the active conversation's KV and snapshots to disk on SIGTERM and restore them on start
+    (about 17 KB/token, so ~3.4 GB for 200K tokens; NVMe-speed restore ~0.3 s vs ~8 s re-prefill).
+(2) Cheap partial win: keep a disk snapshot of the common 28K system-prompt prefix so a fresh server starts at 28K.
+(3) Compaction: client-side (pi). It could keep the summary AFTER the stable system prefix (it already does);
+    nothing more to gain in the engine.
+
+### Supervisor worker: why turns think with thinking off
+Answer: the client never asks for thinking off. pi's "off" level is only local, the engine applies its own default (thinking on), and that default is the intended behaviour. This is not an engine bug, so there is no fix branch.
+- READ in the code:
+  - In ~/.pi/agent/models.json the pickleengine model has `"reasoning": false` and `compat.supportsReasoningEffort: false`. pi 1.8.0's openai-completions builder adds enable_thinking, reasoning_effort and chat_template_kwargs only when `model.reasoning` is true. So every Fast Friend request carries none of these fields. pi records thinkingLevel "off" because a non-reasoning model has no other level.
+  - basalt-serve starts the server without --no-thinking. With no field in the request, the Qwen4 template takes effort "high" and ends the generation prompt with an open `<think>`. Adaptive mode then lets the model choose `</think>` (skip) or reasoning, under the 8192-token budget.
+  - When the request does say off (reasoning_effort none/off or enable_thinking false), the engine honours it on every path: first turn, tool-result turns, history, with tools. resolve_prompt_semantics then the template's effort=='off' pre-fills `<think></think>`, and starts_in_reasoning=false so the output is not split into reasoning.
+  - The recorded reasoning_tokens prove the thinking ran in the reasoning channel. With off actually sent, those tokens would be 0.
+- MEASURED (6,142 recorded turns, all at level "off"):
+  - Thinking share by turn type:
+    - after a tool result: 39.0 % think
+    - after a user message: 69 %
+    - cache misses (>8K uncached): 77 %
+    - contexts under 32K: 21 %
+    - contexts 32-100K: 58 %
+    - contexts of 150K and more: 34 %
+  - Turns that think: median 701 output tokens and 1.31 s, versus 113 tokens and 0.22 s for turns that do not. They take 74.5 % of the 2.32 h of wall time. Reasoning is 67 % of output tokens.
+- ESTIMATED: at the fitted 644 tok/s, sending off would save about 1.1 h of the 2.3 h (about 47 %).
+- Fix (the user's config, not changed here):
+  - Set `"reasoning": true` plus `"compat": {"thinkingFormat": "qwen"}` on that model. pi then sends enable_thinking=false at level off.
+  - Also start fast-friend with `--thinking off`, because settings.json defaultThinkingLevel is "medium".
+  - Alternative: run basalt-serve with `--no-thinking`. Clients that want thinking can still ask for it per request.
+- Caveat: the aidator replay in "where real turns spend wall time" sent reasoning_effort none, so it did not reproduce this thinking.
+
+(00:40, supervising session, judged the cache-miss diagnosis (branch sup-cache-miss): 81 of 116 real misses are a
+freshly started :8090, i.e. OUR OWN desktop benches, serve scripts and releases; about 18 % of all the time the
+user waited. The reuse logic itself worked in every other case; compaction (31 misses, 11 %) is pi's doing.
+Acted: RALPH.md now forbids daytime restarts of :8090 for benches (release only, batched). Engine lever started
+with the same worker: persist the conversation KV cache across a restart (save on shutdown, restore on start,
+first step: the shared 28K system-prompt prefix), behind a switch, branch sup-kv-persist. This is the first lever
+tonight aimed at a measured share of the user's real wait.)
+
+(00:45, supervising session, judged "why turns think with thinking off": it is the CLIENT CONFIG, not the engine.
+pi's model entry has "reasoning": false, so pi sends no thinking field at all; basalt-serve starts the server
+without --no-thinking, so the template defaults to effort "high" and leaves an open <think>: the model decides per
+turn. Thinking turns are 74.5 % of the 2.32 h of recorded wall time; turning it off is estimated to save ~1.1 h of
+2.3 h. The engine honours "off" on every path when it IS sent. NOT changed: this is the user's choice (speed vs
+answer quality) and goes to the user in the morning summary. Consequence for benches: the user's real turns today
+run with the model free to think, so the real_agent workload needs both variants (thinking free / thinking off);
+the earlier 40-turn replay sent reasoning_effort none and so under-counted thinking.)
+
+### Supervisor worker: ab-real.py clustered bootstrap + A/A rerun
+
+Branch sup-noise-floor (pushed, NOT merged), commits 263d0a9 + fea0017 on top of main 1676435. Ready to merge.
+- bench/ab-real.py: the CI is now a cluster bootstrap. It resamples whole A-runs and B-runs (pairs stratified by prompt inside) and widens the interval for the small run count (n/(n-1), t df=nA+nB-2). The tokens-weighted primary is unchanged. The report prints the flipped runs per side and, for reference, the old pairs-only CI.
+- Self-lock: it now detects an ancestor `flock` on its lock file via /proc/<pid>/fd and runs under it. The first version matched /proc/locks, but on aidator (btrfs) /proc/locks shows device 00:1e while st_dev is 0:35. That run (aa3, first try) waited 17 min on its own parent's lock and blocked the queue, and was killed. New guard --first-server-timeout (default 120 s after taking the lock) exits 3 instead of holding the lock.
+- bench/test_ab_real.py (all pass): simulated A/A with 3 % per-run offsets gives WIN/LOSS in 4.5 % (flip model) and 7.5 % (gaussian) of 200 trials; without the small-n widening it was 10.7 % / 12.7 %. A real +5 % is still WIN in 60/60. Also checks the per-process flip fake, the parent-flock case and the first-server guard. GPU-free dry run on aidator under outer flock without --no-lock: started in 1 s.
+- A/A on aidator, short setting: `flock $HOME/.pickle-gpu.lock timeout 1200 python3 -u bench/ab-real.py --a build/apps/qwengine-serve --b build/apps/qwengine-serve --seeds 8 --rounds 4 --tag aa3|aa4 --no-lock`
+  - aa3: 406 s. Flipped runs A 0/4, B 1/4 (run 2, 798 tok/s). Primary tokens-weighted +0.07 % [-1.66, +1.39], NO DIFFERENCE (old pairs-only CI [-0.67, +0.74]).
+  - aa4: 407 s. No flips, 100 % same path. Primary geomean -0.07 % [-0.47, +0.25], NO DIFFERENCE. The old pairs-only CI [-0.15, -0.00] would have called a LOSS on identical binaries.
+- Smallest difference the short setting resolves: about 0.5 % when no server flips, and about 1.5 to 2 % when one does (half-width 1.5 % measured in aa3, 2.3 % mean in the flip simulation). For sub-1 % levers, use more rounds.
+- Note: aa1/aa2 result JSONs on aidator were deleted by my rsync --delete without --exclude results. Their numbers are in the entry above.
+
+harness trusted on aidator: yes (clustered CI; both reruns span 0)
+
+(00:55, supervising session, judged the ab-real.py fix (branch sup-noise-floor @ fea0017): harness TRUSTED on
+aidator. Bootstrap by server run; two A/A runs span 0 (+0.07 % [-1.66, +1.39] with one flipped server; -0.07 %
+[-0.47, +0.25] with none; the old per-pair CI would have called the second a LOSS on identical binaries). It
+resolves ~0.5 % without flips, ~1.5-2 % with one. Also fixes the self-lock deadlock (which blocked aidator's GPU
+for 17 min at 00:07) and exits if no server starts within 120 s. FOR THE LOOP: merge sup-noise-floor (tooling
+only, bench/ab-real.py + bench/test_ab_real.py) before judging any lever with ab-real.py; a Codex review of the
+statistics is running, its findings will be appended here.)
+
+### Iteration 28, verdict on W1 (aidator, branch iter28-tier-prefill) — MERGED
+- 400K recall on aidator, fixed branch, 114 s in total, NO stall: tier ON 6/7 (prefill 12,668 tok/s, ttft 31.7 s),
+  tier OFF 6/7 (22,120 tok/s, 18.1 s). Both miss the same fact (fact 3: "3" instead of 41); the desktop had 7/7.
+  So the tier loses nothing, but recall at 400K is not perfect on every machine/run. The old stall on unfixed main
+  was not re-run there: bug 3 (recycled slots) is a plausible cause, unproven.
+- Greedy guardrail, 3 pickle-bench runs with the tier off vs main's five (nf1-5): svg 1288 (main 1285-1292),
+  codegen 1062-1063 (1056-1068), chat 635 (612-636), prose 608-609 (590-610), QA 20, code 5, real 821-878 (noise).
+  prefill 25,936-25,948 vs 26,019-26,041 = -0.3 %: real (outside the 0.1 % floor), far inside the 3 % rule; the
+  price of the slot-owner check in attention's load path. Worth removing when the tier is off (next step).
+- Kept: correctness fixes of a default-off feature, no metric >3 % worse. Rung r2. No release run: default
+  behaviour is unchanged and the other session schedules the desktop/server tonight; the next kept lever releases.
+- Track (c) is ANSWERED for this test; track (b) is reopened: the tier is now correct on real prompts but costs
+  1.7-1.8x prefill above hot+cache and its hot window is the prompt prefix instead of the newest tokens.
+- Iteration 28 summary: MinBlocks=8 closed (null), ab-real.py merged (real verdicts now paired), tier fixed.
+  No speed lever was kept. NEXT: (1) tier: make the hot window follow the newest tokens and get the -0.3 % prefill
+  back when the tier is off; (2) a harder recall test (non-repetitive filler, facts at 10/25/50/75 %);
+  (3) main track: deterministic verify-width for a fixed seed, so paired A/Bs resolve 0.3 % instead of 2 %;
+  (4) the supervisor's sup-* levers (shared-expert fold, draft vocab, DRY while thinking) judged with ab-real.py.
+
+(01:00, supervising session: Codex reviewed the ab-real.py fix (sup-noise-floor). No statistics bug in the
+tokens-weighted ratio or thresholds, but six points, being fixed on the same branch now: the lock guard can skip
+locking when an ancestor only has the lock file open (risk of two GPU jobs overlapping), the 120 s watchdog arms
+too early, failed requests shift the prompt mix silently, "NO DIFFERENCE" should read INCONCLUSIVE, ABBA blocks are
+not resampled as blocks, and the small-run widening is a heuristic. Until the follow-up commit lands: use ab-real.py
+only with an explicit outer flock + --no-lock, and treat a WIN/LOSS inside 2 % as needing more rounds.)
+
+## Iteration 29 (in progress, started 00:40)
+Planning facts: the supervising session's workers hold aidator's GPU queue (sup2 depth bench, sup3 json-accept,
+sup4 kv-persist, sup5 flip-probe), so this iteration's GPU work goes to the DESKTOP (night, server stopped) and
+queues on aidator only for final verdicts. Merged sup-noise-floor @ fea0017 (ab-real.py clustered CI; tests pass;
+until its follow-up lands: outer flock + --no-lock). Levers chosen from the real-turn map and the round budget,
+none duplicating the supervisor's:
+- W1 `iter29-delta-prefill`: small-delta prefill at depth. Real turns prefill ~400 new tokens at 50-150K depth at
+  ~7K tok/s (55 ms of the 70 ms TTFT; 22.5 % of warm-turn wall). Hypothesis: a fixed per-turn cost (chunk shape,
+  graph, snapshot, selection) dominates and can be cut, output bit-identical.
+- W2 `iter29-draft-fwd`: faster DFlash draft forward (15.3 % of every round; swa_attn + mlp at B=8), bit-exact.
+- W3 `iter29-coupled`: acceptance under sampling via coupled (shared-noise / Gumbel) draft+target sampling:
+  measure the ceiling offline first, build behind a switch only if the ceiling is >= +5 % relative acceptance.
+- W4 `iter29-tier-hot`: RAM tier: hot window follows the newest tokens; get the -0.3 % prefill back when the tier
+  is off; harder recall test (non-repetitive filler, facts at 10/25/50/75 %).
+- W5 desktop A/A of ab-real.py (the desktop noise floor, owed since 23:25) + research scan into RESEARCH-WATCH.md.
+
+### Supervisor worker: ab-real.py review follow-up (Codex, 6 points)
+
+Branch sup-noise-floor at 265832c (17f0886, then main merged in). Pushed, NOT merged to main. GPU-free self-test passes. No GPU rerun: the CI computation is unchanged, only the labels and checks.
+1. Fixed. The parent-lock skip now needs proof: an ancestor has the file open AND owns the active FLOCK on its inode in /proc/locks. Open but not the holder -> refuse with a message (tested). Verified on aidator under an outer flock: proven, runs.
+2. Fixed. The first-server guard counts a server only once it answers /v1/models.
+3. Fixed. Any failed request -> verdict INVALID, with failures per run printed (tested).
+4. Fixed. A CI spanning 0 now reads "INCONCLUSIVE (... resolves only |delta| > ~X%)". Downstream readers must expect INCONCLUSIVE/INVALID instead of NO DIFFERENCE.
+5. Partly. Self-test case added: A/A with flips plus 4 % slow drift gives WIN/LOSS in 2 % of 200 trials. No blocked ABBA bootstrap: drift only widens the independent-run CI (conservative), and 2 blocks at rounds 4 are too few to resample. Documented in --help.
+6. Fixed. With fewer than 4 runs per side, or unequal flip counts between sides, the verdict line adds "run more rounds"; documented in --help. Flips are now counted per side.
+
+(01:10, supervising session: the Codex points on ab-real.py are fixed on sup-noise-floor @ 265832c (lock skip only
+when an ancestor provably holds the lock, otherwise it refuses; watchdog arms when /v1/models answers; any failed
+request makes the verdict INVALID; a CI spanning 0 now prints "INCONCLUSIVE (resolves only |delta| > X%)" instead
+of "NO DIFFERENCE"; "run more rounds" hint). Self-test passes. FOR THE LOOP: merge sup-noise-floor (tooling only).
+Anything that parses the old "NO DIFFERENCE" string must be updated. That worker moves to the draft forward
+(15.3 % of a real round, the second-largest ceiling in the round budget): branch sup-draft-forward.)
+
+### Supervisor worker: real_agent workload and decode at depth (branch sup-real-agent-bench @ 0da89bd)
+- **Workload.** Run it with `PICKLE_REAL_AGENT=1 [PICKLE_AGENT_DEPTHS=100000,150000 PICKLE_AGENT_TURNS=16 PICKLE_AGENT_VARIANTS=think,nothink] bench/bench.py <serve> <tag>`.
+  For paired A/B: `bench/ab-real.py --workload agent --agent-depth 150000 --agent-turns 12 [--agent-nothink]`; pairs are (turn, seed).
+  - Prefix: a synthetic, seeded, stable prefix with a system prompt, 6 tool schemas, and a chain of (tool call, tool result) pairs
+    (code reads, pytest/build logs, grep). The actual size is 115K / 172K tokens for the 100K / 150K targets.
+  - Turns: 16 short turns. Each adds one tool result (or a user nudge) of 24-200 uncached tokens and asks for the next call.
+  - Sampling: T 0.7, top_p 0.8. The server is started with Fast Friend's flags (ctx 262144, snapshots 16).
+  - Variants: `real_agent` sends no thinking field (as pi does). `real_agent_nothink` sends enable_thinking false + effort none.
+  - Measurement: a tool call streams as one burst at the end, so decode speed comes from the server's predicted_ms.
+    fixed = wall - prompt_ms - predicted_ms. One run took 50 s after the first prefills.
+  - Limitation: on this synthetic history the model writes short calls (29-68 tokens; real median 120) and barely thinks
+    (reasoning about 1 token). The think variant therefore under-represents the 39 % of real turns that think.
+    Use it for per-turn overhead and depth effects. bench real_* still covers long thinking.
+- **real_agent results** (aidator, main 1676435; 16 turns each; median per turn):
+  | variant / depth | wall ms | small prefill (tok / ms) | decode ms | fixed ms | decode tok/s (tok-w) | accept |
+  |---|---|---|---|---|---|---|
+  | think 3.4K | 100.6 | 211 / 36.1 | 51.2 | 9.7 | 712 | 0.53 |
+  | think 115K | 99.1 | 65 / 24.4 | 42.2 | 24.8 | 668 | 0.42 |
+  | think 172K | 110.3 | 132 / 30.0 | 42.8 | 41.9 | 953 | 0.67 |
+  | nothink 3.4K | 96.1 | 181 / 33.7 | 52.3 | 9.1 | 1158 | 0.80 |
+  | nothink 115K | 102.0 | 114 / 31.0 | 45.7 | 27.8 | 712 | 0.46 |
+  | nothink 172K | 116.6 | 155 / 34.4 | 41.7 | 43.6 | 696 | 0.47 |
+  First full-prefix prefill: 115K in 4.7 s, 172K in 7.2-9.0 s (about 24K tok/s). There were no cache misses.
+  Acceptance is noisy at n=16, but JSON at depth looks lower (0.42-0.67) than near depth 0 (0.53-0.80).
+- **Decode step vs depth** (qwengine-profile, CUDA graph, ctx 196608, us/step; files in results/depth-map):
+  | pos | T=1 | T=4 | T=8 |
+  |---|---|---|---|
+  | 256 | 2562 | 3136 | 4021 |
+  | 50K | 2865 (+11.8 %) | 3232 (+3.1 %) | 4089 (+1.7 %) |
+  | 100K | 2895 | 3302 | 4138 |
+  | 150K | 2910 (+13.6 %) | 3299 (+5.2 %) | 4157 (+3.4 %) |
+  Shape: a step at depth 0 to 50K, then nearly flat (+0.5 to +1.7 % from 50K to 150K).
+  Which kernels grow (serialized, 10 QSA layers or 5 draft layers, pos 256 -> 150K, at T=1 / T=8):
+  - idx_select: 31 -> 187 us. Mostly a step by 50K, then slow growth.
+  - idx_score: 26 -> 135 us. This one is linear in context, about 0.7 us per 1K tokens.
+  - qsa_attn: 82 -> 124 us (T=8: 86 -> 208). It saturates once the top-k blocks are full.
+  - DFlash swa_attn: 62 -> 133 us. It saturates once the sliding window is full.
+  - Everything else is flat. The MoE dip at T=8 comes from the constant-token prompt.
+  So the depth-0 bench understates the T=1 step by about 12 % and the T=8 step by about 3 %.
+- **Lever ceilings seen here** (share of a 172K turn of about 110 ms, at today's short outputs):
+  1. **Per-turn fixed cost grows with depth: 9 ms at 3K, 25-28 ms at 115K, 42-44 ms at 172K**, about 38 % of the turn.
+     It scales with prompt size outside the GPU timings, so it is likely host-side: template render + tokenize
+     of the whole 500 KB message list, and/or the prefix-cache compare/snapshot lookup. This is the biggest depth lever:
+     making it O(new tokens) saves about 30-35 ms per turn, 30 % of turn wall. Instrumenting it is the next step.
+  2. **Small prefill**: about 100-200 tokens take 25-35 ms (4-6K tok/s) at every depth, including 3K, so it is not
+     depth-driven. It is about 28 % of the turn. At 18K tok/s it would take about 10 ms, so the ceiling is about -20 ms per turn (18 %).
+  3. **Decode**: about 42 ms per turn (38 %). Attention at depth adds about 3-14 % per step. The ceiling from making
+     indexer select + score depth-flat is about -300 us serialized, roughly 5-7 % of a T=1 step (less at T=8), i.e. about 2-3 ms per turn.
+     Acceptance on JSON at depth (0.4-0.7) is the larger decode lever: +10 % acceptance gives about +6 % decode.
+  4. Turns that really think (39 % in real use) are not reproduced by this history; there decode dominates, as in round-budget.
+
+(01:20, supervising session, judged the depth map (branch sup-real-agent-bench @ 0da89bd): a real-shaped turn at
+172K depth takes ~110 ms: FIXED COST 42-44 ms (9 ms at 3K, 25-28 ms at 115K: grows with prompt size, outside the
+GPU timings, so host-side), decode ~42 ms, small prefill of 100-200 tokens 25-35 ms (the same at every depth,
+although 150 tokens at 26,000 tok/s should take ~6 ms). Decode step itself is only +2..14 % at depth. So for the
+turns the user actually runs, two host/path costs are ~2/3 of the time and both are exact, CPU-side levers:
+- fixed per-turn cost at depth (template + tokenise + cache lookup over the whole prompt each turn): worker in
+  pickle-engine-sup2, branch sup-turn-fixed-cost. Ceiling ~30 % of a turn.
+- small-prefill path (fixed ~25 ms per small chunk): worker in new worktree pickle-engine-sup6, branch
+  sup-small-prefill. Ceiling ~18 % of a turn.
+FOR THE LOOP: merge sup-real-agent-bench (bench tooling: `PICKLE_REAL_AGENT=1 bench/bench.py`,
+`ab-real.py --workload agent`); judge levers on it from now on. Its limit: synthetic turns barely think.)
+
+### Supervisor worker: draft rejections on tool-call output (branch sup-json-accept @ 21a4cca)
+Setup. sup2's real_agent branch had no prompts yet, so I wrote bench/agent_turns.py: a synthetic coding-agent history of
+70.8K tokens (this repo's own sources read through read/grep/bash tool calls; no private data), then 24 requests whose
+answer is one tool call (read/edit/grep/bash) that copies paths, identifiers and code lines from the context. Sampling as pi
+sends it: reasoning_effort none, T 0.7, top_p 0.8. bench/agent-trace.sh runs it as one GPU job on aidator (main + tracing only).
+`PICKLE_ROUND_TRACE=<file>` (default off) logs per round: source, width, accepted, drafts, committed tokens, and the DFlash block
+and lookup proposal on offer. tools/reject_analysis.py classifies the token at each reached position.
+Client-side tok/s is useless here because tool calls arrive in one chunk; all speeds below come from the engine's round times.
+
+MEASURED (sampled run t1: 48 requests, 852 rounds, 2458 committed tokens):
+- Round times at 70K depth: T2 3170, T4 3791, T8 5140 us (about 12% slower than at depth 0). 2.885 tokens/round, 695 tok/s.
+- Acceptance: DFlash rounds 0.400 (606 rounds), lookup rounds 0.613 (245 rounds). Lookup is live under --spec auto and wins 29%
+  of rounds. Overall acceptance 0.466 is lower than the recorded real turns (0.613), so the synthetic set is harder than real use.
+| class of target token | reached | cond. acceptance | share of rejections | share of lost draft tokens |
+|---|---|---|---|---|
+| JSON/XML structure (braces, quotes, colons, commas) | 1030 | 0.788 | 38.0% | 40.2% |
+| verbatim copy (4-gram occurs earlier in context) | 607 | 0.725 | 29.1% | 31.4% |
+| free text / new names | 366 | 0.574 | 27.2% | 24.0% |
+| number | 86 | 0.767 | 3.5% | 3.6% |
+| special/control tokens | 91 | 0.857 | 2.3% | 0.9% |
+- Source choice is the visible gap. In 188 of 606 DFlash rounds (31%), the engine's OWN lookup proposal, which was on offer and
+  passed over, matches the realized path further: +601 tokens, about +24%. The lookup probability `lp` is badly calibrated at
+  depth: at lp 0.2, 73 of 153 such proposals beat DFlash; at lp 0.6, 30 of 41.
+- Existing code tested (greedy only: WEZGINE_LOOKUP_SPLICE is gated to temperature 0, and no switch exists under sampling).
+  Same 24 turns at T=0, one run each: splice on 635.5 tok/s and 2.848 tokens/round; splice off 655.5 tok/s and 2.976. Today's
+  splice trigger (DFlash conf split 0.40, join 0.72) slightly HURTS here (-3%, a single run, so within noise).
+  Greedy outputs: 23 of 24 identical. One read call's "limit" differs (60 vs 170): a numeric near-tie that flips with the
+  verify width (the known width-dependent numerics, iter28), not a wrong acceptance.
+
+ESTIMATED ceilings (offline against the realized sampled path; time from this trace's per-width round times; a matching
+lookup token is counted as accepted, which slightly overstates it under sampling):
+| candidate | ceiling on this workload |
+|---|---|
+| (a) copy/lookup: pick the better source per round (oracle) | +32% tokens/round at the same widths, i.e. up to +32% decode |
+| (a') splice: DFlash accepted prefix + suffix-lookup tail, verify cap 8 (oracle split point) | +28.5% tok/s (+41% tokens) |
+| (c) the same with verify cap 16 (T>8 cost extrapolated linearly) | +10.9%: wider is WORSE than cap 8; widen only conditionally |
+| (b) grammar/schema drafting of structure (fix every structure rejection) | +8.9% (1 token) to +30% (whole tail) tokens; most structure is content-dependent (where a string ends), so the realistic share is lower |
+| fix every copy rejection | +6.8% .. +23.6% tokens (overlaps with a) |
+| (d) draft distillation: DFlash acceptance 0.40 -> 0.55 on tool JSON | about +15% tokens |
+Why iter18's lookup finding does not carry over: at depth 0 on the bench prompts lookup won 3 of 64 rounds. At 70K depth on
+tool calls it wins 29% of rounds as things stand and would win 31% more with good calibration. The premise has flipped at depth.
+Ranking: 1. (a) under sampling: a calibrated per-round choice between lookup and DFlash, plus a splice that works under
+sampling. It is the biggest, cheapest and measured-gap lever: recalibrate lp (per window and depth, from observed
+match lengths) and drop the temperature<=0 gate on splice. 2. (d) distillation on tool JSON. 3. (b) grammar for keys and
+closing structure. (c) only as "widen while a long lookup match keeps being accepted".
+Orchestrator: next build = lookup calibration + splice under sampling, judged on bench/agent-trace.sh (tokens/round and
+round-time tok/s from the trace) and real_*. Nothing to merge from this branch; the tracing switch is reusable.
+
+(01:35, supervising session, judged "draft rejections on tool-call output" (branch sup-json-accept @ 21a4cca):
+on 24 synthetic tool-call turns at 70.8K depth, DFlash acceptance is 0.400, lookup (live under --spec auto) 0.613
+and wins 29 % of rounds; in 31 % of DFlash rounds the lookup proposal that was passed over would have gone further
+(+24 % tokens): the lookup probability estimate is badly calibrated at depth. Rejections: JSON structure 38 %,
+verbatim copy 29 %, free text 27 %. ESTIMATED ceilings: better lookup-vs-DFlash choice up to +32 %, splice under
+sampling +28 %, draft distillation ~+15 %, JSON grammar +9..30 %. The same worker now BUILDS the choice rule
+(branch sup-lookup-choice), then splice under sampling only if it can be kept exact.
+Supervisor workers now, all on what the real-turn maps say pays: lookup choice (sup3), per-turn fixed cost (sup2),
+small-prefill path (sup6), KV persistence across restarts (sup4), cheaper draft forward (sup7), fast-path/flip
+(sup5). Aidator's GPU is the only test card (the desktop is held by :8090), so GPU runs are kept short.)
+
+(00:47 by the clock, supervising session. CLOCK CORRECTION: my notes labelled 23:25 .. 01:35 above were
+stamped by guess and ran up to ~50 min ahead of the real time; their ORDER is right, the times are not. From here on
+I stamp with `date`. DE-DUPLICATION with iteration 29's plan: the loop's W1 (iter29-delta-prefill) and W2
+(iter29-draft-fwd) cover the same levers as my sup6 (small-prefill) and sup7 (draft forward), so I have STOPPED
+those two supervisor workers; any findings they had are handed over below. Remaining supervisor workers, none
+overlapping iter29: sup2 per-turn FIXED cost (host side: template/tokenise/cache lookup; W1 has the GPU prefill
+path), sup3 lookup-vs-DFlash choice on tool-call output, sup4 KV persistence across restarts, sup5 why some servers
+run 3 % faster / flips. They test on aidator; the loop has the desktop GPU.)
+
+### Supervisor worker: small-prefill handover to W1 (iter29-delta-prefill)
+Stopped before any GPU run, so NOTHING HERE IS MEASURED. What can help W1 is code reading plus tools, on branch sup-small-prefill @ 9fd5299 (built on aidator, not run):
+- Tools:
+  - `PICKLE_PREFILL_TIMING=1` logs a `chunktime` line per chunk: entry sync, PLE gather, enqueue, GPU wait, hook.
+  - It also logs a `prefilltime` line per request: prefill vs first_token.
+  - `=2` adds hashes of the snapshot state and the first-token logits, for exactness checks.
+  - `bench/small_prefill.py <serve> --depth 100000 --deltas 100,200,400,1000,4096` appends identical tool results to a real_agent prefix, so A and B see the same prompts.
+- Code-read facts:
+  - The server's prompt_ms runs from t_prefill to t_first. So it includes `first_token()`, which is ungraphed: final_mixer, lm_head, sample, sync_dflash_supplement, an eager dflash_draft_block, then a sync. The restore happens before t_prefill and is not counted.
+  - Chunks under 2048 tokens leave the fast paths (`fast_prefill`, PICKLE_FAST_PREFILL_MIN): MoE takes the exact wgemm path and dense GEMMs the exact FP8 path, on purpose for drafter acceptance.
+  - At T=150 almost all 256 experts get tokens. The weight-read floor is then roughly 10 ms. That is an estimate, not a measurement.
+  - The MoE grid is (N/TN) x (256 + 8T/32) tiles, and `prefill_route_kernel` runs as a single block.
+
+### Supervisor worker: draft-forward handover to W2 (iter29-draft-fwd)
+
+Stopped on request. Nothing ran on a GPU. Branch sup-draft-forward @ 1c5cfc4 (pushed, do not merge as is) has two things W2 can cherry-pick:
+- `qwengine-profile --draft-graph`: captures each draft stage group into its own CUDA graph and times it in-graph (the round-budget numbers were serialized/non-graph). Groups: full draft block, ctx materialize, layers, swa x5, gate_up+down x5, qkv+o x5, conv kproj x10, small kernels.
+- `PICKLE_DFLASH_ATTN2=1`: a two-phase dflash_swa_split kernel. It stages the split's ~65 keys in smem once, all 16 (query, head) rows take whole-row dot products (no per-key warp shuffles or serial online softmax), the row softmax is per chunk, and P@V stays in registers. Same grid, partition and merge as before. Compiled, NOT tested: test_dflash2 now also checks F=37 and F=0, so run it with and without the switch.
+Analysis (ESTIMATED from code plus the round-budget table, not measured):
+- Draft weights are FP8, about 49 MB per layer (gate_up 25, down 12.6, qkv 5.2, o 4.2, 2 x kproj 1) = 246 MB per round, which is 137 us at the 5090 peak.
+- The MLP's 163 us is about 65 % of peak and qkv/o about 30 %. The 10 tiny kproj GEMVs take 64 us serialized, so they are latency-bound.
+- The swa kernel (22 us/layer) is latency-bound by 2 shuffle reductions plus 4 expf per key per warp, not by bandwidth: K/V are only 2 MB per layer.
+- The sliding window is 2048, so the draft cost is flat in context depth past 2K. The draft does not grow at 144K; verify does.
+Ranking by ceiling/risk:
+- (1) faster swa: about 80 us, about 2 %, exact.
+- (2) GEMV efficiency on the draft shapes plus kproj/conv fusion: about 40-60 us.
+- (3) NVFP4 draft weights: about 100 us, but an acceptance risk and a conversion job.
+- Dead: overlapping the draft with verify (the anchor and ctx taps come from this verify; it would need full-acceptance speculation), fewer draft layers (the drafter was trained with 5), p_min early stop (DFlash drafts the block in parallel).
+
+## Iteration 30 (in progress, started 00:52)
+Iteration 29 died 11 minutes in: its five workers ran in the BACKGROUND, the orchestrator's turn ended, and the
+harness killed all of them 10 minutes later. RULE FOR EVERY LATER ITERATION: start workers with
+`run_in_background: false` (several in one message still run in parallel) and never end the turn while one runs.
+Their worktrees survived (pickle-engine-i29-w1..w5), so this iteration RESUMES the same five levers there:
+W1 delta-prefill (uncommitted engine.cpp + bench/delta_prefill.py), W2 draft-fwd (5 commits, unmeasured),
+W3 coupled sampling (uncommitted step_graph + sim tools), W4 tier-hot (1 commit + WIP), W5 research scan done
+(merged) -> W5 now takes queue item 7 (forced-token tool-call drafts, offline oracle first) and finishes the
+desktop A/A. Supervisor workers sup2..sup5 still hold aidator's queue; desktop server is down for the night.
+Merged now (tooling/docs only): sup-noise-floor follow-up, sup-real-agent-bench, iter29-research.
+
+### Supervisor worker: why some servers run 3 % faster (branch sup-fast-path @ 2003fd4)
+
+ANSWER: (b), content luck, no faster policy. Root cause found and fixed behind a switch: the server's own
+startup warmup request ("hi", 4 tokens) samples with a RANDOM seed.
+
+Evidence 1, the A/A logs (aa1+aa2, 16 servers, 24 requests each; measured from results/ab-aa*.json):
+| server set | tok/s | accept | drafts/step | tok/step | ms/step |
+|---|---|---|---|---|---|
+| 12 canonical servers (all identical path) | 801-805 | .530 | 3.436 | 2.818 | 3.50-3.52 |
+| aa1 4A flipped | 835.3 | .551 | 3.540 | 2.949 | 3.531 |
+| aa1 6B flipped | 822.6 | .540 | 3.528 | 2.902 | 3.528 |
+| aa2 3A flipped | 825.3 | .542 | 3.521 | 2.908 | 3.523 |
+| aa1 1B flipped | 799.1 | .528 | 3.373 | 2.780 | 3.478 |
+- Step time is NOT lower on flipped servers (equal or +0.4 %); per prompt, ms/step at equal drafts/step has the
+  same fit (real_code residual -0.4 us). All of the gain is tokens per step = acceptance, and per request the
+  speed follows acceptance on every seed. One flipped server was slower. Each flipped server has its OWN path
+  (0/24 paths shared between any two flipped servers), all diverge at the very first request.
+- The gain sits in real_code only (accept .519 canonical vs .553 flipped); chat and mixed equal. The canonical
+  path is one draw of the path distribution; 4 other draws average ~820 (sd ~15), so 801 is z ~ -1.2: the
+  canonical aidator path is simply a slightly below-average draw (inferred, not significant). Nothing to adopt.
+Evidence 2, the mechanism (bench/flip-probe.py: N fresh servers, same requests, PICKLE_SPEC_STATS=2 and a new
+PICKLE_TRACE_STEPS bit-level trace; all measured on aidator):
+- Flipped servers' startup warmup took 2 rounds ("21 00") instead of 1 ("22") with PICKLE_SPEC_K=7 (4/4 flipped
+  vs 0/12 normal), and its draft tokens differ server to server even with PICKLE_FILL_ALLOC=0 (so not
+  uninitialised memory) and with ASLR off (setarch -R: still 1/8 flipped). Warmup has no seed ->
+  translate.cpp random_seed() -> random sampling.
+- That randomness outlives the warmup through three channels: (1) the DFlash draft RNG is
+  sampling_uniform(seed, position, Draft, seq) with seq = ModelRuntime::next_seq(), a PROCESS-wide pass counter,
+  so one extra warmup pass shifts every later sampled draft of every request; (2) the SpeculationController
+  (acceptance, pooled_, conf_ema_) learns from the warmup; (3) first_token() never writes mtp_conf, so round 0
+  of every request decides its width from the PREVIOUS request's last draft confidences (here: the warmup's).
+  Because speculative sampling's realised text depends on the drafts offered, any of these gives a new path.
+  After the first block, everything is bit-identical across servers (8/8 traces equal from round 1 on).
+- Same-prompt same-seed requests sent twice to one server give DIFFERENT text (channel 1+2 by design), so a
+  request's path depends on everything the server did before it.
+Fix (behind a switch, default off): PICKLE_DET_WARMUP=1 gives the startup warmup a fixed seed.
+| probe (aidator) | servers | distinct paths per request | request-0 draft counts |
+|---|---|---|---|
+| default (p4ctl), 5 requests | 6 | 3 (2 servers flipped) | 1851/1853 + flipped |
+| PICKLE_DET_WARMUP=1 (p4det), 5 requests | 10 | 1 on all 5 requests | 1853 on all 10 |
+| earlier controls: p1def/p1k7/p1fill0/p2aslr/p3f3c | 8/8/8/8/6 | 0-3 flips per batch | varying |
+- ab-real A/A with the switch on both sides (--seeds 8 --rounds 2, 204 s): same token path 100 % (was 0 % by its
+  8-run rule), per-pair log-ratio sd 0.13 %, CI [+0.01, +0.11] %. It printed "WIN +0.05 %" on an A/A: run 0 was
+  800.2 vs 801.1-801.3 (first-run drift); the CI is now far narrower than run-to-run drift, so give the verdict a
+  floor (|delta| < 0.3 % = no difference) or cluster by run (the other worker's fix).
+- With the switch the fresh-server path equals the old canonical path (3be6042c / b27a4eac), so tonight's
+  baseline numbers stay comparable (~801 tok/s aidator).
+- Greedy untouched (warmup seed only; default off). Diagnostics added: PICKLE_TRACE_STEPS, PICKLE_FILL_ALLOC.
+What the orchestrator should do:
+1. Merge sup-fast-path and turn PICKLE_DET_WARMUP on for every bench (bench.py server_env and ab-real), or make
+   it the default; then a real-decode A/B of a numerics-neutral lever resolves ~0.2 % in 4 runs instead of 2 %.
+2. A lever that changes widths or numerics still changes the path (channel 1-3 make text depend on every earlier
+   pass), so those keep needing many seeds; to cut that too, key the draft RNG on (seed, position, slot) without
+   the process-wide seq (exactness argument: an unevaluated draft's uniform never influenced a committed token),
+   and write mtp_conf in first_token (stale-confidence bug, real but small). Not done here: both change sampled
+   output and need their own A/B.
+3. Do not chase the "fast state": it is a different random text, not a better controller.
+
+(00:56, supervising session, judged "why some servers run 3 % faster" (branch sup-fast-path @ 2003fd4):
+answer (b), no better policy: flipped servers have the SAME step time (3.52 vs 3.50 ms), they only sampled easier
+text (2.90-2.95 tokens per step vs 2.82). ROOT CAUSE of the flips, measured: the server's startup warmup request
+("hi") samples with a RANDOM seed, and its outcome persists: the DFlash draft draws are keyed by a process-wide
+pass counter, the SpeculationController learns from the warmup, and first_token never writes mtp_conf (round 0 of a
+request reuses the previous request's confidences). Fix: PICKLE_DET_WARMUP=1 -> 10 of 10 fresh servers identical
+(control 2 of 6 flipped); ab-real A/A then 100 % same path, per-pair sd 0.13 %. This turns the A/B resolution from
+~1.5-2 % into ~0.3 %. FOR THE LOOP: merge sup-fast-path when its follow-up lands (bench tools default to the fixed
+warmup seed, a 0.3 % verdict floor, the stale mtp_conf fix) and judge every lever with it from then on.)
+
+### Supervisor worker: KV cache persistence across restarts (branch sup-kv-persist @ f5bc089)
+Built (rung r2, default OFF; switch PICKLE_KV_PERSIST=1, path PICKLE_KV_PERSIST_PATH, default ~/.cache/pickle-engine/kv-persist.bin).
+- On SIGTERM the worker parks the current sequence and writes the most recently used conversation to one file:
+  the packed KV prefix (the same kv_prefix_to_host stream parking uses), the session snapshots, and the token ids.
+  The file goes to <path>.tmp and is then renamed over <path>.
+- At start, a file whose identity, sizes and checksum match becomes a parked conversation, so the first prompt
+  resumes through the existing ConversationCache path.
+- Identity: layout version, KV format, snapshot and KV byte sizes, the model and dflash weights manifest, and the
+  config and tokenizer hashes. PICKLE_KV_PERSIST_STRICT=1 adds the binary.
+- A file with any mismatch is ignored and deleted.
+- Unit test (format, identity rejection, checksum, truncation) in test_text_and_spec passes.
+Step 1 (system-prefix file) is not built separately; it is subsumed: every new session shares its prefix with the restored conversation.
+MEASURED (aidator, synthetic conversations, bench/kv_persist_test.py):
+| conv | TTFT warm | first turn after restart, ON | OFF | save | load | file | stop |
+| 98.6K tokens | 0.035-0.046 s | 0.049-0.050 s (reused 98,553) | 4.10 s | 0.50-0.63 s | 0.44 s | 1.37-1.43 GiB | 1.0-1.2 s |
+| 153.7K tokens | 0.044-0.045 s | 0.064-0.065 s (reused 153,627) | 6.50-6.53 s | 0.61-0.74 s | 0.61-0.63 s | 1.93-1.99 GiB | 1.2-1.4 s |
+Exactness, MEASURED:
+- With --spec none, greedy turn 2 after the restore is token-identical to the warm server's at both sizes.
+- With --spec auto: identical at 153K, different at 98K. A cold re-prefill also differs from warm in both modes.
+- INFERRED: the spec-auto difference comes from verify-width numerics (the speculation controller's learned
+  widths differ in a fresh process), not from the restored state.
+- Not measured: logits.
+Not checked: the RAM tier (W1's iter28 fixes are not on main; persistence goes through kv_prefix_copy's tier path, and the tier is default off).
+Release: set PICKLE_KV_PERSIST=1 in the :8090 server's environment (basalt-serve start). Shutdown stays about 1 s,
+well inside the stop script's 30 s wait. After a release with an unchanged KV layout the file is reused.
+A real layout change must bump kKvLayoutVersion in engine.cpp.
+
+(01:08, supervising session, on KV persistence (branch sup-kv-persist @ f5bc089): the MEASURED effect is
+the first real win of the night for what the user feels: first turn after a restart 4.1 s -> 0.05 s at 98K and
+6.5 s -> 0.065 s at 154K (save ~0.6 s, load ~0.5 s, file 1.4-2.0 GiB, switch PICKLE_KV_PERSIST=1, default off).
+NOT YET HANDED OVER. Open: (1) exactness is proven only with speculation off; with speculation on one 98K answer
+differed and the cause is inferred, not shown. (2) A Codex review found eleven points, the serious ones: the
+startup warmup becomes the active conversation and can overwrite the restored cache on the next idle shutdown;
+file/dir permissions rely on umask and the path can fall back to /tmp (the file holds the user's conversation);
+a stale buffer tail is serialised; unchecked sizes read from the file; a weak identity check. The worker is fixing
+and answering all of them. Do NOT merge or enable sup-kv-persist until its follow-up section says so.)
+
+### Supervisor worker: per-turn fixed cost at depth (branch sup-turn-fixed-cost @ 9026c6a)
+
+All numbers are MEASURED on aidator (5090), real_agent workload (think variant), 16 turns per depth, unless marked.
+- Where the time went at 172K depth (PICKLE_TURN_PROF=1 stage timers): the chat-template render took 28.7 ms and tokenize 9.6 ms (prepare 38.6 ms in all). JSON parse took 2.2 ms. Engine lookup was 0.2 ms, and the two snapshots were ~1.3 ms each. So prepare was ~90 % of the fixed cost.
+- Fix: incremental prepare (src/text/frontend.cpp). Per conversation it caches the rendered and tokenised prefix (8 entries), then renders and tokenises only the new messages and splices them at a template <|im_start|>. Whenever anything looks off, it falls back to the full path. Switches: PICKLE_PREP_INCREMENTAL=0 turns it off; PICKLE_PREP_CHECK=1 cross-checks every request against the full path.
+- Bug found on the way: the server always sends template kwargs as "{}", so the first version never fired (commit 9026c6a fixes it).
+- Prepare at 172K: 38.6 ms before, 1.09 ms after (render 0.77 ms, tokenize 0.20 ms).
+- Fixed cost per turn, before vs after: 3.4K depth 9.6 / 9.7 ms; 115K depth 24.8 / 12.1 ms; 172K depth 41.8 / 5.0 ms. The target was under 12 ms at 172K.
+- Median turn wall, before vs after: 115K 96.8 / 79.9 ms; 172K 105.6 / 73.1 ms.
+- Paired ABBA test (ab-real.py --workload agent, 172K, 12 turns x 3 seeds x 2 rounds, A=off, B=on): B/A wall 0.689, 95 % CI [0.646, 0.733]. Fixed-cost median 43.9 ms (A) vs 8.6 ms (B); prompt_ms and predicted_ms unchanged.
+- Exactness:
+  - The unit test covers 60 synthetic conversations x 14 turns (840 turns, 780 served incrementally). It uses special-token text, shuffled tool results and 4 option sets. Token ids, text, answer_end and reasoning start were identical in every case.
+  - Check mode on the server: 48 of 48 requests identical, 0 mismatches.
+  - The INC=1 run and the check-mode run produced identical per-turn engine n/reused sequences.
+- Not shown: equal token ids for the same seed across separate server runs. Sampling did not repeat even A vs A (same_path 0 %), so the proof of identical output is the in-process check, which shows identical prompt token ids reach the engine.
+- Cache hits: unchanged by construction, since the engine gets identical prompt ids. The per-turn reused counts were the same for INC=1 and check mode.
+
+(01:29, supervising session, judged "per-turn fixed cost at depth" (branch sup-turn-fixed-cost @ 9026c6a):
+a WIN on the user's real turn shape, measured on aidator with the real_agent workload. Cause found with stage
+timers (PICKLE_TURN_PROF=1): at 172K the request "prepare" took 38.6 ms (template render 28.7 ms + tokenise 9.6 ms
+of the WHOLE prompt every turn). Fix: cache each conversation's rendered+tokenised prefix, render/tokenise only the
+new messages, fall back to the full path on anything unusual. Fixed cost 41.8 -> 5.0 ms at 172K, 24.8 -> 12.1 ms at
+115K, unchanged at 3.4K; median turn wall 105.6 -> 73.1 ms at 172K and 96.8 -> 79.9 ms at 115K; paired ABBA at
+172K (36 pairs) wall B/A 0.689, CI [0.646, 0.733]. Same prompt token ids: 840 synthetic turns in a unit test and
+48/48 live requests in cross-check mode. HANDOVER TO THE LOOP: candidate to merge, but wait for the Codex review
+running now (stale-prefix and template edge cases); its result will be appended here. Exact (r2-style, no change
+to what the model sees); the desktop confirmation is yours.)
+
+(01:30, supervising session: Codex reviewed sup-turn-fixed-cost. No sign that the Qwen template/tokenizer
+in use gives a wrong prompt, but four points to close before merging: (HIGH) the fast path is gated on the template
+only; a tokenizer with an added token spanning the cached/new boundary would tokenise differently on the full
+path, so the boundary must be proven safe for the loaded tokenizer or the fast path disabled; (MEDIUM) a
+context-length rejection on the incremental path differs from the full path's; (MEDIUM) in cross-check mode the
+entry is cached before it is verified; (LOW) eviction by entry count only. The worker is fixing them; merge
+sup-turn-fixed-cost only after its follow-up says "ready to merge: yes".)
+
+### Supervisor worker: per-turn fixed cost, review follow-up (branch sup-turn-fixed-cost @ ef24431)
+
+Review points answered, ready to merge: yes.
+1. HIGH, tokenizer across the cut: fixed. The fast path now turns on only if the loaded tokenizer always splits before <|im_start|>. The new Tokenizer::splits_before checks that no added token can start earlier and run into it; ordinary BPE runs stop at added tokens. Test: a tokenizer given the extra token "\n<|im_start|>system\n" is detected, the fast path is off, and 0 hits.
+2. MEDIUM, context-length rejection: fixed. An over-long prompt falls back to the full path, so the message and token count are the full path's. Test: identical what() with and without check mode.
+3. MEDIUM, publishing before the check: fixed. The entry is published only after a passing cross-check; a cancelled or failing full path drops it. Test: cancel inside the full render, and the cache bytes are unchanged.
+4. LOW, memory: fixed. The cache is capped at 64 MiB as well as 8 entries, and the stats line shows "prep-cache N hits X MiB" (2.9 MiB measured at 172K).
+Each new test fails when its fix is reverted (mutation-checked). MEASURED on aidator: unit test 840 turns, all identical; server cross-check 48/48 identical, 0 mismatches.
+
+### Supervisor worker: sup-fast-path follow-ups (branch sup-fast-path @ a40a559, main + sup-noise-floor 265832c merged in)
+1. Bench servers fix the warmup seed by default: bench.py server_env sets PICKLE_DET_WARMUP=1 unless the caller's
+   env or --env-a/--env-b says otherwise (PICKLE_DET_WARMUP=0); bench.py results carry "warmup_seed_fixed",
+   ab-real meta carries it per side. The live server's default is unchanged (off).
+2. ab-real verdict floor: |delta| < max(0.3 %, 3 x per-pair sd / sqrt(pairs)) prints INCONCLUSIVE whatever the
+   CI says ("min_effect_pct" in the summary); 6 new unit checks, test_ab_real.py ALL PASSED. Aidator A/A
+   (--seeds 8 --rounds 2, outer flock + --no-lock, 203 s): same path 100 %, runs 801.1/803.4/802.0/800.4,
+   +0.23 % [-0.33, +0.88] -> INCONCLUSIVE, floor 0.30 %.
+3. Cause 3, stale round-0 confidence: PICKLE_FIRST_CONF=1 makes first_token() write the draft confidences of
+   its block (the draft kernel already computes them). Cause 1, process-wide pass counter in the draft RNG:
+   PICKLE_LOCAL_DRAFT_RNG=1 restarts it with every request. Both default off. Measured on aidator:
+   - Greedy: at fixed width (PICKLE_SPEC_K=7) base and both switches give bit-identical text and chunking on
+     chat/code/mixed (2+2 servers): the switches do not touch greedy numerics. At adaptive width the round-0
+     width can change, and greedy text is width-sensitive in near-ties (chat and code changed, mixed did not;
+     with PICKLE_SPEC_YIELD=0, 2+2 servers). That sensitivity predates this: two fresh BASE servers already
+     gave different greedy chat text (adaptive, yield table on: it is fed by measured step time in greedy).
+   - Seed honoured? Same request (real_code seed 1) as 1st and 5th request of one server: base differs, base
+     K=7 differs, switches differ, switches + K=7 IDENTICAL (text and path). So the per-request counter is
+     necessary and sufficient once widths are fixed; with adaptive widths the cross-request controller state
+     still changes which drafts are offered, and speculative sampling's realised text depends on the drafts.
+     Full "output depends only on seed and prompt" needs either a per-request controller reset or a
+     draft-invariant coupling (shared Gumbel noise for drafter and target, accept on equality: exact and
+     independent of widths). Recommend the counter switch on (cheap, correct), the coupling as a research item.
+   - Speed (ab-real, 32 seeds x 3 prompts, 2 rounds, ~11.5 min each): both switches change every token path
+     (0 % same path), so path luck rules: FIRST_CONF -0.05 % (pairs-only CI [-1.65, +1.53]), accept .5432 ->
+     .5409, tokens/round 2.900 -> 2.896; LOCAL_DRAFT_RNG -0.34 % (pairs-only [-2.19, +1.57]), accept .5404,
+     tokens/round 2.887. No effect visible at ~1.6-2 % resolution; neither is a speed lever. The 0.3 % resolution
+     only holds for levers that keep the token path; a path-changing lever needs many seeds (rounds add nothing
+     now, each side's runs are identical, and the cluster CI over 2 identical runs per side is far too wide:
+     [-4.9, +5.0] here; use the pairs-only CI or --rounds 1 with more seeds for such levers).
+Orchestrator: merge sup-fast-path (tooling + default-off switches); consider PICKLE_FIRST_CONF=1 and
+PICKLE_LOCAL_DRAFT_RNG=1 as correctness defaults (speed-neutral within 2 %).
+
+(01:59, supervising session: sup-fast-path @ a40a559 is READY FOR THE LOOP TO MERGE (main and the ab-real
+follow-up 265832c are merged in). Tooling: bench.py and ab-real.py start servers with PICKLE_DET_WARMUP=1 (recorded
+as warmup_seed_fixed in the result file); ab-real has a verdict floor max(0.3 %, 3 sd/sqrt(n)), A/A on aidator
++0.23 % [-0.33, +0.88] -> INCONCLUSIVE as it should. Engine, both default OFF: PICKLE_FIRST_CONF (round 0 no longer
+reuses the previous request's confidences) and PICKLE_LOCAL_DRAFT_RNG (draft draws keyed per request, not by a
+process-wide counter); no visible speed effect at ~2 % resolution; the worker recommends the per-request counter as
+default (a request's sampled output should depend on its own seed, not on what the server did before).
+QUEUE CANDIDATE for the loop, a correctness item: greedy text depends on the verify WIDTH (near-tie numerics), so
+with the adaptive controller two fresh servers can give different greedy text, and the same request sent 1st and
+5th differs unless the width is fixed (K=7). RALPH.md asks for exact greedy output: either make the greedy argmax
+width-invariant (deterministic tie-break / same summation order for every width) or state the tolerance.)
+
+(02:03, supervising session: HOLD on sup-turn-fixed-cost. At ef24431 the fast path is active (16 of 17
+requests, prepare 1.09 ms: render 0.76 + tokenise 0.18), but the median fixed cost in that run was 19.7 ms, not the
+5.0 ms measured at 9026c6a; the first two snapshots took ~9.6 ms each instead of 1.3. Not explained yet: either CPU
+contention on aidator (other workers compile outside the GPU lock, and this is host-side time) or a regression from
+the merged RAM-tier fixes (9d51f05 touches snapshots), in which case main itself has it. The worker is tracing it
+with paired runs under a quiet CPU. Do not merge until its next follow-up. NOTE FOR EVERY HOST-SIDE MEASUREMENT
+TONIGHT: record the load average; builds on the same machine distort ms-level host timings.)
+
+(02:05, supervising session: sup-kv-persist @ 6388b89 is a WIN and READY FOR THE LOOP TO MERGE (default
+off; main merged in). What the user gets: the first turn after any restart of :8090 (release, bench, crash-free
+stop) reuses the conversation cache: TTFT 4.1 s -> 0.05 s at 98K and 6.5 s -> 0.065 s at 154K; restarts were
+measured tonight as ~18 % of all the time the user waited. EXACT, measured on aidator: save/load checksums equal,
+KV (1.07 GB) and 6/6 snapshots identical after a GPU round trip, first-token FP32 logits bit-identical saver vs
+restored (spec off); with spec on, restored-vs-warm differs 0/6 while warm-vs-cold differs 4/6 on main, so the
+earlier difference was start-up noise. File 0600 in a 0700 dir, deleted when rejected or when the switch is off;
+wrong ctx / kv format / model dir rejected; SIGKILL mid-save keeps the old file; disk-full still stops in 0.76 s.
+Cost: start +0.07 s, stop 1.32 s vs 0.41 s with a 150K conversation. Codex's eleven points: ten fixed, one not
+applicable. LIMIT: save and load refuse when the RAM tier is on (the live server runs --ctx 262144 without the
+tier, so it applies there). TO ENABLE AT RELEASE: PICKLE_KV_PERSIST=1 in the environment basalt-serve gives the
+:8090 server (that script is the user's; enabling it there is a release-step decision), and bump kKvLayoutVersion
+whenever the KV layout changes. Desktop confirmation: one stop/start with a deep conversation on the release build.)
+
+### Supervisor worker: per-turn fixed cost, the 19.7 ms run explained (branch sup-turn-fixed-cost @ ef24431)
+
+MEASURED on aidator, 172K depth, ab-real --workload agent, 12 turns x 3 seeds x 3 ABBA rounds, PICKLE_TURN_PROF=1 on both sides.
+- No regression from the review fixes. 9026c6a vs ef24431: wall B/A 0.989, CI [0.960, 1.017]. Fixed cost 8.6 vs 8.8 ms. Stage medians A/B: json 2.21/2.20, request 0.08/0.08, prepare 1.21/1.17 (render 0.80/0.79), lookup 0.23/0.21, first_snap 1.34/1.34, end_snap 1.34/1.34, queue 0.18/0.17 ms. 1-min load median 2.8 (our own server uses about 3 cores).
+- main (9e9a4fc) vs ef24431, quiet CPU (1-min load median 1.16, max 1.70): fixed cost 44.0 vs 8.5 ms; median turn wall 0.12 vs 0.09 s; wall B/A 0.682, CI [0.644, 0.719].
+- The branch does not contain main (only sup-noise-floor was merged), so main's RAM-tier snapshot changes are not involved. In that pair, the branch's snapshots were 1.34 ms each. The branch was paired against main here; main itself has no stage timers, so its snapshot time was not measured.
+- The 19.7 ms run: in it, turns 1-9 had about 20 ms fixed and turns 10-16 exactly 5.0 ms. The first two turns' snapshots took 9.6 ms instead of 1.3 ms, and prepare was 1.1 ms throughout. That step pattern points to a passing outside disturbance, most likely host CPU or memory contention. The load was not recorded during that run, so this cause is NOT measured. Neither repeated pair reproduced it.
+- The two harnesses measure different fixed costs for the branch: bench.py median 5.0 ms (16 turns), ab-real 8.5-8.8 ms (36 pairs). The ab-real numbers are the verdict.
+
+(02:10, supervising session: HOLD LIFTED. sup-turn-fixed-cost @ ef24431 is a WIN and READY FOR THE LOOP TO
+MERGE. The 19.7 ms run was not a regression: paired 9026c6a vs ef24431 (36 pairs, 172K, aidator) fixed cost 8.6 vs
+8.8 ms, wall ratio 0.989 [0.960, 1.017]; that one run had turns 1-9 at ~20 ms and 10-16 at 5.0 ms, load not
+recorded, not reproduced. NUMBERS TO QUOTE (paired harness, quiet CPU, load 1.16): main vs ef24431 fixed cost
+44.0 -> 8.5 ms, turn wall ratio 0.682 [0.644, 0.719], median turn 0.12 -> 0.09 s at 172K. (The 5.0 ms came from
+bench.py; use 8.5.) Same prompt token ids: 840 unit turns, 48/48 live cross-checks; Codex's four points fixed with
+a mutation-checked test each. The branch does NOT contain current main: merge main into it first and rerun its
+unit test; desktop confirmation with PICKLE_REAL_AGENT=1 bench/bench.py at 172K is yours.)
+
+(02:11, supervising session: three supervisor workers finished (turn fixed cost, KV persistence, fast path;
+all three handed over above), and both GPU queues were down to one job, so two new supervisor workers started on
+unowned queue items: (1) worktree pickle-engine-sup2, branch sup-moe-ceiling, on the DESKTOP: queue items 9 and 10,
+MoE kernel bandwidth versus the card's limit and the share of T=8 rounds that accept all 7 drafts; measurements
+first, a kernel only if the gap is over 3 % of a round. (2) worktree pickle-engine-sup5, branch sup-greedy-width,
+on aidator: why greedy text depends on the verify width, how often, and a width-invariant fix if it is free.
+Still running: sup3 (lookup-versus-DFlash choice, sup-lookup-choice). Not taken by anyone: item 8 (draft
+adaptation; needs training runs, does not fit the 20-minute rule as written, split it first), item 4.)
+
+## Iteration 30: results and verdict (orchestrator, 03:00)
+Five foreground workers resumed iter29's levers (worktrees pickle-engine-i29-w1..w4, pickle-engine-i30-w5).
+| lever (rung) | result | verdict |
+|---|---|---|
+| W1 small-delta prefill (r1), iter29-delta-prefill 2d109f1 | Prefill chunks were still cut every 4096 tokens although snapshots moved to 16384 (b45a9b3): 3 of 4 cuts did nothing. Cut now only at the snapshot grid. Deltas crossing a dead boundary: -15/-23/-35/-102 ms (MEASURED desktop); typical 100-400-token delta unchanged (~20 ms fixed + 73 us/token on the exact path; first_token() is only 1.1 ms). | KEPT |
+| W4 tier-off cost (r1), e71647d | Identity-addressing QSA variant when the RAM tier is off. Bit-identical (logit fingerprints, QW_SEL_DUMP with --spec none). aidator prefill +2.1 % vs main (4 interleaved rounds), deep 207K prefill +2.0 % aidator / +1.8 % desktop. | KEPT |
+| W2 draft forward (r1), iter29-draft-fwd 49fc73d | Only the context-projection overlap is exact AND faster: -20..-35 us/round (0.5-0.8 %, desktop n=3). PDL slower (+39 us), ILP slower (reverted), ATTN2 fastest (-31 us/draft) but NOT bit-exact, SWA_STAGE exact but invisible. All 24 draft dumps identical. | KEPT (small, exact) |
+| W3 coupled sampling (r0 analysis), iter29-coupled 70b933a | NEGATIVE. Acceptance is already standard speculative sampling = maximal coupling (speculative_round.cu:248-296). Offline on 2870 rounds: Gumbel -1.0 %, block verification +0.85 %, sharper draft temperature +1.5 %. The headroom is drafter calibration: perfect q over the same 16 candidates = +33 % tokens/round, oracle per-position temperature +6 %. | DROPPED |
+| W5 forced-token tool-call drafts (r2), iter30-forced-draft fc31012 | Oracle on sup3's synthetic trace +9.4 % tokens/round (precision 1.000), but MEASURED on real_agent 100K: +0.7 % [-4.6, +6.4] and +0.1 % [-5.0, +5.5]. Tool calls are Qwen XML (`<function=..><parameter=..>`), which DFlash already drafts well. | NOT MERGED (branch kept: per-position draft_kind mask is needed for any lossless splice under sampling) |
+| W4 hot-window ring (r2), 6be3774 | Bit-exact, beats the prefix design, but +5.2 % per step at 250K (rule: < 2 %); stays on the branch, flag off. Harder recall test (`longqa.py --filler src`, facts at 10/25/50/75 %): 4/4 + tail at 400K, tier on and off. | CONTINUE on branch |
+Also merged (supervisor, judged ready): sup-fast-path a40a559 (bench DET_WARMUP, verdict floor; PICKLE_FIRST_CONF /
+PICKLE_LOCAL_DRAFT_RNG default off), sup-kv-persist 6388b89 (PICKLE_KV_PERSIST, default OFF).
+Desktop A/A floor of ab-real (W5): +/-0.6-0.7 % when both sides keep the token path; a path-changing lever only
+resolves ~3 % (real) / ~5.5 % (agent workload) at seeds 8-12.
+
+COMBINED CANDIDATE iter30-merge (main + the three kept levers + both sup branches), n=1 per machine:
+- aidator: QA 20/20, code 5/5, svg 1299 (best, was 1290), codegen 1074, chat 637, prose 609, prefill 26474 (best,
+  was 26036), real 857.9 (chat 703.8, code 857.9, mixed 1045.8 best). Same-night main (W4's 4 rounds): svg 1285-1288,
+  codegen 1062-1065, chat 631-636, prose 602-610, prefill 25904-25953. The stored bests codegen 1133 / chat 692 are
+  old lucky maxima; against tonight's main nothing is worse.
+- desktop: QA 20/20, code 5/5, svg 1260, codegen 1044, chat 621 (best), prose 596 (best), prefill 25661 (best, was
+  24165, +6 %), real 802.8. Paired ab-real main vs candidate: +0.5 % [-2.3, +3.4] INCONCLUSIVE (sides took
+  different token paths because the bench warmup is now deterministic); no regression.
+Verdict: MERGED to main (4168cc2), bests updated per metric, released. HONEST SIZE: prefill +2 % (aidator) / +6 %
+(desktop best), boundary-crossing deltas much faster, decode ~+0.5 %; the real-settings decode target did not move
+measurably this iteration. Pickle-identity and the KL/argmax gate were not run (owed).
+
+NEXT (ordered):
+1. Desktop confirmation of PICKLE_KV_PERSIST (one stop/start with a deep conversation on the release build), then
+   enable it in basalt-serve's environment: restarts were ~18 % of the user's waiting time. Biggest user-visible item.
+2. Drafter calibration under sampling (W3's finding): fit the DFlash selector temperature / score bias against the
+   target p on traces (tools/couple_sim.py shows headroom +6 % oracle-tau, +33 % bound). Cheap first test: a fixed
+   sharper draft temperature (+1.5 % est.).
+3. Small-delta prefill, the real cost: ~20 ms fixed per chunk on the exact path (MoE expert weight reads 11 ms,
+   GDN 8.5, GR read 6.9 with an odd ~5 ms fixed part, QSA 5.8 at T=196). Plus host prep 11-23 ms at 110K
+   (sup-turn-fixed-cost, on hold until its regression question is answered).
+4. Warm-turn nondeterminism (W1) and width-dependent greedy text (sup-greedy-width): same root, a correctness item.
+5. Hot-window ring: fuse memset+mark+gather (14 us/layer) to get under 2 %.
+6. A round trace of the user's REAL tool-call turns before re-judging forced drafts or lookup splice.
+
+### Supervisor worker: MoE bandwidth and T=8 ceiling (branch sup-moe-ceiling @ 76137f5)
+Queue items 9 and 10 of docs/RESEARCH-WATCH.md. Desktop GPU, under the GPU lock, :8090 untouched; load average 2.3-3.8 during
+every run. Data and scripts: results/moe-ceiling/ on the branch (hist.py, streak.py, bw.cu, server logs, profile output).
+Branch code: qwengine-profile gets `PICKLE_PROF_MOE_BW=1` (captures the 40 moe_up and the 40 moe_down_combine launches of one
+step into a CUDA graph each, PDL on, with each layer's real routing; bytes = unique experts x (codes + E4M3 scales)) and
+`PICKLE_PROF_TOKENS=varied` (distinct token ids per verify row). Engine unchanged.
+
+**Item 10: ceiling bin at T=8.** MEASURED with PICKLE_SPEC_STATS=1/2 (per request: rounds per width, accepted drafts per round).
+bench.py greedy+real run (QA 20/20, code 5/5) and `PICKLE_REAL_AGENT=1` at 115K and 172K depth, 40 turns per depth and variant.
+| workload | T=8 rounds (share of rounds) | T=8 share of decode GPU time | all 7 drafts accepted (ceiling bin) | P(ceiling, previous round ceiling) |
+|---|---|---|---|---|
+| svg (greedy) | 768 (97 %) | 98 % | **46.1 %** | 0.62 |
+| codegen (greedy) | 712 (93 %) | 95 % | **33.7 %** | 0.51 |
+| real_chat/code/mixed (T 0.7) | 1573 (28 %) | 35 % | **35.3 %** (chat 15, code 29, mixed 48) | 0.35 |
+| real_agent think variant | 424 (63 %) | 69 % | **69.6 %** | 0.67 |
+| real_agent nothink | 318 (50 %) | 56 % | **42.8 %** | 0.31 |
+| real_agent both | 742 (57 %) | 63 % | **58.1 %** | 0.56 |
+(The real_agent turns are ~30-token tool calls; the "think" variant closes its think block after 1 token, so both are JSON.)
+The ceiling bin is large everywhere except chat/prose. Wider rows cannot be measured: kMaxStepTokens = 8 and the DFlash block is
+8 (kDflashBlockSize), so the engine has no T=12/16 and no drafts past 7. ESTIMATED (streak.py): past draft 7 acceptance goes
+on geometrically with the measured conditional acceptance of positions 6-7 (0.83-0.98); step cost past T=8 extrapolated
+linearly with the measured T=4->8 slope (300 us/token shallow, 333 us/token at 115-172K depth). Gain on T=8 rounds:
+| workload | always W=12 | always W=16 | widen only after a ceiling round, W=12 / W=16 |
+|---|---|---|---|
+| svg | -3.5 % | -12.1 % | +1.5 % / -2.3 % |
+| codegen | -5.3 % | -14.1 % | +1.1 % / -1.5 % |
+| real_* | -6.6 % | -17.0 % | -2.7 % / -7.7 % |
+| real_agent think | +12.5 % | +18.3 % | +8.4 % / +12.8 % |
+| real_agent nothink | +1.1 % | -4.0 % | -2.1 % / -5.9 % |
+| real_agent both | +8.1 % | +9.2 % | +4.5 % / +5.3 % |
+This agrees with sup3's cap 16 = -6 % on synthetic tool-call turns wherever acceptance past 7 is below ~0.9 (svg, codegen,
+real_*, agent nothink). Each extra row costs ~6.5 % of a T=8 step, so it pays only when the next position is accepted more than
+~90 % of the time. Only the very predictable agent JSON gets there (p 0.95-0.98). Whole agent decode: +9 % x 63 % = up to
+~+5.8 % decode, about 2.5 % of turn wall (decode is ~45 % of a 107 ms turn). That is an upper bound: it assumes a drafter
+that keeps its quality past 7, i.e. a DFlash drafter post-trained to block 16 (2608.30427).
+**Verdict item 10: lever exists, small and not at inference time.** Ceiling bin 34-58 % (svg 46 %, codegen 34 %, real_agent 58 %),
+but a wider verify row with today's drafter is impossible (block 8) and loses on svg/codegen/real_*. A block-16 drafter used only
+on tool-call/JSON turns would be worth at most ~+5 % agent decode (~2-3 % wall, ESTIMATED). Effort is high (retraining).
+
+**Item 9: MoE expert-kernel bandwidth.** MEASURED (qwengine-profile --pos 1500, PICKLE_PROF_MOE_BW=1, median of 25 graph replays):
+reference read on this card (bw.cu, 16-byte streaming loads): one 4 GiB read 1763 GB/s; 40 graph-chained kernels, each reading
+its own slice, reach 1298 / 1507 / 1643 / 1714 GB/s at 4.7 / 9.4 / 20 / 45 MB per kernel. Fit: 1780 GB/s + 0.98 us per kernel =
+"attainable" for a per-layer kernel of that size. Expert bytes: w13 1 MiB codes + 128 KiB scales, w2 512 KiB + 64 KiB per expert.
+| rows | unique experts / layer | moe_up 40 L | moe_down 40 L | % of attainable (up / down) | gap vs attainable |
+|---|---|---|---|---|---|
+| T=1 | 8.0 | 297 us, 1271 GB/s | 159 us, 1187 GB/s | 85 / 91 % | 59 us = 2.2 % of step (2735 us) |
+| T=4 dummy rows | 13.7 | 450 us, 1430 GB/s | 260 us, 1240 GB/s | 89 / 85 % | 89 us = 2.7 % |
+| T=8 dummy rows | 14.9 | 491 us, 1435 GB/s | 286 us, 1230 GB/s | 89 / 83 % | 105 us = 2.5 % |
+| T=4 varied rows | 22.1 | 675 us, 1546 GB/s | 390 us, 1339 GB/s | 93 / 85 % | 107 us = 3.2 % of a dummy-row step |
+| T=8 varied rows | 38.4 | 1104 us, 1640 GB/s | 626 us, 1445 GB/s | 96 / 88 % | 126 us = 3.0 % of a dummy-row step |
+Varied rows are an upper bound on routing spread. ESTIMATED from the real T=8 round (4.64 ms in the server vs 4.25 ms on dummy
+rows): real rows touch ~25 unique experts per layer. So the real gap is ~2.5 % of a T=8 round (126 us of a 4.6-5.3 ms step at
+most) and 2.2 % at T=1. MoE up+down is ~30-37 % of the step and runs at 83-96 % of what a plain read of the same size reaches.
+Most of what is left sits in moe_down (83-88 %).
+**Verdict item 9: closed.** No kernel shape can remove the bytes. A warp-decode/output-centric kernel could at best win back
+the ~2-3 % gap (realistically half of it), under the >3 % bar, so no kernel was written. If anyone returns to it: moe_down
+is the one that is furthest off.
+
+(02:23, supervising session, verdicts on sup-moe-ceiling @ 76137f5 (desktop): ITEM 9 CLOSED: the MoE
+kernels run at 83-96 % of what a plain read of the same size reaches on this card (plain read 1763 GB/s); the gap
+is 59 us at T=1 and ~105-126 us at T=8, about 2.5 % of a round, under the 3 % bar, no kernel written. ITEM 10: a
+SMALL lever that needs a new drafter: T=8 rounds accepting all 7 drafts are svg 46 %, codegen 34 %, real 35 %,
+real_agent 58 % (think 70 %, nothink 43 %), but max step and DFlash block are both 8, so nothing wider was
+measured; ESTIMATED at ~300-333 us per extra row, W=16 loses on svg/codegen/real (-12..-17 %) and on agent
+nothink (-4 %, agrees with the -6 % measured on sup-json-accept) and gains only on thinking agent turns (~+2.5 %
+of wall, upper bound, needs a block-16 drafter). Parked behind the lookup/splice work, which extends rows on
+exactly those predictable turns without a new drafter.)
+(03:10 release: first `tools/pickle-release` FALSELY rejected main dede1ba: the server could not start (CUDA out of
+memory, another job held the desktop GPU), so the answer check got empty replies from both builds. Removed the
+false line from results/release-rejected.txt, retried with the GPU free: released, answer check passed, :8090
+serves dede1ba. TODO: pickle-release should wait on $HOME/.pickle-gpu.lock and treat "startup failed" as
+not-a-verdict instead of rejecting the commit.)
+
+## Iteration 31 (in progress, started 02:25)
+Plan, five foreground workers, one lever each (worktrees pickle-engine-i31-w1..w5, branches iter31-*):
+- W1 (desktop GPU): merge main into sup-turn-fixed-cost (fixed cost 44 -> 8.5 ms/turn on aidator), unit tests,
+  desktop confirmation at 172K; then desktop confirmation of PICKLE_KV_PERSIST (stop/start with a deep conversation).
+- W2 (aidator GPU): drafter calibration under sampling (iter30 W3: oracle per-position temperature +6 %, fixed
+  sharper temperature +1.5 % est.); offline fit on traces, then ab-real with many seeds.
+- W3 (desktop GPU): queue 11, small deltas through the verify windows: measure prefill(T) at depth against T/8
+  verify rounds, build only where windows win.
+- W4 (no GPU, then a short desktop run): tools/pickle-release must wait on the GPU lock and treat "server failed
+  to start" as not-a-verdict; run the owed pickle-identity and KL/argmax gate on main.
+- W5 (aidator GPU): queue 8, offline draft adaptation feasibility (teacher-forced acceptance of a last-layer
+  fine-tune on recorded agent turns vs the stock draft, held-out set); build only if >= +5 % relative.
+The supervising session's workers sup3 (lookup choice) and sup5 (greedy width) are still running; not duplicated.
+
+### Supervisor worker: greedy output versus verify width (branch sup-greedy-width @ ec211cc)
+
+ANSWER: two causes, neither is a near-tie, and both are fixed behind switches (default off). With both switches on,
+greedy text is bit-identical for every width. It is not free: codegen -2.0 %. Ready to merge: no (see the end).
+Method (MEASURED, aidator): bench/greedy-width.py starts one fresh server per config and sends the 31 greedy bench
+requests in this order: chat, svg, codegen, prose, chat again (5th), QA 20, code 5, svg again. The diagnostic
+PICKLE_GREEDY_PROBE=1 logs, for every generated position, the width of the pass, the chosen token, the full FP8
+lm_head top-2 and a hash of the final BF16 hidden. bench/greedy-width-report.py finds the first divergence.
+Cause 1, a draft-dependent argmax (most cases; a logic flaw, not numerics). Greedy uses the screened lm_head: a 2-bit
+proxy keeps the top-2 tokens of each of 170 stage-1 CTAs, and stage 2 rescores them in FP8. In the verify kernel
+(T >= 2), stage 2 ALSO scores every offered draft as a candidate of every row. The proxy misses the true FP8 argmax at
+0.65 % of positions (14/2148 at T=1). It misses most often among neighbouring low ids (digits and punctuation, ids
+11-24), which compete for the same CTA's two slots. When the missed token happens to be a draft, it wins. So the
+chosen token depends on which drafts were offered: K=1 has none, and other widths offer different ones.
+Evidence, at the first divergence the hidden state was the same on both sides and the full-head logits were
+identical to 1e-5. Example, chat at generated position 153: the top-2 are 11 (22.004) and 1532 (21.449), margin
+0.555. K=1 picked 1532, K>=1 picked 11. Every first-divergence margin was between 0.26 and 3.5 logits, with
+1 exception at 0.05 (qa13). Fix: PICKLE_GREEDY_NO_INJECT=1, so stage 2 scores only the screen's own candidates
+and each row's argmax depends on that row alone.
+Cause 2, numerics that depend on the width (state). qsa_attention_splits gives ceil(170/T) split-K partitions,
+capped at 33. T=1..5 get 33 splits; T=6/7/8 get 29/25/22. Once a query has more than 22 chunks of 32 keys (more than
+704 keys), T=8 groups the chunks differently, so the merged output differs in its last bits. The BF16 activations
+(and MoE routing) amplify that to logit changes of 0.05-1.8 at the following positions. In svg, codegen and prose,
+the first large difference sat at absolute position 705 every time, whatever the prompt; up to there the top-1
+logits were bit-identical between T=4 and T=8. Fix: PICKLE_QSA_FIXED_SPLITS=1, so every T <= 8 uses 33 splits.
+The draft logic needed no change: greedy acceptance is already argmax-equality only, with an id tie-break.
+Rate table (MEASURED, 31 greedy requests, prompts differing from K=1):
+| switches | K=1 (T2) | K=3 (T4) | K=4 | K=5 | K=7 (T8) | adaptive |
+|---|---|---|---|---|---|---|
+| none (gw2; gw5base same, 3 fresh adaptive servers with random warmup) | 7 | 7 | - | - | 8 | 7 (chat, svg, codegen, prose, chat#5, code4, svg#last) |
+| NO_INJECT (gw3) | 0 | 0 | - | - | 3 | 3 (svg, prose, svg#last; after position 705) |
+| NO_INJECT + QSA_FIXED_SPLITS (gw4, gw5fix) | 0 | 0 | 0 | 0 | 0 | 0 |
+| + SCREEN_TOP4 (gw6) | - | - | - | - | 0 | 0 |
+- With both fixes (gw4), the final-hidden hash is identical at 6565/6565 positions for every K versus K=1, and
+  greedy text is identical on 31/31 requests for K=1/3/7, for 3 fresh adaptive servers (random warmup, yield table on
+  and off), and for the same request as 1st vs 5th and 2nd vs last. The K=1 text equals the unfixed K=1 text.
+- Margins at the K=1 reference positions: p1 0.078, p5 0.51, median 10.9; 0.7 % are below 0.05. No divergence came
+  from a margin under 1e-5. With the fixes, the remaining full-head logit differences (up to 1.1e-5) come only from
+  the probe's own lm_head GEMM path, not from the decision path.
+Guarantee: the decision of each row is a deterministic function of that row's final hidden, which is bit-identical
+across T=1..8. So the text is bit-identical to K=1 for any drafts and any controller state. MEASURED up to about
+1.5K positions; not measured past 2048 keys (sparse block selection) or with the RAM tier.
+Caveat: K=1 greedy is the screened approximation itself. Without TOP4 the chosen token differs from the full FP8
+argmax at 0.65 % of positions; PICKLE_SCREEN_TOP4=1 (4 per CTA, 680 candidates) brings that to 0.09 % (6/6560). The
+injection used to hide that: NO_INJECT without TOP4 gave code 4/5 (code4 now shows K=1's weaker answer) and svg
+1203 (1 run, gwon1), because accepted drafts the screen had missed are now rejected.
+Speed, MEASURED, aidator, 5 pickle-bench runs per side, interleaved (results/bench-gwoff1-5, gwt1-5):
+| metric | off mean (min-max) | NO_INJECT+QSA_FIXED+TOP4 mean (min-max) | delta |
+|---|---|---|---|
+| qa / code | 20 / 5 | 20 / 5 | = |
+| svg | 1278.2 (1265-1288) | 1308.6 (1297-1321) | +2.4 % |
+| codegen | 1057.2 (1043-1062) | 1036.2 (1030-1045) | -2.0 % (3 of 5 runs below the 1034 target) |
+| longcode | 1054.0 | 1055.4 | +0.1 % |
+| chat | 630.2 | 626.8 | -0.5 % |
+| prose | 604.0 (596-608) | 590.8 (583-596) | -2.2 % (floor 3.3 %) |
+| prefill | 25867 | 25875 | = |
+| real (sampled; path changes because QSA splits touch sampled decode too: path luck, judge with ab-real) | 852.6 | 845.7 | n/a |
+- ESTIMATED, not separated: whether the codegen/prose loss is kernel cost (33 splits at T=6-8, double stage-2
+  candidates) or content (the greedy text itself changed). Not measured.
+Verdict: no fix free of cost by the keep rule (codegen loses more than its 1.5 % floor and drops below the target in
+3/5 runs). Ready to merge: no, as a default. The switches are safe to merge default-off. Next step if wanted: separate the cost
+(per-width step times with PICKLE_SPEC_STATS=1 on identical text), then TOP4 only in the verify kernel or a cheaper
+recall fix (spread neighbouring ids across CTAs in the proxy layout).
+Proposed RALPH.md wording if the switches stay off: "Greedy output is exact with respect to the engine's screened
+lm_head at width 1 only. With speculation, a draft can win a position that the screen missed (about 0.65 % of
+positions, at margins of 0.25-3.5 logits). From 704 keys on, T>=6 verify passes also differ from narrower widths in
+their last bits. Greedy text may therefore differ between speculation widths and runs; correctness is judged by
+QA/code quality, not by bit-identity with K=1."
+
+(02:54, supervising session, verdict on sup-greedy-width @ ec211cc: CAUSE FOUND, NOT READY AS DEFAULT.
+Greedy text depends on width for two reasons: (1) the fast greedy lm_head misses the true top token at 0.65 % of
+positions, and verify scores drafted tokens as extra candidates, so a missed token wins only when it happened to be
+drafted (margins 0.05-3.5 logits: not near-ties); (2) attention split-K merge order changes at T=6-8 past 704
+keys. With PICKLE_GREEDY_NO_INJECT=1 + PICKLE_QSA_FIXED_SPLITS=1 the hidden state is bit-identical at 6565
+positions and text identical 31/31 across widths, fresh servers and request order; cost with PICKLE_SCREEN_TOP4:
+codegen -2.0 % (below target in 3 of 5 runs), svg +2.4 %, QA 20/20, code 5/5. NOTE THE BIGGER POINT: cause 1 means
+greedy output is not the true argmax at any width; NO_INJECT only makes the miss consistent. The worker continues
+on the root: a full-head rescore only when the fast head's margin cannot rule a miss out (exact by construction),
+target under 0.5 % cost. Do not merge the switches as default until that follow-up.)
+
+(02:57, supervising session: the desktop GPU was idle on two checks in a row with an empty queue, so a new
+supervisor worker started there: worktree pickle-engine-sup2, branch sup-real-round-trace, on iter30's NEXT item 6:
+a per-round trace of turns shaped like the user's real tool-call turns (class of the first rejected token, missed
+verbatim copies, per-lever ceilings on the REAL shape), so lookup choice / splice / forced structure are judged on
+real numbers instead of the synthetic trace that overstated them. Running supervisor workers now: sup3 (lookup
+choice), sup5 (exact greedy head), sup2 (this one).)

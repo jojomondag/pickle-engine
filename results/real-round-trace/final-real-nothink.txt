@@ -1,0 +1,83 @@
+
+=== r1-nothink (all): 48 requests (0 think), ctx 61792-120094, 2001 rounds, 7804 tokens, 3.900 tok/round, 886 tok/s (round time)
+  sources: L: 550 rounds acc 0.802, M: 1451 rounds acc 0.545
+  round us by width: T2=3223, T3=3560, T4=3840, T5=4211, T6=4509, T7=4737, T8=5244
+  generated tokens by class: xml 13.0%, name 1.1%, copy 63.1%, arg 21.9%, eot 0.8%
+  first-reject class  rounds  %rounds   %time  reached cond.acc
+  xml                    115     5.7%    6.1%      918    0.875
+  name                     2     0.1%    0.1%       81    0.975
+  copy                   444    22.2%   22.4%     4401    0.899
+  arg                    584    29.2%   27.1%     1518    0.615
+  eot                     15     0.7%    0.7%       45    0.667
+  none                   841    42.0%   43.6%        0      nan
+  rejections 1160; a >=4-token verbatim copy (earlier in context/output) was available at 377 (32.5%)
+    by anchor lookup: lookup matched, DFlash chosen 119, no lookup match at anchor 111, lookup at anchor diverged before 88, lookup chosen, proposal wrong 59
+    by a lookup at the rejection point: splice key finds it 169, key too short (<2 tokens match before) 139, key matches a different occurrence 69
+  oracle (equal round time)  tok/round   decode  decode time saved  turn wall saved   [time-adjusted decode]
+  lookup-choice                  4.357   +11.7%              10.5%             7.3%   [+9.0%]
+  splice-oracle                  4.322   +10.8%               9.8%             6.8%   [+8.4%]
+  splice-conf                    3.938    +1.0%               1.0%             0.7%
+  fix-xml                        4.058    +4.1%               3.9%             2.7%
+  fix-name                       3.901    +0.0%               0.0%             0.0%
+  fix-copy                       4.463   +14.4%              12.6%             8.8%
+  fix-arg                        4.568   +17.1%              14.6%            10.2%
+  fix-prose                      3.900    +0.0%               0.0%             0.0%
+  fix-think                      3.900    +0.0%               0.0%             0.0%
+  fix-think_end                  3.900    +0.0%               0.0%             0.0%
+  fix-eot                        3.908    +0.2%               0.2%             0.1%
+
+=== r2-nothink (all): 48 requests (0 think), ctx 92466-177132, 1237 rounds, 5372 tokens, 4.343 tok/round, 940 tok/s (round time)
+  sources: L: 472 rounds acc 0.785, M: 765 rounds acc 0.544
+  round us by width: T2=3287, T3=3599, T4=3861, T5=4244, T6=4523, T7=4817, T8=5250
+  generated tokens by class: xml 19.1%, name 1.8%, copy 68.7%, arg 7.7%, prose 1.4%, eot 1.3%
+  first-reject class  rounds  %rounds   %time  reached cond.acc
+  xml                     91     7.4%    7.5%      937    0.903
+  name                     2     0.2%    0.1%       87    0.977
+  copy                   376    30.4%   29.9%     3310    0.886
+  arg                    166    13.4%   12.7%      371    0.553
+  prose                   31     2.5%    2.1%       63    0.508
+  eot                      8     0.6%    0.6%       41    0.805
+  none                   563    45.5%   47.0%        0      nan
+  rejections 674; a >=4-token verbatim copy (earlier in context/output) was available at 385 (57.1%)
+    by anchor lookup: lookup matched, DFlash chosen 138, lookup at anchor diverged before 106, lookup chosen, proposal wrong 78, no lookup match at anchor 63
+    by a lookup at the rejection point: splice key finds it 189, key too short (<2 tokens match before) 119, key matches a different occurrence 77
+  oracle (equal round time)  tok/round   decode  decode time saved  turn wall saved   [time-adjusted decode]
+  lookup-choice                  5.080   +17.0%              14.5%            10.2%   [+13.5%]
+  splice-oracle                  5.026   +15.7%              13.6%             9.5%   [+13.0%]
+  splice-conf                    4.403    +1.4%               1.4%             1.0%
+  fix-xml                        4.541    +4.6%               4.4%             3.1%
+  fix-name                       4.345    +0.1%               0.1%             0.0%
+  fix-copy                       5.258   +21.1%              17.4%            12.2%
+  fix-arg                        4.671    +7.6%               7.0%             4.9%
+  fix-prose                      4.390    +1.1%               1.1%             0.7%
+  fix-think                      4.343    +0.0%               0.0%             0.0%
+  fix-think_end                  4.343    +0.0%               0.0%             0.0%
+  fix-eot                        4.349    +0.1%               0.1%             0.1%
+
+=== REAL pooled nothink: 96 requests (0 think), ctx 61792-177132, 3238 rounds, 13176 tokens, 4.069 tok/round, 907 tok/s (round time)
+  sources: L: 1022 rounds acc 0.794, M: 2216 rounds acc 0.545
+  round us by width: T2=3242, T3=3571, T4=3847, T5=4221, T6=4514, T7=4776, T8=5247
+  generated tokens by class: xml 15.5%, name 1.4%, copy 65.4%, arg 16.1%, prose 0.6%, eot 1.0%
+  first-reject class  rounds  %rounds   %time  reached cond.acc
+  xml                    206     6.4%    6.7%     1855    0.889
+  name                     4     0.1%    0.1%      168    0.976
+  copy                   820    25.3%   25.4%     7711    0.894
+  arg                    750    23.2%   21.4%     1889    0.603
+  prose                   31     1.0%    0.8%       63    0.508
+  eot                     23     0.7%    0.6%       86    0.733
+  none                  1404    43.4%   45.0%        0      nan
+  rejections 1834; a >=4-token verbatim copy (earlier in context/output) was available at 762 (41.5%)
+    by anchor lookup: lookup matched, DFlash chosen 257, lookup at anchor diverged before 194, no lookup match at anchor 174, lookup chosen, proposal wrong 137
+    by a lookup at the rejection point: splice key finds it 358, key too short (<2 tokens match before) 258, key matches a different occurrence 146
+  oracle (equal round time)  tok/round   decode  decode time saved  turn wall saved   [time-adjusted decode]
+  lookup-choice                  4.633   +13.9%              12.2%             8.5%   [+10.9%]
+  splice-oracle                  4.591   +12.8%              11.4%             8.0%   [+10.3%]
+  splice-conf                    4.116    +1.1%               1.1%             0.8%
+  fix-xml                        4.243    +4.3%               4.1%             2.9%
+  fix-name                       4.071    +0.0%               0.0%             0.0%
+  fix-copy                       4.767   +17.1%              14.6%            10.2%
+  fix-arg                        4.607   +13.2%              11.7%             8.2%
+  fix-prose                      4.087    +0.4%               0.4%             0.3%
+  fix-think                      4.069    +0.0%               0.0%             0.0%
+  fix-think_end                  4.069    +0.0%               0.0%             0.0%
+  fix-eot                        4.076    +0.2%               0.2%             0.1%

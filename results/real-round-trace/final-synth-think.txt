@@ -1,0 +1,27 @@
+
+=== synth (all): 34 requests (0 think), ctx 115188-174626, 335 rounds, 1154 tokens, 3.445 tok/round, 759 tok/s (round time)
+  sources: L: 230 rounds acc 0.558, M: 105 rounds acc 0.267
+  round us by width: T2=3287, T3=3681, T4=3972, T5=4372, T6=4617, T7=4829, T8=5107
+  generated tokens by class: xml 71.8%, name 2.6%, copy 21.7%, arg 1.0%, eot 2.9%
+  first-reject class  rounds  %rounds   %time  reached cond.acc
+  xml                    108    32.2%   31.4%      753    0.857
+  name                     5     1.5%    1.7%       30    0.833
+  copy                    83    24.8%   26.0%      200    0.585
+  arg                     10     3.0%    3.2%       11    0.091
+  eot                      3     0.9%    0.8%       34    0.912
+  none                   126    37.6%   36.9%        0      nan
+  rejections 209; a >=4-token verbatim copy (earlier in context/output) was available at 142 (67.9%)
+    by anchor lookup: lookup chosen, proposal wrong 68, lookup matched, DFlash chosen 36, lookup at anchor diverged before 19, no lookup match at anchor 19
+    by a lookup at the rejection point: key matches a different occurrence 60, splice key finds it 52, key too short (<2 tokens match before) 30
+  oracle (equal round time)  tok/round   decode  decode time saved  turn wall saved   [time-adjusted decode]
+  lookup-choice                  4.355   +26.4%              20.9%            14.6%   [+22.0%]
+  splice-oracle                  4.194   +21.8%              17.9%            12.5%   [+18.3%]
+  splice-conf                    3.463    +0.5%               0.5%             0.4%
+  fix-xml                        4.481   +30.1%              23.1%            16.2%
+  fix-name                       3.531    +2.5%               2.5%             1.7%
+  fix-copy                       4.227   +22.7%              18.5%            13.0%
+  fix-arg                        3.501    +1.6%               1.6%             1.1%
+  fix-prose                      3.445    +0.0%               0.0%             0.0%
+  fix-think                      3.445    +0.0%               0.0%             0.0%
+  fix-think_end                  3.445    +0.0%               0.0%             0.0%
+  fix-eot                        3.454    +0.3%               0.3%             0.2%

@@ -1,0 +1,107 @@
+{
+ "ctx": 131072,
+ "target_tokens": 60000,
+ "chars": 275057,
+ "probe": {},
+ "results": [
+  {
+   "tier": "ON",
+   "ctx": 131072,
+   "facts": [
+    {
+     "label": "fact 1",
+     "hit": true,
+     "answer": "**Mimsy**",
+     "ttft": 2.72170090675354,
+     "decode_tps": 132.38484592433835,
+     "prompt_tokens": 60020,
+     "cache_n": 0,
+     "completion_tokens": 6
+    },
+    {
+     "label": "fact 2",
+     "hit": true,
+     "answer": "Fact 2 was: the brass key opens locker number 7381.\n\nSo the locker number is **7381**.",
+     "ttft": 0.689753532409668,
+     "decode_tps": 324.69826439686125,
+     "prompt_tokens": 60019,
+     "cache_n": 49152,
+     "completion_tokens": 30
+    },
+    {
+     "label": "fact 3",
+     "hit": true,
+     "answer": "**3**\n\nFact 3 was: the harbour bell rings exactly 41 times at dawn.",
+     "ttft": 0.7154800891876221,
+     "decode_tps": 220.98968684324942,
+     "prompt_tokens": 60018,
+     "cache_n": 49152,
+     "completion_tokens": 22
+    },
+    {
+     "label": "fact 4",
+     "hit": true,
+     "answer": "**Vanora Trelawney**",
+     "ttft": 0.7104170322418213,
+     "decode_tps": 115.66023966703628,
+     "prompt_tokens": 60018,
+     "cache_n": 49152,
+     "completion_tokens": 9
+    },
+    {
+     "label": "fact 5",
+     "hit": true,
+     "answer": "Kestrel-November-49",
+     "ttft": 0.7076060771942139,
+     "decode_tps": 148.72510362421596,
+     "prompt_tokens": 60019,
+     "cache_n": 49152,
+     "completion_tokens": 9
+    },
+    {
+     "label": "mid",
+     "hit": true,
+     "answer": "**Fact M** is the one that sits in the middle of the log: *\"the spare lens crate is stored in cellar bay 5562.\"",
+     "ttft": 0.7058613300323486,
+     "decode_tps": 224.97217586311208,
+     "prompt_tokens": 60022,
+     "cache_n": 49152,
+     "completion_tokens": 32
+    },
+    {
+     "label": "tail",
+     "hit": true,
+     "answer": "**90210**\n\nThe last line of the log is the final numbered fact: *\"Fact T: the spare lens crate is stored in cellar",
+     "ttft": 0.7073488235473633,
+     "decode_tps": 164.17024433816587,
+     "prompt_tokens": 60023,
+     "cache_n": 49152,
+     "completion_tokens": 32
+    }
+   ],
+   "error": null,
+   "ratio": 0.21781818181818183,
+   "probes": [
+    [
+     4405,
+     983
+    ],
+    [
+     48405,
+     10567
+    ]
+   ],
+   "chars": 275057,
+   "prompt_tokens": 60023,
+   "early_hits": 5,
+   "mid_hit": true,
+   "tail_hit": true,
+   "ttft": 2.72170090675354,
+   "ttft_warm": 0.7060778141021729,
+   "decode_tps": 190.22865152242562,
+   "log_path": "/home/jojomondag/Work/pickle-engine-w1/bench/../results/longqa-on-ctx131072.log",
+   "prefill_tps": 22303.976217019695,
+   "prefill_s": 2.691
+  }
+ ]
+}

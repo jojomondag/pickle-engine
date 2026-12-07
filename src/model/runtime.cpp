@@ -338,8 +338,14 @@ void ModelRuntime::prefill(std::span<const int32_t> tokens, const PrefillHooks* 
     while (done < tokens.size()) {
         int32_t T =
             int32_t(std::min<std::size_t>(std::size_t(options_.prefill_chunk), tokens.size() - done));
-        // Snapshot hooks see exact 4096-token boundaries even with nondivisor chunk sizes.
-        if (hooks && hooks->after_chunk) T = std::min(T, 4096 - position_ % 4096);
+        // Snapshot hooks see exact chunk_boundary positions even with nondivisor chunk sizes.
+        // (Cutting only where the hook needs it: every extra cut costs a whole chunk pass,
+        // ~17-20 ms of fixed cost at any depth, and can push a 2048+ token warm delta into two
+        // exact-path chunks.)
+        if (hooks && hooks->after_chunk && hooks->chunk_boundary > 0) {
+            const int32_t b = hooks->chunk_boundary;
+            T = std::min(T, b - position_ % b);
+        }
         const bool last     = done + std::size_t(T) == tokens.size();
         const bool has_next = !last || next_token.has_value();
         const int32_t next  = last ? next_token.value_or(0) : tokens[done + std::size_t(T)];
@@ -366,7 +372,16 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
     ++state_version_;
 
     auto* stage = static_cast<int32_t*>(input_staging_->data());
+    // PICKLE_PREFILL_TIMING=1: one line per chunk with host wall times (entry sync, PLE gather,
+    // enqueue, GPU wait, hook) to separate per-call constants from per-token work.
+    static const bool chunk_timing = [] {
+        const char* e = std::getenv("PICKLE_PREFILL_TIMING");
+        return e != nullptr && (e[0] == '1' || e[0] == '2');
+    }();
+    using TClock   = std::chrono::steady_clock;
+    const auto tc0 = chunk_timing ? TClock::now() : TClock::time_point{};
     CUDA_CHECK(cudaStreamSynchronize(stream_));
+    const auto tc1 = chunk_timing ? TClock::now() : TClock::time_point{};
     auto& prof = PrefillProfiler::get();
     if (prof.on()) {
         prof.mark(stream_, "chunk_total");
@@ -489,7 +504,9 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
         forward_->dflash_context_materialize(T, nullptr, nullptr, p0, stream_);
     }
     if (prof.on()) prof.mark_end(stream_, "mtp_dflash");
+    const auto tc2 = chunk_timing ? TClock::now() : TClock::time_point{};
     CUDA_CHECK(cudaStreamSynchronize(stream_));
+    const auto tc3 = chunk_timing ? TClock::now() : TClock::time_point{};
     if (prof.on()) {
         prof.mark_end(stream_, "chunk_total");
         prof.flush();
@@ -506,6 +523,16 @@ void ModelRuntime::prefill_chunk(const int32_t* tokens, int32_t T, bool has_next
         const auto th1 = std::chrono::steady_clock::now();
         if (prof.on())
             prof.add_us("snapshot_hook", PrefillProfiler::us_between<std::chrono::steady_clock>(th0, th1));
+    }
+    if (chunk_timing) {
+        const auto ms = [](TClock::time_point a, TClock::time_point b) {
+            return std::chrono::duration<double, std::milli>(b - a).count();
+        };
+        const auto tc4 = TClock::now();
+        spdlog::info("chunktime p0={} T={} entry_sync={:.3f}ms gather={:.3f}ms enqueue={:.3f}ms "
+                     "gpu_wait={:.3f}ms hook={:.3f}ms total={:.3f}ms",
+                     p0, T, ms(tc0, tc1), ms(tc1, tg1), ms(tg1, tc2), ms(tc2, tc3), ms(tc3, tc4),
+                     ms(tc0, tc4));
     }
 }
 
@@ -574,8 +601,9 @@ std::size_t kv_prefix_rows(int32_t tokens) {
 std::size_t ModelRuntime::kv_prefix_bytes(int32_t tokens) const {
     const std::size_t rows = kv_prefix_rows(tokens);
     std::size_t total      = 0;
+    // RAM tier: a KV plane's cold rows come from the mirror but pack into the same per-plane run,
+    // so the device planes alone size the parked copy.
     for (const auto& p : state_->position_planes()) total += rows * p.bytes_per_token;
-    for (const auto& p : state_->mirror_planes()) total += rows * p.bytes_per_token;
     return total;
 }
 
@@ -592,18 +620,21 @@ void ModelRuntime::kv_prefix_copy(int32_t tokens, int32_t stored_tokens,
     const std::size_t stored = kv_prefix_rows(stored_tokens);
     // RAM tier: the hot prefix copies by DMA with the device planes; the cold rows live in the
     // pinned host mirror and copy by host memcpy (both sides are host memory there).
-    const std::size_t hot_rows =
+    // Only KV planes (p.mirror >= 0) are tiered; block keys stay whole in VRAM.
+    const std::size_t tier_hot_rows =
         state_->ram_mirror_device() == nullptr
             ? rows
             : std::min(rows, std::size_t(state_->ram_hot_pages()) *
                                   std::size_t(kernels::kQsaKvPageTokens));
-    const std::size_t cold_rows = rows - hot_rows;
     const auto devs    = state_->position_planes();
     const auto mirrors = state_->mirror_planes();
     std::size_t base         = 0;  // packed offset of the current plane in the host chunks
     CUDA_CHECK(cudaStreamSynchronize(stream_));
     for (std::size_t pi = 0; pi < devs.size(); ++pi) {
         const auto& p = devs[pi];
+        const bool tiered          = p.mirror >= 0 && std::size_t(p.mirror) < mirrors.size();
+        const std::size_t hot_rows  = tiered ? tier_hot_rows : rows;
+        const std::size_t cold_rows = rows - hot_rows;
         std::size_t left   = hot_rows * p.bytes_per_token;
         std::size_t at     = base;
         unsigned char* dev = p.data;
@@ -620,8 +651,8 @@ void ModelRuntime::kv_prefix_copy(int32_t tokens, int32_t stored_tokens,
             left -= n;
             at += n;
         }
-        if (cold_rows > 0 && pi < mirrors.size()) {
-            unsigned char* mem = static_cast<unsigned char*>(mirrors[pi].data);
+        if (cold_rows > 0) {
+            unsigned char* mem = static_cast<unsigned char*>(mirrors[std::size_t(p.mirror)].data);
             left = cold_rows * p.bytes_per_token;
             at   = base + hot_rows * p.bytes_per_token;
             while (left > 0) {

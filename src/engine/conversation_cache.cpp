@@ -1,11 +1,14 @@
 #include "engine/conversation_cache.h"
 
+#include "engine/kv_persist.h"
 #include "model/runtime.h"
 
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
+#include <cstring>
 #include <exception>
 
 namespace qwengine::engine {
@@ -260,10 +263,179 @@ std::optional<std::int32_t> ConversationCache::prepare(model::ModelRuntime& rt,
         rt.restore_from(e.buffer->data(), e.position, e.history);
         break;
     }
-    target->last_use = ++clock_;
+    target->last_use  = ++clock_;
+    target->from_file = false;
     spdlog::info("conversation cache: restored {} tokens of a parked conversation in {:.1f} ms",
                  position, ms_since(t0));
     return position;
+}
+
+namespace {
+// A conversation shorter than this (the startup warmup, a title request) is never persisted, so
+// it cannot replace the file of a real conversation.
+constexpr std::size_t kMinPersistTokens = 4096;
+
+double persist_deadline_seconds() {
+    const char* v = std::getenv("PICKLE_KV_PERSIST_DEADLINE");
+    const double s = v ? std::atof(v) : 0.0;
+    return s > 0.0 ? s : 15.0;
+}
+} // namespace
+
+bool ConversationCache::save_file(const std::filesystem::path& path, const std::string& identity,
+                                  model::ModelRuntime& rt, SessionStore& store,
+                                  std::vector<std::int32_t>& seq, std::size_t last_prompt_len) {
+    const auto t0       = Clock::now();
+    const auto deadline = t0 + std::chrono::duration_cast<Clock::duration>(
+                                   std::chrono::duration<double>(persist_deadline_seconds()));
+    if (rt.state().ram_mirror_device() != nullptr) {
+        // The RAM tier keeps cold KV pages in a host mirror; persisting them is not supported.
+        spdlog::info("kv persist: RAM KV tier is on, nothing saved");
+        return false;
+    }
+    if (seq.size() >= kMinPersistTokens && store.newest_position().value_or(0) > 0) {
+        park(rt, store, seq, last_prompt_len, 0);
+    }
+    Parked* c = nullptr;
+    for (Parked& p : parked_) {
+        if (p.seq.size() < kMinPersistTokens || p.entries.empty()) continue;
+        if (c == nullptr || p.last_use > c->last_use) c = &p;
+    }
+    if (c == nullptr) {
+        spdlog::info("kv persist: no conversation of {}+ tokens; the existing file is kept",
+                     kMinPersistTokens);
+        return false;
+    }
+    if (c->from_file) {
+        spdlog::info("kv persist: the loaded conversation was not used; the file is kept as is");
+        return true;
+    }
+    const std::size_t snap = rt.snapshot_bytes();
+    PersistMeta meta;
+    meta.identity   = identity;
+    meta.seq        = c->seq;
+    meta.prompt_len = c->prompt_len;
+    meta.kv_tokens  = c->kv_tokens;
+    meta.kv_bytes   = rt.kv_prefix_bytes(c->kv_tokens);
+    std::vector<const void*> kv, data;
+    for (const auto& b : c->chunks) kv.push_back(b->data());
+    for (const auto& e : c->entries) {
+        if (e.buffer->size() < snap || e.position > c->kv_tokens) continue;
+        meta.entries.push_back({e.position, e.rope_delta, e.history.prev1, e.history.prev2, snap});
+        data.push_back(e.buffer->data());
+    }
+    std::string error;
+    std::uint64_t checksum = 0;
+    if (!write_persist_file(path, meta, kv, kChunkBytes, data, &error, &checksum, deadline)) {
+        spdlog::warn("kv persist: save to {} failed after {:.0f} ms: {}", path.string(), ms_since(t0), error);
+        return false;
+    }
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    spdlog::info("kv persist: saved a conversation of {} tokens ({} snapshots, {:.2f} GiB) to {} in {:.0f} ms; "
+                 "checksum {:016x}",
+                 meta.seq.size(), meta.entries.size(), double(size) / kGiB, path.string(), ms_since(t0),
+                 checksum);
+    return true;
+}
+
+bool ConversationCache::load_file(const std::filesystem::path& path, const std::string& identity,
+                                  model::ModelRuntime& rt) {
+    const auto t0 = Clock::now();
+    std::error_code ec;
+    if (!std::filesystem::exists(std::filesystem::symlink_status(path, ec))) return false;
+    const std::size_t snap = rt.snapshot_bytes();
+    Parked c;
+    std::size_t nchunks = 0;
+    const PersistAllocator alloc = [&](const PersistMeta& m, PersistBuffers& buf, std::string* why) {
+        if (rt.state().ram_mirror_device() != nullptr) {
+            *why = "RAM KV tier is on";
+            return false;
+        }
+        bool sizes_ok = m.kv_bytes == rt.kv_prefix_bytes(m.kv_tokens) &&
+                        m.kv_tokens <= rt.options().max_context &&
+                        m.seq.size() <= std::size_t(rt.options().max_context);
+        for (const auto& e : m.entries) sizes_ok = sizes_ok && e.bytes == snap;
+        if (!sizes_ok) {
+            *why = "KV or snapshot layout differs";
+            return false;
+        }
+        nchunks = (m.kv_bytes + kChunkBytes - 1) / kChunkBytes;
+        if (nchunks * kChunkBytes + m.entries.size() * snap + used_bytes() > budget_) {
+            *why = "exceeds the conversation cache budget";
+            return false;
+        }
+        try {
+            for (std::size_t i = 0; i < nchunks; ++i) {
+                c.chunks.push_back(std::make_unique<PinnedHostBuffer>(kChunkBytes));
+                buf.kv_chunks.push_back(c.chunks.back()->data());
+            }
+            for (const auto& e : m.entries) {
+                SessionStore::Entry entry;
+                entry.position      = e.position;
+                entry.rope_delta    = e.rope_delta;
+                entry.history.prev1 = e.prev1;
+                entry.history.prev2 = e.prev2;
+                entry.buffer        = std::make_unique<PinnedHostBuffer>(snap);
+                buf.entry_data.push_back(entry.buffer->data());
+                c.entries.push_back(std::move(entry));
+            }
+        } catch (const std::exception& error) {
+            *why = std::string("pinned allocation failed: ") + error.what();
+            return false;
+        }
+        buf.chunk_bytes = kChunkBytes;
+        return true;
+    };
+    std::string why;
+    std::uint64_t checksum = 0;
+    auto meta = read_persist_file(path, identity, alloc, &why, &checksum);
+    if (!meta) {
+        spdlog::info("kv persist: ignoring {} ({}); removed", path.string(), why);
+        std::filesystem::remove(path, ec);
+        return false;
+    }
+    if (const char* v = std::getenv("PICKLE_KV_PERSIST_VERIFY"); v && v[0] == '1') {
+        // Device round trip: the loaded KV stream and every snapshot go to the GPU and back.
+        std::vector<std::unique_ptr<PinnedHostBuffer>> back;
+        std::vector<void*> kv, bp;
+        for (const auto& b : c.chunks) kv.push_back(b->data());
+        for (std::size_t i = 0; i < nchunks; ++i) {
+            back.push_back(std::make_unique<PinnedHostBuffer>(kChunkBytes));
+            bp.push_back(back.back()->data());
+        }
+        rt.kv_prefix_from_host(meta->kv_tokens, meta->kv_tokens, kv, kChunkBytes);
+        rt.kv_prefix_to_host(meta->kv_tokens, bp, kChunkBytes);
+        bool kv_same       = true;
+        std::uint64_t left = meta->kv_bytes;
+        for (std::size_t i = 0; i < nchunks && kv_same; ++i) {
+            const std::size_t n = std::size_t(std::min<std::uint64_t>(kChunkBytes, left));
+            kv_same = std::memcmp(kv[i], bp[i], n) == 0;
+            left -= n;
+        }
+        std::size_t snaps_same = 0;
+        PinnedHostBuffer tmp(snap);
+        for (const auto& e : c.entries) {
+            rt.restore_from(e.buffer->data(), e.position, e.history);
+            rt.snapshot_to(tmp.data());
+            snaps_same += std::memcmp(tmp.data(), e.buffer->data(), snap) == 0;
+        }
+        rt.reset_sequence();
+        spdlog::info("kv persist verify: KV device round trip {} ({} bytes), snapshots identical {}/{}",
+                     kv_same ? "identical" : "DIFFERS", meta->kv_bytes, snaps_same, c.entries.size());
+    }
+    c.id         = next_id_++;
+    c.seq        = std::move(meta->seq);
+    c.prompt_len = meta->prompt_len;
+    c.kv_tokens  = meta->kv_tokens;
+    c.last_use   = ++clock_;
+    c.from_file  = true;
+    chunk_bytes_allocated_ += nchunks * kChunkBytes;
+    const std::size_t tokens = c.seq.size();
+    parked_.push_back(std::move(c));
+    spdlog::info("kv persist: loaded a conversation of {} tokens from {} in {:.0f} ms; checksum {:016x}",
+                 tokens, path.string(), ms_since(t0), checksum);
+    return true;
 }
 
 } // namespace qwengine::engine

@@ -1,0 +1,31 @@
+engine /home/jojomondag/Work/pickle-engine-w1/build/apps/qwengine-serve
+ctx 262144  target 200000 tokens  kv k8v8
+
+building ~200000 tokens of prompt at ctx 262144 (sized in real tokens by the engine)
+
+=== tier ON  (PICKLE_RAM_KV=1) ctx 262144 ===
+  probes [(4405, 983), (48405, 10567)] -> 0.2178 tok/char; prompt 917735 chars (~199899 tokens), 5 facts in the first ~200 tokens, control fact on the last line
+  fact 1  miss  '**!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+  fact 2  miss  ''
+  fact 3  fail  'REQUEST FAILED: <urlopen error [Errno 104] Connection reset by peer>'
+  fact 4  fail  'REQUEST FAILED: <urlopen error [Errno 111] Connection refused>'
+  fact 5  fail  'REQUEST FAILED: <urlopen error [Errno 111] Connection refused>'
+  tail    fail  'REQUEST FAILED: <urlopen error [Errno 111] Connection refused>'
+  prompt_n 200056  early 0/5  tail None  ttft 10.55s (warm 10.46s)  decode 1009.2 tok/s
+
+=== tier OFF (PICKLE_RAM_KV=0) ctx 262144 ===
+  fact 1  HIT   'Mimsy'
+  fact 2  HIT   '7381'
+  fact 3  HIT   '41'
+  fact 4  HIT   'Vanora Trelawney'
+  fact 5  HIT   'Kestrel-November-49'
+  tail    HIT   '90210'
+  prompt_n 200059  early 5/5  tail True  ttft 8.84s (warm 0.70s)  decode 215.2 tok/s
+
+| tier | ctx | prompt_tok | fact 1 | fact 2 | fact 3 | fact 4 | fact 5 | tail | early | ttft s | warm ttft s | decode tok/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ON | 262144 | 200056 | miss | miss | fail | fail | fail | fail | 0/5 | 10.55 | 10.46 | 1009.2 |
+| OFF | 262144 | 200059 | hit | hit | hit | hit | hit | hit | 5/5 | 8.84 | 0.70 | 215.2 |
+
+json: /home/jojomondag/Work/pickle-engine-w1/bench/../results/longqa-20261206-230006.json
+verdict: tier ON 0/5 early facts vs tier OFF 5/5 early facts -- DIFFERENT recall, investigate

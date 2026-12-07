@@ -134,6 +134,7 @@ def real_stream_speed(prompt, mt, seed, timeout=600):
             "temperature": REAL_TEMP, "top_p": REAL_TOP_P, "seed": seed,
             "stream": True, "stream_options": {"include_usage": True}, "enable_thinking": True}
     t0 = time.time(); first = None; usage = {}; draft = {"n": 0, "acc": 0}; h = hashlib.sha1()
+    th = {"r": hashlib.sha1(), "c": hashlib.sha1()}   # the text itself, independent of how it was chunked
     for line in post(body, timeout=min(timeout, 120)):
         if time.time() - t0 > timeout:
             raise TimeoutError(f"request exceeded {timeout}s")
@@ -153,12 +154,14 @@ def real_stream_speed(prompt, mt, seed, timeout=600):
             if (delta.get("content") or delta.get("reasoning_content")) and first is None:
                 first = time.time()
             h.update(("r" + (delta.get("reasoning_content") or "") + "c" + (delta.get("content") or "")).encode())
+            th["r"].update((delta.get("reasoning_content") or "").encode())
+            th["c"].update((delta.get("content") or "").encode())
     t1 = time.time()
     ct = usage.get("completion_tokens", 0)
     rt = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens", 0)
     return {"decode": (ct - 1) / (t1 - first) if first and ct > 1 else 0, "ttft": (first or t1) - t0,
             "tokens": ct, "reasoning": rt, "draft_n": draft["n"], "draft_acc": draft["acc"],
-            "path": h.hexdigest()[:16]}
+            "path": h.hexdigest()[:16], "text": (th["r"].hexdigest()[:8] + th["c"].hexdigest()[:8])}
 
 
 # ------------------------------------------------------------------------------------------- real_agent
@@ -401,9 +404,22 @@ def server_cmd(serve, stem, port, agent=False):
 
 def server_env(extra=None):
     # The loop guard stays off: a bench measures what the model writes, to its last token.
+    # PICKLE_DET_WARMUP=1: the server's startup warmup uses a fixed seed, so every fresh bench server
+    # samples the same token path (sup-fast-path: a random warmup seed made ~1 in 4 servers "flip" to a
+    # different path for every request, 1-5 % per run). Overridable: PICKLE_DET_WARMUP=0 in the caller's
+    # environment or in `extra`. The live server's default is unchanged (off).
     env = dict(os.environ, PICKLE_LOOP_GUARD="0", PATH=f"{B}/venv/bin:/opt/cuda/bin:" + os.environ["PATH"])
+    env.setdefault("PICKLE_DET_WARMUP", "1")
     env.update(extra or {})
     return env
+
+
+def warmup_seed_fixed(env):
+    """True when a server started with `env` gives its startup warmup a fixed seed."""
+    try:
+        return int(env.get("PICKLE_DET_WARMUP", "0") or 0) != 0
+    except ValueError:
+        return False
 
 
 def bench(label, stem):
@@ -411,7 +427,7 @@ def bench(label, stem):
     log = open(OUT + ".server.log", "w")
     p = subprocess.Popen(server_cmd(SERVE, stem, PORT, agent=AGENT_ONLY), stdout=log, stderr=log, env=env,
                          start_new_session=True)
-    res = {"pack": stem}
+    res = {"pack": stem, "warmup_seed_fixed": warmup_seed_fixed(env)}
     try:
         if not wait_loaded(p):
             res["error"] = "did not load"

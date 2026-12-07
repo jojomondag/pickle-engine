@@ -19,7 +19,14 @@ Run order: rounds of A,B then B,A (A B B A A B B A ...), one server alive at a t
 run. Every run sends the same (prompt, seed) list in the same order (seed-major: chat, code, mixed for
 seed 1, then seed 2, ...). Per pair and side, speed = sum(tokens-1)/sum(decode seconds) over the runs.
 
-Statistic: the geomean of the per-pair B/A ratios with a bootstrap 95% CI over pairs. When fewer than
+Statistic: the geomean of the per-pair B/A ratios with a 95% CI from a CLUSTER bootstrap: whole A-runs and
+whole B-runs are resampled (a path flip is per server and moves all of its requests, iter28 A/A on aidator),
+pairs stratified by prompt inside, widened for the small run count (a heuristic: if every run of a side
+happened to land in one flip state, no widening recovers that variance, so with < 4 runs per side or unequal
+flip counts per side the verdict line adds "run more rounds"). A and B runs are resampled independently, not
+as ABBA blocks: slow drift then inflates the run spread (a wider, conservative CI) while ABBA keeps the
+point estimate unbiased; the self-test checks a drifting A/A. Verdicts: WIN / LOSS / INCONCLUSIVE (the CI
+spans 0; the line says what |delta| the run could resolve) / INVALID (some request failed). When fewer than
 90% of the pairs sampled the same token path on both sides (the lever changes numerics or width
 choices, or the server is non-deterministic), the primary statistic switches to the tokens-weighted
 throughput ratio (sum tokens / sum time per side over all pairs, the same pair bootstrap): it weighs
@@ -27,6 +34,8 @@ every token equally, so short generations (noisy tok/s) and path-length luck cou
 
 Does NOT touch the live server on :8090 (the caller stops it first and starts it after; this script
 refuses to run while :8090 answers unless --allow-live). Takes flock ~/.pickle-gpu.lock unless --no-lock.
+Started under `flock ~/.pickle-gpu.lock ...` already (a parent holds the lock): it notices and runs under the
+parent's lock instead of waiting for itself forever; --no-lock says the same explicitly.
 Writes results/ab-<tag>.json (+ results/ab-<tag>.<run>.server.log per run).
 """
 import argparse, atexit, statistics, fcntl, importlib.util, json, math, os, random, shutil, signal, subprocess, sys, time
@@ -38,6 +47,7 @@ bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bench)          # bench.py runs nothing on import (argv parsing is under __main__)
 
 LIVE_PORT = 8090
+MIN_RUNS_PER_SIDE = 4                    # below this, or with unequal flip counts, the verdict says "run more rounds"
 _live = []                               # the currently running server (Popen), for the cleanup paths
 
 
@@ -95,6 +105,7 @@ def start_server(serve, env_extra, port, logpath, timeout, cmd_fn):
         try:
             d = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=3))
             if d.get("data"):
+                _first_server.append(1)          # loaded and answering: the first-server guard is satisfied
                 return p, time.time() - t0
         except Exception:
             pass
@@ -172,7 +183,8 @@ def stat_tokw(pairs):
 
 def bootstrap(pairs, stat, n=10000, rng_seed=12345):
     """Point estimate and percentile 95% CI of stat over a resampling of the pairs, stratified by
-    prompt (each resample keeps every prompt's pair count, so the prompt mix stays fixed)."""
+    prompt (each resample keeps every prompt's pair count, so the prompt mix stays fixed).
+    Pairs only: it ignores run-level noise; the verdict uses cluster_bootstrap below."""
     rng = random.Random(rng_seed)
     by = {}
     for p in pairs:
@@ -188,14 +200,149 @@ def bootstrap(pairs, stat, n=10000, rng_seed=12345):
     return stat(pairs), vals[int(0.025 * n)], vals[int(0.975 * n) - 1]
 
 
-def verdict(point, lo, hi):
+def run_cells(records, prompts, seeds):
+    """-> ({"A": [run ids], "B": [...]}, cells {(run, prompt, seed): (tokens-1, seconds)}, keys [(prompt, seed)]
+    of the pairs complete on both sides)."""
+    cells, side_runs = {}, {"A": [], "B": []}
+    for r in records:
+        if r["run"] not in side_runs[r["side"]]:
+            side_runs[r["side"]].append(r["run"])
+        if r["decode"] > 0:
+            cells[(r["run"], r["prompt"], r["seed"])] = (r["tokens"] - 1, (r["tokens"] - 1) / r["decode"])
+    keys = []
+    for k in prompts:
+        for s in seeds:
+            if any((x, k, s) in cells for x in side_runs["A"]) and any((x, k, s) in cells for x in side_runs["B"]):
+                keys.append((k, s))
+    return side_runs, cells, keys
+
+
+def _clustered_stats(side_runs, cells, keys_w, ra, rb):
+    """tokens-weighted ratio and geomean pair ratio for A-runs ra, B-runs rb (lists, repeats allowed) and
+    pair keys with weights keys_w [((prompt, seed), w)]."""
+    tot = {"A": [0.0, 0.0], "B": [0.0, 0.0]}
+    lsum = wsum = 0.0
+    for key, w in keys_w:
+        sp = {}
+        for side, rr in (("A", ra), ("B", rb)):
+            t = s = 0.0
+            for x in rr:
+                c = cells.get((x, key[0], key[1]))
+                if c:
+                    t += c[0]; s += c[1]
+            sp[side] = (t, s)
+        if sp["A"][1] <= 0 or sp["B"][1] <= 0:
+            continue
+        for side in ("A", "B"):
+            tot[side][0] += w * sp[side][0]; tot[side][1] += w * sp[side][1]
+        lsum += w * math.log((sp["B"][0] / sp["B"][1]) / (sp["A"][0] / sp["A"][1])); wsum += w
+    if wsum == 0:
+        return None
+    tokw = (tot["B"][0] / tot["B"][1]) / (tot["A"][0] / tot["A"][1])
+    return tokw, math.exp(lsum / wsum)
+
+
+def cluster_bootstrap(records, prompts, seeds, n=10000, rng_seed=12345):
+    """Two-level (cluster) bootstrap: resample whole A-runs and whole B-runs with replacement (a server
+    run is the unit of the dominant noise: a path flip moves every request of that server), and inside,
+    the (prompt, seed) pairs stratified by prompt (the same pair draw for both sides, so pairing holds).
+    With few runs per side the plain percentile CI is too narrow (a bootstrap of n clusters has
+    variance (n-1)/n of the true one, and the run-level spread is itself estimated from n values), so the
+    log-deviations from the point estimate are widened by sqrt(n/(n-1)) and by t(df)/z, df = nA+nB-2.
+    -> {"tokens_weighted_ratio": (pt, lo, hi), "geomean_pair_ratio": (pt, lo, hi)}"""
+    side_runs, cells, keys = run_cells(records, prompts, seeds)
+    ra0, rb0 = side_runs["A"], side_runs["B"]
+    if not keys or not ra0 or not rb0:
+        return None
+    point = _clustered_stats(side_runs, cells, [(k, 1) for k in keys], ra0, rb0)
+    by = {}
+    for k in keys:
+        by.setdefault(k[0], []).append(k)
+    rng = random.Random(rng_seed)
+    vals = ([], [])
+    for _ in range(n):
+        ra = [ra0[rng.randrange(len(ra0))] for _ in ra0]
+        rb = [rb0[rng.randrange(len(rb0))] for _ in rb0]
+        w = {}
+        for g in by.values():
+            for _ in g:
+                k = g[rng.randrange(len(g))]
+                w[k] = w.get(k, 0) + 1
+        st = _clustered_stats(side_runs, cells, list(w.items()), ra, rb)
+        if st:
+            vals[0].append(math.log(st[0])); vals[1].append(math.log(st[1]))
+    na, nb = len(ra0), len(rb0)
+    df = max(1, na + nb - 2)
+    small = math.sqrt(max(na / max(1, na - 1), nb / max(1, nb - 1)))   # n/(n-1) bias, worst side
+    widen = small * _t975(df) / 1.959964
+    out = {}
+    for name, v, pt in (("tokens_weighted_ratio", vals[0], point[0]), ("geomean_pair_ratio", vals[1], point[1])):
+        v.sort()
+        m = len(v)
+        lo, hi = v[int(0.025 * m)], v[int(0.975 * m) - 1]
+        c = math.log(pt)
+        out[name] = (pt, math.exp(c + (lo - c) * widen), math.exp(c + (hi - c) * widen))
+    return out
+
+
+def _t975(df):
+    """Two-sided 95% Student-t quantile (table; df >= 30 -> normal-ish)."""
+    tab = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262,
+           10: 2.228, 12: 2.179, 14: 2.145, 16: 2.120, 18: 2.101, 20: 2.086, 25: 2.060, 30: 2.042}
+    if df in tab:
+        return tab[df]
+    if df > 30:
+        return 1.96 + 2.4 / df
+    lower = max(k for k in tab if k < df)
+    return tab[lower]
+
+
+def flipped_runs(records):
+    """Path flips are per server: for each side and (prompt, seed) the canonical path is the most common one
+    over that side's runs (per side, so a lever that changes numerics is not counted as flips); a run is
+    'flipped' when more than half of its requests are off its side's canonical path.
+    -> {"A": [run ids], "B": [...]}"""
+    by = {}
+    for r in records:
+        if r.get("path"):
+            by.setdefault((r["side"], r["prompt"], r["seed"]), []).append(r["path"])
+    canon = {k: max(set(v), key=v.count) for k, v in by.items()}
+    off, tot, side = {}, {}, {}
+    for r in records:
+        if not r.get("path"):
+            continue
+        side[r["run"]] = r["side"]
+        tot[r["run"]] = tot.get(r["run"], 0) + 1
+        off[r["run"]] = off.get(r["run"], 0) + (r["path"] != canon[(r["side"], r["prompt"], r["seed"])])
+    out = {"A": [], "B": []}
+    for x in sorted(tot):
+        if off[x] * 2 > tot[x]:
+            out[side[x]].append(x)
+    return out
+
+
+MIN_EFFECT_PCT = 0.3        # the smallest |delta| any verdict may call a WIN or LOSS
+
+
+def min_effect_pct(pair_sd_pct, n_pairs):
+    """Verdict floor: max(0.3 %, 3 x per-pair sd / sqrt(n)). With identical token paths the per-pair sd is
+    ~0.13 % and the CI gets narrower than the run-to-run drift of a server (an A/A printed WIN +0.05 %);
+    a difference below the floor is not a result, whatever the CI says."""
+    se = 3.0 * pair_sd_pct / math.sqrt(n_pairs) if n_pairs > 0 else float("inf")
+    return max(MIN_EFFECT_PCT, se)
+
+
+def verdict(point, lo, hi, floor_pct=0.0):
     pct = lambda x: 100.0 * (x - 1.0)
     if lo > 1.0:
         v = "WIN"
     elif hi < 1.0:
         v = "LOSS"
-    else:
-        v = "NO DIFFERENCE (CI spans 0)"
+    else:   # a CI spanning 0 is not evidence of no difference: say what this run could have seen
+        res = max(pct(point) - pct(lo), pct(hi) - pct(point))
+        v = f"INCONCLUSIVE (CI spans 0; this run resolves only |delta| > ~{res:.1f}%)"
+    if v in ("WIN", "LOSS") and abs(pct(point)) < floor_pct:
+        v = f"INCONCLUSIVE (|delta| {abs(pct(point)):.2f}% < minimum effect {floor_pct:.2f}%)"
     return f"B vs A: {pct(point):+.1f}% [{pct(lo):+.1f}, {pct(hi):+.1f}] -> {v}", v.split()[0]
 
 
@@ -206,11 +353,33 @@ def summarize(records, prompts, seeds, n_boot=10000, same_path_needed=0.9):
     same = sum(p["same_path"] for p in pairs) / len(pairs)
     a_self = sum(p["a_paths"] == 1 for p in pairs) / len(pairs)   # every A run of the pair: same text
     b_self = sum(p["b_paths"] == 1 for p in pairs) / len(pairs)
-    g = bootstrap(pairs, stat_geomean, n_boot)
-    t = bootstrap(pairs, stat_tokw, n_boot)
+    cb = cluster_bootstrap(records, prompts, seeds, n_boot)
+    g, t = cb["geomean_pair_ratio"], cb["tokens_weighted_ratio"]
+    g_pairs = bootstrap(pairs, stat_geomean, n_boot)        # the old pairs-only CI, for reference
+    t_pairs = bootstrap(pairs, stat_tokw, n_boot)
+    flips = flipped_runs(records)
     primary = "geomean_pair_ratio" if same >= same_path_needed else "tokens_weighted_ratio"
     point, lo, hi = g if primary == "geomean_pair_ratio" else t
-    line, word = verdict(point, lo, hi)
+    logs = [math.log(p["ratio"]) for p in pairs]
+    pair_sd = 100 * max(0.0, sum(x * x for x in logs) / len(logs) - (sum(logs) / len(logs)) ** 2) ** 0.5
+    floor = min_effect_pct(pair_sd, len(pairs))
+    line, word = verdict(point, lo, hi, floor)
+    failed = {}                                   # run -> failed requests; a short run shifts the prompt mix
+    for r in records:
+        if r["decode"] <= 0:
+            failed[r["run"]] = failed.get(r["run"], 0) + 1
+    runs_per_side = {sd: len({x["run"] for x in records if x["side"] == sd}) for sd in "AB"}
+    if failed:
+        word = "INVALID"
+        line += f"  => INVALID: {sum(failed.values())} failed requests in runs {sorted(failed)}; rerun"
+    else:
+        why = []
+        if min(runs_per_side.values()) < MIN_RUNS_PER_SIDE:
+            why.append(f"fewer than {MIN_RUNS_PER_SIDE} runs per side")
+        if len(flips["A"]) != len(flips["B"]):
+            why.append(f"path flips differ between sides (A {len(flips['A'])}, B {len(flips['B'])})")
+        if why:
+            line += f"  -- run more rounds: {'; '.join(why)} (the run-level spread is poorly estimated)"
     per_prompt = {}
     for k in prompts:
         pp = [p for p in pairs if p["prompt"] == k]
@@ -231,7 +400,11 @@ def summarize(records, prompts, seeds, n_boot=10000, same_path_needed=0.9):
         "pairs": len(pairs), "same_path_frac": same, "a_self_consistent": a_self, "b_self_consistent": b_self,
         "geomean_pair_ratio": {"point": g[0], "ci": [g[1], g[2]]},
         "tokens_weighted_ratio": {"point": t[0], "ci": [t[1], t[2]]},
-        "primary": primary, "verdict": word, "verdict_line": line, "per_prompt": per_prompt,
+        "ci_method": "cluster bootstrap over server runs (x pairs by prompt), small-n widened",
+        "pairs_only_ci": {"geomean_pair_ratio": [g_pairs[1], g_pairs[2]], "tokens_weighted_ratio": [t_pairs[1], t_pairs[2]]},
+        "runs_per_side": runs_per_side, "failed_requests_per_run": failed,
+        "flipped_runs": flips,
+        "primary": primary, "min_effect_pct": floor, "verdict": word, "verdict_line": line, "per_prompt": per_prompt,
         "pair_log_ratio_sd_pct": 100 * (sum(math.log(p["ratio"]) ** 2 for p in pairs) / len(pairs)
                                         - (sum(math.log(p["ratio"]) for p in pairs) / len(pairs)) ** 2) ** 0.5,
     }
@@ -255,6 +428,11 @@ def print_report(s, runs, args):
         log(f"{r['index']:3d}  {r['side']:4s}  {r.get('load_s', 0):6.1f}  {r.get('tok_s', 0):11.1f}  {r.get('n', 0):8d}  {r.get('gpu', {})}")
     log(f"same token path A vs B: {100 * s['same_path_frac']:.0f}% of pairs   "
         f"(A runs self-consistent {100 * s['a_self_consistent']:.0f}%, B {100 * s['b_self_consistent']:.0f}%)")
+    if s["failed_requests_per_run"]:
+        log(f"FAILED requests per run: {s['failed_requests_per_run']}")
+    fl, nr = s["flipped_runs"], s["runs_per_side"]
+    log(f"runs flipped off the canonical token path: A {len(fl['A'])}/{nr['A']} {fl['A']}, "
+        f"B {len(fl['B'])}/{nr['B']} {fl['B']}   (a flip moves every request of that server)")
     if s["same_path_frac"] < 0.9:
         log("NOTE: A and B mostly sampled DIFFERENT token paths for the same (prompt, seed): pairs are not the same")
         log("      tokens, so the verdict uses the tokens-weighted throughput ratio (path luck averages over pairs).")
@@ -268,11 +446,71 @@ def print_report(s, runs, args):
         f"{'   <- primary' if s['primary'] == 'geomean_pair_ratio' else ''}")
     log(f"tokens-weighted ratio  {100 * (t['point'] - 1):+.2f}% [{100 * (t['ci'][0] - 1):+.2f}, {100 * (t['ci'][1] - 1):+.2f}]"
         f"{'   <- primary' if s['primary'] == 'tokens_weighted_ratio' else ''}")
+    pc = s["pairs_only_ci"]["tokens_weighted_ratio"]
+    log(f"(CIs: cluster bootstrap over server runs; the old pairs-only tokens-weighted CI would be "
+        f"[{100 * (pc[0] - 1):+.2f}, {100 * (pc[1] - 1):+.2f}])")
     log(f"per-pair log-ratio sd  {s['pair_log_ratio_sd_pct']:.2f}%")
     log(s["verdict_line"])
 
 
 # ---------------------------------------------------------------- main
+def lock_holder_ancestor(path):
+    """Is the lock on `path` held by one of our ancestors (a `flock FILE cmd` wrapper)?
+    -> (pid, True)  an ancestor has the file open AND /proc/locks shows an active (not waiting) FLOCK on
+                    the file's inode owned by that same pid: proven, run under it;
+       (pid, False) an ancestor has the file open but is not the proven holder (in doubt: refuse);
+       (None, False) no ancestor has it open.
+    Matches the inode only: on btrfs /proc/locks shows the superblock device, not st_dev (aidator: 00:1e vs
+    0:35), which hung an A/A for 17 min (iter28). inode + the ancestor's pid + the open fd together pin it."""
+    try:
+        want = os.path.realpath(path)
+        ino = os.stat(path).st_ino
+        holders = set()
+        for line in open("/proc/locks"):
+            f = line.split()   # "N: FLOCK  ADVISORY  WRITE <pid> <maj:min:ino> 0 EOF"; waiters have "->" at f[1]
+            if len(f) >= 6 and f[1] == "FLOCK" and f[4].isdigit() and f[5].rsplit(":", 1)[-1] == str(ino):
+                holders.add(int(f[4]))
+        opener = None
+        pid = os.getppid()
+        while pid > 1:
+            try:
+                for fd in os.listdir(f"/proc/{pid}/fd"):
+                    try:
+                        if os.readlink(f"/proc/{pid}/fd/{fd}") == want:
+                            if pid in holders:
+                                return pid, True
+                            opener = opener or pid
+                            break
+                    except OSError:
+                        pass
+            except OSError:
+                pass
+            pid = int(open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[1])
+        return opener, False
+    except Exception:
+        return None, False
+
+
+_first_server = []
+
+
+def first_server_guard(seconds):
+    """Once this process holds (or runs under) the GPU lock, the first server must be loaded and answering
+    /v1/models within `seconds`; else exit with an error instead of sitting on the lock and blocking the queue."""
+    import threading
+
+    def fire():
+        if not _first_server:
+            print(f"ERROR: no server loaded within {seconds:.0f}s of taking the GPU lock; exiting so the "
+                  f"lock queue moves on", file=sys.stderr, flush=True)
+            kill_all()
+            os._exit(3)
+    t = threading.Timer(seconds, fire)
+    t.daemon = True
+    t.start()
+    return t
+
+
 def parse_env(items):
     env = {}
     for it in items or []:
@@ -308,7 +546,10 @@ def main(argv=None):
     ap.add_argument("--start-timeout", type=float, default=300.0, help="hard cap per server load, seconds")
     ap.add_argument("--pack", default=bench.PACKS["pickle"], help="model pack under ~/Work/basalt-test/ckpt")
     ap.add_argument("--bootstrap", type=int, default=10000)
-    ap.add_argument("--no-lock", action="store_true", help="do not take the GPU lock")
+    ap.add_argument("--no-lock", action="store_true", help="do not take the GPU lock (use when a parent `flock ~/.pickle-gpu.lock` holds it; "
+                    "detected automatically too)")
+    ap.add_argument("--first-server-timeout", type=float, default=120.0,
+                    help="exit with an error if no server was started this long after taking the lock (default 120)")
     ap.add_argument("--lock-file", default=os.path.expanduser("~/.pickle-gpu.lock"))
     ap.add_argument("--allow-live", action="store_true", help="run even while the live server answers on :8090")
     ap.add_argument("--no-gpu-tools", action="store_true", help="skip lact/nvidia-smi (tests)")
@@ -346,8 +587,19 @@ def main(argv=None):
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            log(f"waiting for the GPU lock {args.lock_file} ...")
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            holder, proven = lock_holder_ancestor(args.lock_file)
+            if holder and proven:
+                log(f"the GPU lock {args.lock_file} is held by my parent process {holder} (flock wrapper): "
+                    f"running under that lock (pass --no-lock to say so explicitly)")
+                os.close(lock_fd); lock_fd = None
+            elif holder:
+                raise SystemExit(f"ancestor {holder} has {args.lock_file} open but is not the proven lock holder; "
+                                 f"refusing to run unlocked or to wait on myself. If your wrapper holds the lock, "
+                                 f"pass --no-lock; else start without the wrapper.")
+            else:
+                log(f"waiting for the GPU lock {args.lock_file} ...")
+                fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    first_server_guard(args.first_server_timeout)
 
     bench.PORT = args.port               # bench.post() reads the module global at call time
     stem = args.pack
@@ -360,6 +612,7 @@ def main(argv=None):
     order = run_order(args.rounds)
     plan = [(s, k) for s in args.seed_list for k in args.prompts]
     meta = {"tag": args.tag, "a": os.path.abspath(args.a), "b": os.path.abspath(args.b), "env_a": env_a, "env_b": env_b,
+            "warmup_seed_fixed": {sd: bench.warmup_seed_fixed(bench.server_env(e)) for sd, e in (("A", env_a), ("B", env_b))},
             "rounds": args.rounds, "order": order, "prompts": args.prompts, "seeds": args.seed_list,
             "max_tokens": args.max_tokens or None, "temperature": bench.REAL_TEMP, "top_p": bench.REAL_TOP_P,
             "warmup": args.warmup, "server_cmd_a": cmd_fn(args.a, args.port), "started": time.strftime("%Y-%m-%d %H:%M:%S")}

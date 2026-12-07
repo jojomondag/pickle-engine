@@ -8,7 +8,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <vector>
 #include <stdexcept>
 
 namespace qwengine::model {
@@ -221,6 +224,9 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
     io.pass      = T == 1 ? Pass::Decode : Pass::Verify;
     fwd.embed(io, s);
     for (int32_t l = 0; l < dims::kLayers; ++l) fwd.layer(l, io, s);
+    // The DFlash context projection reads only this step's taps: it overlaps the final mixer,
+    // lm_head and accept on the background stream; only the ring write waits for the accept.
+    const bool ctx_async = dflash_ && fwd.dflash_context_project_async(T, s);
     fwd.final_mixer(rt_.weights().mixer(), ws.X, T, ws.mix, s);
     static const bool kScreenLmHead = []() {
         const char* env = std::getenv("WEZGINE_SCREEN_LM_HEAD");
@@ -315,7 +321,13 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
         k::ple_fold(st.ple_conv_state(), ws.c_record, &out_dev_->licensed_count, T, bg ? bg : s);
     }
     if (dflash_) {
-        fwd.dflash_context_materialize(T, &in_dev_->positions[0], &out_dev_->licensed_count, 0, s);
+        if (ctx_async) {
+            fwd.dflash_context_join(s);
+            fwd.dflash_context_write(T, &in_dev_->positions[0], &out_dev_->licensed_count, 0, s);
+        } else {
+            fwd.dflash_context_materialize(T, &in_dev_->positions[0], &out_dev_->licensed_count,
+                                           0, s);
+        }
         if (draft) {
             fwd.dflash_draft_block(&out_dev_->anchor, &in_dev_->positions[0],
                                    &out_dev_->licensed_count, &in_dev_->seq, config_dev_,
@@ -342,6 +354,21 @@ StepResult StepRunner::finish(double seconds, bool draft) {
     if (draft) {
         std::memcpy(r.mtp_drafts, out_host_->mtp_drafts, sizeof(int32_t) * std::size_t(max_d));
         if (dflash_) std::memcpy(r.mtp_conf, out_host_->mtp_conf, sizeof(float) * std::size_t(max_d));
+        // PICKLE_DRAFT_DUMP=<path>: append each round's drafts and confidence bits (parity checks
+        // of draft-path changes: identical files = bit-identical drafter output).
+        static std::FILE* dump = [] {
+            const char* p = std::getenv("PICKLE_DRAFT_DUMP");
+            return (p && *p) ? std::fopen(p, "a") : nullptr;
+        }();
+        if (dump) {
+            for (int32_t i = 0; i < max_d; ++i) {
+                std::uint32_t bits = 0;
+                if (dflash_) std::memcpy(&bits, &r.mtp_conf[i], sizeof(bits));
+                std::fprintf(dump, "%d:%08x ", r.mtp_drafts[i], bits);
+            }
+            std::fprintf(dump, "| %d\n", r.count);
+            std::fflush(dump);
+        }
     }
     if (logit_diagnostics_) {
         std::memcpy(r.target_gap, out_host_->target_gap, sizeof(float) * std::size_t(r.count));
@@ -371,6 +398,18 @@ StepResult StepRunner::first_token(int32_t length) {
     const float* x_last = ws.X + std::size_t(rows - 1) * dims::kStreamHidden;
     fwd.final_mixer(rt_.weights().mixer(), x_last, 1, ws.mix, s);
     fwd.lm_head(ws.mix, 1, ws.logits, s);
+    static const bool hash_logits = [] {
+        const char* e = std::getenv("PICKLE_PREFILL_TIMING");
+        return e != nullptr && e[0] == '2';
+    }();
+    if (hash_logits) {
+        std::vector<uint32_t> row(std::size_t(dims::kVocab));
+        CUDA_CHECK(cudaMemcpyAsync(row.data(), ws.logits, row.size() * 4, cudaMemcpyDeviceToHost, s));
+        CUDA_CHECK(cudaStreamSynchronize(s));
+        uint64_t h = 1469598103934665603ULL;
+        for (uint32_t v : row) { h ^= v; h *= 1099511628211ULL; }
+        first_logits_hash_ = h;
+    }
     if (logit_diagnostics_) step_logit_gaps(ws.logits, 1, out_dev_, s);
     k::sample(ws.logits, 1, dims::kVocab, config_dev_, in_dev_->positions, k::kSamplePurposePrefill,
               out_dev_->licensed, ws.sample_ws, ws.sample_ws_bytes, s);
@@ -380,9 +419,17 @@ StepResult StepRunner::first_token(int32_t length) {
     const bool draft        = draft_mtp || draft_dflash;
     if (draft_dflash) {
         rt_.sync_dflash_supplement(s);
+        // PICKLE_FIRST_CONF=1: also write this block's draft confidences. Without it the first
+        // verify round of a request decides its width from the previous request's last
+        // confidences (state leaking between requests and sessions; sup-fast-path).
+        static const bool kFirstConf = [] {
+            const char* v = std::getenv("PICKLE_FIRST_CONF");
+            return v != nullptr && std::atoi(v) != 0;
+        }();
         fwd.dflash_draft_block(&out_dev_->anchor, &in_dev_->length, nullptr, &in_dev_->seq,
                                config_dev_, out_dev_->mtp_drafts, dists_->next,
-                               rt_.options().dflash_use_draft_head, s);
+                               rt_.options().dflash_use_draft_head, s,
+                               kFirstConf ? out_dev_->mtp_conf : nullptr);
     } else if (draft_mtp) {
         CUDA_CHECK(cudaMemcpyAsync(x_ar_, x_last, sizeof(float) * dims::kStreamHidden,
                                    cudaMemcpyDeviceToDevice, s));
