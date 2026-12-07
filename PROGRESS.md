@@ -3112,3 +3112,11 @@ and releases them when their sections say ready; it should not start duplicate w
 (07:03, supervising session: the user corrected the decision, see "Correction by the user" at the end of
 RALPH.md: the exactness errors must be fixed WITHOUT giving up speed. Exact-but-slower stays behind its switch;
 the default flips only when exact and not slower than tonight's main. Both exactness workers have been told.)
+
+(07:08, supervising session: USER ORDER: stop starting new work; make sure everything from the night that
+showed a gain is merged into main and live. Done so far: .ralph/stop is set (the loop ends after iteration 33; do
+not start iteration 34). Verified: the release worktree's engine sources equal origin/main, so every merged engine
+win is already in the live server (started 06:29:46, PICKLE_KV_PERSIST=1). An integration worker (worktree
+pickle-engine-integ, branch integ-morning) is merging the remaining finished branches (sup-agent-workload has a
+conflict in engine.cpp), verified on aidator with the exact gate before pushing. Still running by the user's
+earlier order: the two exactness workers (sup-exact-greedy, sup-exact-sampling), on aidator.)
