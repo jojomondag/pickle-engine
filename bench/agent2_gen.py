@@ -32,6 +32,42 @@ SUBTASKS = [
 ]
 
 
+# New topics: each brings words the conversation has not seen yet, so the model has to write new text (real
+# sessions drift across tools and subsystems; a single narrow topic makes the model copy itself).
+DOMAINS = [
+    "Write a small Python script tools/plot_rounds.py that reads a round-trace JSON and draws tokens per round as a histogram with matplotlib (save a PNG, no GUI). Then run it on the latest trace.",
+    "Add a systemd user timer that runs the nightly bench at 02:30 and mails the summary line; show me the unit files before enabling anything.",
+    "The CI log says 'nvcc fatal: Unsupported gpu architecture compute_120a'. Find where the CUDA architectures are set in CMake and propose the fix.",
+    "Write a bash function for ~/.bashrc that tails the newest results/*.log and highlights WIN/LOSS lines in colour.",
+    "Explain in three sentences, as an echo at the end of a command, what the conversation cache does, after reading its source.",
+    "Draft a short section for docs/RESOURCES.md describing how to reach the second GPU box and which directories belong to which worker.",
+    "Check disk usage on both machines and delete nothing; list the five biggest directories under ~/scratch and ~/Work with sizes.",
+    "Measure how long a cold model load takes on gpu2 (three loads), and print min/median/max seconds.",
+    "Convert the last three ab results into one CSV (tag, primary, ci_lo, ci_hi, verdict) with jq, then print it as an aligned table with column -t.",
+    "Find every place an environment variable starting with PICKLE_ is read in src/ and write the list (name, file, default) to docs/ENV.md.",
+    "The tokenizer test is flaky. Write a loop that runs ctest -R tokenizer twenty times and counts failures.",
+    "Set up a Python venv in ~/venvs/plots with numpy and matplotlib, pinned versions, and record the pip freeze in requirements-plots.txt.",
+    "Look at the git history of src/engine/speculation.cpp for the last two weeks and summarise which levers were added or removed.",
+    "Write a watchdog script that restarts a test server on port 8097 if /v1/models stops answering for 30 seconds; do not start it yet.",
+    "Use awk to compute the median and p90 of the 'total=' times in the newest server log, per 100 requests.",
+    "Compare the compile flags of the release and debug presets in CMakePresets.json and say which ones matter for kernel speed.",
+    "Write a markdown checklist for releasing a new engine build (build, ctest, bench, A/B, desktop confirm, tag, deploy).",
+    "Grep the kernels for every __launch_bounds__ and list them with the kernel name and the block size.",
+    "Check whether the GPU clocks on gpu2 throttle during a long run: sample nvidia-smi every 5 s for one minute in the background and summarise.",
+    "Write a one-off Python check that the frozen prompt files in ~/scratch are valid JSON lines and count messages per file.",
+    "Create a git worktree for a new branch {lever}-v2 next to the repo, build it, and print the binary size difference.",
+    "Find the slowest test in the ctest suite and show its runtime and what it covers.",
+    "Prepare a tmux layout script: one pane tailing the bench log, one running nvidia-smi dmon, one free shell.",
+    "Write a regex that matches every 'done prompt=' line of the server log and extracts prompt, completion, decode tok/s and spec counts; test it with grep -oE.",
+    "Look for TODO and FIXME comments in src/ and group them by directory with counts.",
+    "Summarise in an echo what changed between the last two bench JSON files, metric by metric, with arrows for up/down.",
+    "Write a tiny HTTP client in Python (urllib only) that sends one chat request with a tool schema and prints the tool call it gets back.",
+    "Check the size of every checkpoint under ~/Work/basalt-test/ckpt and whether any file is duplicated (same size and md5).",
+    "Rebase {branch} on origin/main, resolve conflicts if any, and re-run the unit tests.",
+    "Write a short shell script bench/quick.sh that builds, runs ctest and one bench pass, and exits non-zero on any failure.",
+]
+
+
 class Sim:
     def __init__(self, rng, W):
         self.rng, self.W = rng, W
@@ -378,6 +414,9 @@ def main():
     ap.add_argument("--depth", type=int, default=175000)
     ap.add_argument("--out", required=True)
     ap.add_argument("--max-seconds", type=float, default=1100)
+    ap.add_argument("--nudge-min", type=int, default=8)
+    ap.add_argument("--nudge-max", type=int, default=20)
+    ap.add_argument("--domain-share", type=float, default=0.7, help="share of user nudges that open a new topic")
     a = ap.parse_args()
     rng = random.Random(a.seed * 104729)
     W = A.World(rng)
@@ -385,7 +424,8 @@ def main():
     task = A.TASKS[a.seed % len(A.TASKS)].format(lever=W.lever, branch=W.branch, host=A.HOST, rdir=W.rdir)
     msgs = [{"role": "system", "content": A.SYSTEM}, {"role": "user", "content": task}]
     meta = []     # per assistant message: prompt tokens at that point
-    t0, prompt, i, nudge = time.time(), 0, 0, rng.randint(15, 40)
+    t0, prompt, i, nudge = time.time(), 0, 0, rng.randint(a.nudge_min, a.nudge_max)
+    domains = rng.sample(DOMAINS, len(DOMAINS))
     while prompt < a.depth and time.time() - t0 < a.max_seconds:
         body = {"model": "qwen4-35b-a3b", "messages": msgs, "tools": A.TOOLS, "max_tokens": 1024, "seed": a.seed * 100000 + i,
                 "temperature": 0.7, "top_p": 0.8, "top_k": 20, "enable_thinking": False, "reasoning_effort": "none"}
@@ -412,9 +452,12 @@ def main():
             W.lever = rng.choice(A.LEVERS)
             W.branch = f"w{W.w}-{W.lever}"
             W.new_tag()
-            msgs.append({"role": "user", "content": rng.choice(SUBTASKS).format(
-                lever=W.lever, host=A.HOST, rdir=W.rdir, branch=W.branch)})
-            nudge = rng.randint(15, 45)
+            if not domains:
+                domains = rng.sample(DOMAINS, len(DOMAINS))
+            pool = domains if rng.random() < a.domain_share else SUBTASKS
+            text = (pool.pop() if pool is domains else rng.choice(SUBTASKS))
+            msgs.append({"role": "user", "content": text.format(lever=W.lever, host=A.HOST, rdir=W.rdir, branch=W.branch)})
+            nudge = rng.randint(a.nudge_min, a.nudge_max)
         if i % 25 == 0:
             print(f"turn {i} prompt {prompt} elapsed {time.time() - t0:.0f}s", flush=True)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
