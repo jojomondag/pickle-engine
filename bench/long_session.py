@@ -13,7 +13,7 @@ prefix, TTFT (client, first streamed delta), decode tok/s ((completion-1) / (end
 usage: bench/long_session.py <qwengine-serve> <tag> [--max-depth 124000] [--max-tokens 4096]
 Engine switches come from the environment (PICKLE_*, WEZGINE_*), like bench/pickle-bench.
 """
-import argparse, hashlib, json, os, statistics, subprocess, sys, time, urllib.request
+import argparse, json, os, statistics, subprocess, sys, time, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("PICKLE_AGENT_CTX", "131072")
@@ -203,8 +203,7 @@ def turn(messages, seed, max_tokens, timeout=300):
            "prompt_ms": round(tm.get("prompt_ms", 0.0), 2), "ttft_ms": round(((first or t1) - t0) * 1000, 2),
            "tokens": ct, "decode": round((ct - 1) / (t1 - first), 1) if first and ct > 1 else 0.0,
            "server_decode": round((ct - 1) / (tm["predicted_ms"] / 1000), 1) if tm.get("predicted_ms") and ct > 1 else 0.0,
-           "draft_n": tm.get("draft_n", 0), "draft_acc": tm.get("draft_n_accepted", 0),
-           "text_sha": hashlib.sha1(text.encode()).hexdigest()[:12]}
+           "draft_n": tm.get("draft_n", 0), "draft_acc": tm.get("draft_n_accepted", 0)}
     return rec, text
 
 
