@@ -338,8 +338,14 @@ void ModelRuntime::prefill(std::span<const int32_t> tokens, const PrefillHooks* 
     while (done < tokens.size()) {
         int32_t T =
             int32_t(std::min<std::size_t>(std::size_t(options_.prefill_chunk), tokens.size() - done));
-        // Snapshot hooks see exact 4096-token boundaries even with nondivisor chunk sizes.
-        if (hooks && hooks->after_chunk) T = std::min(T, 4096 - position_ % 4096);
+        // Snapshot hooks see exact chunk_boundary positions even with nondivisor chunk sizes.
+        // (Cutting only where the hook needs it: every extra cut costs a whole chunk pass,
+        // ~17-20 ms of fixed cost at any depth, and can push a 2048+ token warm delta into two
+        // exact-path chunks.)
+        if (hooks && hooks->after_chunk && hooks->chunk_boundary > 0) {
+            const int32_t b = hooks->chunk_boundary;
+            T = std::min(T, b - position_ % b);
+        }
         const bool last     = done + std::size_t(T) == tokens.size();
         const bool has_next = !last || next_token.has_value();
         const int32_t next  = last ? next_token.value_or(0) : tokens[done + std::size_t(T)];

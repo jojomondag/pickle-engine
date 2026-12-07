@@ -608,6 +608,14 @@ void Engine::Impl::process(RequestState& rq) {
         // Prefill.
         const auto t_prefill = Clock::now();
         model::PrefillHooks hooks;
+        // Cut chunks only at snapshot boundaries (PICKLE_PREFILL_CUT=<n> overrides, e.g. 4096 =
+        // the old cut grid, for A/B runs).
+        static const std::int32_t prefill_cut = [] {
+            const char* e = std::getenv("PICKLE_PREFILL_CUT");
+            return (e != nullptr && e[0] != '\0') ? std::int32_t(std::atoi(e))
+                                                   : engine::kSnapshotInterval;
+        }();
+        hooks.chunk_boundary = prefill_cut;
         hooks.after_chunk = [&](std::int32_t position) {
             if (position < n && position % engine::kSnapshotInterval == 0) {
                 sessions_->take(*rt_);
