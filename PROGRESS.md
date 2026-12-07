@@ -2912,3 +2912,8 @@ NEXT (ordered):
    QWENGINE_BUILD_TESTS=ON.
 6. The supervising session's sup-sampling-exact (selection bias of the sampled width choice) and real_agent2 workload:
    merge their verdicts when they land; judge draft levers on real_agent2 + the real-turn replay only.
+
+(06:27, supervising session: my worker on sup-lookup-key (started 06:07) overlapped with iter32 W4, which
+has closed the lookup-key question (+1.1-2.2 % time-adjusted). Redirected it to iter32's NEXT item 2, mid-block
+copies (splice a lookup continuation where a key first matches inside the block; offline score with
+tools/lookup_key_oracle.py first, build only at >= +3 % time-adjusted). The loop need not take item 2. Deadline 07:30.)
