@@ -1,0 +1,230 @@
+{
+ "env": {
+  "PICKLE_SPEC_K": "7",
+  "PICKLE_SPEC_STATS": "2"
+ },
+ "requests": [
+  [
+   "real_chat",
+   1000000
+  ],
+  [
+   "real_chat",
+   1000000
+  ],
+  [
+   "real_code",
+   1
+  ]
+ ],
+ "servers": [
+  [
+   {
+    "path": "1f675a8aa0748b49",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 4413,
+    "draft_acc": 868,
+    "decode": 542.0065334629198
+   },
+   {
+    "path": "88f81ffec8b1f1c1",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3845,
+    "draft_acc": 948,
+    "decode": 618.1347398991973
+   },
+   {
+    "path": "6ddc242461d77f65",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3633,
+    "draft_acc": 979,
+    "decode": 642.7478423299974
+   }
+  ],
+  [
+   {
+    "path": "1f675a8aa0748b49",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 4413,
+    "draft_acc": 868,
+    "decode": 541.9694832246868
+   },
+   {
+    "path": "88f81ffec8b1f1c1",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3845,
+    "draft_acc": 948,
+    "decode": 618.0987041014209
+   },
+   {
+    "path": "6ddc242461d77f65",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3633,
+    "draft_acc": 979,
+    "decode": 642.2180796834131
+   }
+  ],
+  [
+   {
+    "path": "1f675a8aa0748b49",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 4413,
+    "draft_acc": 868,
+    "decode": 541.1492298691958
+   },
+   {
+    "path": "88f81ffec8b1f1c1",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3845,
+    "draft_acc": 948,
+    "decode": 617.4647851028163
+   },
+   {
+    "path": "6ddc242461d77f65",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3633,
+    "draft_acc": 979,
+    "decode": 642.0098018062322
+   }
+  ],
+  [
+   {
+    "path": "1f675a8aa0748b49",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 4413,
+    "draft_acc": 868,
+    "decode": 541.8953512364818
+   },
+   {
+    "path": "88f81ffec8b1f1c1",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3845,
+    "draft_acc": 948,
+    "decode": 618.041893966434
+   },
+   {
+    "path": "6ddc242461d77f65",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3633,
+    "draft_acc": 979,
+    "decode": 642.248191472909
+   }
+  ],
+  [
+   {
+    "path": "ce1a1550d5297f77",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3726,
+    "draft_acc": 964,
+    "decode": 632.6082332843729
+   },
+   {
+    "path": "45084d00fd2cd3db",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 4547,
+    "draft_acc": 848,
+    "decode": 523.9827075402281
+   },
+   {
+    "path": "8b16621373e138a1",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3608,
+    "draft_acc": 981,
+    "decode": 643.5107650765574
+   }
+  ],
+  [
+   {
+    "path": "ce1a1550d5297f77",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3726,
+    "draft_acc": 964,
+    "decode": 635.2141195745102
+   },
+   {
+    "path": "45084d00fd2cd3db",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 4547,
+    "draft_acc": 848,
+    "decode": 524.0858738186781
+   },
+   {
+    "path": "8b16621373e138a1",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3608,
+    "draft_acc": 981,
+    "decode": 643.5735398797334
+   }
+  ],
+  [
+   {
+    "path": "ce1a1550d5297f77",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3726,
+    "draft_acc": 964,
+    "decode": 635.1686214101005
+   },
+   {
+    "path": "45084d00fd2cd3db",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 4547,
+    "draft_acc": 848,
+    "decode": 524.1293451031751
+   },
+   {
+    "path": "8b16621373e138a1",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3608,
+    "draft_acc": 981,
+    "decode": 643.8020829770742
+   }
+  ],
+  [
+   {
+    "path": "1f675a8aa0748b49",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 4413,
+    "draft_acc": 868,
+    "decode": 541.9571031266873
+   },
+   {
+    "path": "88f81ffec8b1f1c1",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3845,
+    "draft_acc": 948,
+    "decode": 618.1712661335297
+   },
+   {
+    "path": "6ddc242461d77f65",
+    "tokens": 1500,
+    "reasoning": 1500,
+    "draft_n": 3633,
+    "draft_acc": 979,
+    "decode": 642.1861996896348
+   }
+  ]
+ ]
+}

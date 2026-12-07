@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -228,6 +229,16 @@ void GenerationService::warmup() {
     turn.content.push_back(ContentPart{.text = "hi", .type_raw = "text"});
     request.messages.push_back(std::move(turn));
     request.max_tokens = 4;
+    // PICKLE_DET_WARMUP=1: give the startup warmup a fixed seed. Without one it samples with a
+    // random seed, so its drafts, accepted counts and number of passes differ from server to
+    // server, and that difference outlives it: the DFlash draft RNG is keyed by the runtime's
+    // pass counter (one more warmup pass shifts every later request's draft samples), the
+    // speculation controller learns from it, and the first request's first round reads its last
+    // draft confidences. A fresh server then samples a different token path for every request
+    // ("flipped" servers, sup-fast-path). With the switch every fresh server starts identical.
+    if (const char* v = std::getenv("PICKLE_DET_WARMUP"); v != nullptr && std::atoi(v) != 0) {
+        request.sampling.seed = 0x5EEDu;
+    }
     PreparedRequest prepared = prepare_impl(request, GenerationConsumerMode::Aggregate, {}, {},
                                             DeadlinePolicy::UnboundedStartup);
     run(prepared, nullptr);

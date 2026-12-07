@@ -141,6 +141,9 @@ public:
 
     // Next nonzero step sequence number (used by draft RNG).
     uint32_t next_seq();
+    // Restart the step sequence numbers (PICKLE_LOCAL_DRAFT_RNG: per request, so a request's draft
+    // samples do not depend on how many passes earlier requests took).
+    void reset_seq() noexcept { seq_ = 0; }
 
     // Advance position/history after tokens were committed by a decode/verify step.
     void commit(std::span<const int32_t> tokens);
