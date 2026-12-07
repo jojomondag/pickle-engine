@@ -96,8 +96,13 @@ tools/pickle-gate compare REF.bin CAND.bin     # offline, no GPU
 
 - **Text set** (`tests/gate/spec.txt`, `tests/gate/corpus/`; synthetic or public text only):
   chat (3 turns), code (stdlib `textwrap.py`), SVG answer, prose, license prose, tool calls with
-  JSON results, and the last 512 positions of a ~100K-token sample (stdlib sources) = **7370
-  teacher-forced positions**. Changing the set invalidates the reference (rows are checked).
+  JSON results, and the last 512 positions of a ~100K-token sample (stdlib sources) = 7370
+  teacher-forced PREFILL positions (chunked prefill with per-row logits), plus 640 DECODE
+  positions (the last 256 of chat and code and the last 128 at ~94K depth, fed one token at a
+  time through `StepRunner::step`, T = 1, CUDA graphs, full LM head, no MTP drafting) = **8010
+  rows**. Decode vs prefill on the same positions agree on argmax 0.965 / 0.992 / 1.000 (chat /
+  code / 100K), PPL 6.15 vs 6.11, 1.235 vs 1.234, 1.48 vs 1.47 (a sanity check that the decode
+  rows are the real distribution). Changing the set invalidates the reference (rows are checked).
 - **Distribution:** per position the reference stores the top-32 ids+logits, the full-vocab
   log-sum-exp and the real next token's logit (404 B/row); the candidate run gathers its own
   logits at the reference's top-32 ids. Reported per item and overall: bit-identical rows, mean /
@@ -109,41 +114,49 @@ tools/pickle-gate compare REF.bin CAND.bin     # offline, no GPU
   `PICKLE_DET_WARMUP=1`): EOS state, token count and text hash per prompt.
 - **Frozen reference:** one per machine (the identity includes `Phw`), listed in
   `tests/gate/REFERENCE.json` (host → file, sha256, identity, git, chunk); the files are
-  `results/gate/ref-<identity>.bin` (2.98 MB, in git) + `.term.json`. `check` refuses a reference
+  `results/gate/ref-<identity>.bin` (3.24 MB, in git) + `.term.json`. `check` refuses a reference
   whose sha256 differs. Regenerate only when a candidate is promoted: `tools/pickle-gate ref` on
   the promoted build, commit the new file + `REFERENCE.json`.
-- **Cost:** one `check` = one profile launch (dump 12 s, ~19 s wall) + one server launch (~10 s)
-  = **~30 s wall** on the 5090; the full 8-run demonstration below took 244 s.
+- **Cost:** one `check` = one profile launch (dump 18 s, ~23 s wall) + one server launch (~8 s)
+  = **~31 s wall** on the 5090; the full 8-run demonstration below took 275 s.
 
-### 6.1 Measured noise floor and thresholds (desktop RTX 5090, 2026-12-07, ref `81a35bc9ba117081`)
+### 6.1 Measured noise floor and thresholds (desktop RTX 5090, 2026-12-07, ref `33bb8a86c27a507f`)
 
 | Run vs reference | bit-identical rows | argmax | top-5 | mean KL | max KL | PPL ratio | termination (16) | verdict |
 |---|---|---|---|---|---|---|---|---|
-| main vs main (2nd process, 2nd server) | 7370/7370 | 1.0000 | 1.0000 | 0 | 0 | 1.00000 | 16/16 same text | PASS exact |
-| main vs main (3rd) | 7370/7370 | 1.0000 | 1.0000 | 0 | 0 | 1.00000 | 16/16 same text | PASS exact |
-| chunk shift `--chunk 2048` | 6858 (long100k 0/512) | 0.9982 | 0.9946 | 6.5e-4 | 0.35 | 1.00000 | 16/16 same text | PASS numeric |
-| chunk shift `--chunk 3000` | 6858 (long100k 0/512) | 0.9984 | 0.9941 | 6.6e-4 | 0.47 | 1.00018 | 16/16 same text | PASS numeric |
-| `PICKLE_MOE_BF16=1` | 6858 (long100k 0/512) | 0.9985 | 0.9948 | 6.1e-4 | 0.16 | 1.00009 | 16/16 same text | PASS numeric |
-| `PICKLE_SMALL_PREFILL=1` | 0 | 0.9574 | 0.9101 | 3.7e-2 | 9.75 | 0.98599 | EOS 16/16 same, text 3/16 same | **FAIL** |
-| wrong checkpoint (Stock instead of OpenUncensored) | 0 | 0.9156 | 0.8287 | 1.2e-1 | 11.26 | 1.00628 | EOS 16/16 same, text 4/16 same | **FAIL** |
+| main vs main (2nd process, 2nd server) | 8010/8010 | 1.0000 | 1.0000 | 0 | 0 | 1.00000 | 16/16 same text | PASS exact |
+| main vs main (3rd) | 8010/8010 | 1.0000 | 1.0000 | 0 | 0 | 1.00000 | 16/16 same text | PASS exact |
+| chunk shift `--chunk 2048` | 7370 (long100k 0/512, long_dec 0/128) | 0.9984 | 0.9937 | 6.9e-4 | 0.35 | 0.99976 | 16/16 same text | PASS numeric |
+| chunk shift `--chunk 3000` | 7370 (long100k 0/512, long_dec 0/128) | 0.9985 | 0.9933 | 6.9e-4 | 0.47 | 0.99998 | 16/16 same text | PASS numeric |
+| `PICKLE_MOE_BF16=1` | 7370 (long100k 0/512, long_dec 0/128) | 0.9985 | 0.9942 | 6.4e-4 | 0.16 | 1.00012 | 16/16 same text | PASS numeric |
+| `PICKLE_SMALL_PREFILL=1` | 0 | 0.9593 | 0.9122 | 3.5e-2 | 9.75 | 0.98644 | EOS 16/16 same, text 3/16 same | **FAIL** |
+| wrong checkpoint (Stock instead of OpenUncensored) | 0 | 0.9177 | 0.8300 | 1.2e-1 | 11.26 | 1.00534 | EOS 16/16 same, text 4/16 same | **FAIL** |
 
-**aidator replication** (ref `4883ace9c28e1599`, same day): main vs main bit-identical 7370/7370;
-`--chunk 2048` argmax 0.9982, mean KL 6.515e-4 (the same numbers as the desktop); SMALL_PREFILL
-argmax 0.9573 FAIL; wrong checkpoint argmax 0.9157 FAIL. **Cross-machine** (desktop ref vs aidator
-ref): bit-identical except the license item (1076 rows, from row 0: logit diffs ~0.1, mean KL
+Per item (`results/gate/gate-<tag>.json`): SMALL_PREFILL is worst on toolcall (argmax 0.8835,
+mean KL 0.168), chat 0.9262, prose 0.9161, chat_dec 0.9609, while its PPL is *lower* than the
+reference (toolcall 102.0 vs 112.2, all 3.879 vs 3.932): not a quality loss, but a much larger
+change than reduction-order noise (~50x the chunk-shift mean KL) — larger than "launch choices"
+should produce, worth a look. The wrong checkpoint is worst on toolcall 0.8293, prose 0.8307,
+chat 0.8524, chat_dec 0.8750.
+
+**aidator replication** (first text set without the decode rows, ref `4883ace9c28e1599`): main vs
+main bit-identical 7370/7370; `--chunk 2048` argmax 0.9982, mean KL 6.515e-4 (the same numbers as
+the desktop); SMALL_PREFILL argmax 0.9573 FAIL; wrong checkpoint argmax 0.9157 FAIL. **Cross-machine**
+(desktop ref vs aidator ref, same text set): bit-identical except the license item (1076 rows, from row 0: logit diffs ~0.1, mean KL
 8.5e-5, argmax 0.9991) — one prefill size (T = 1077) takes a different kernel path on the two
 cards; references are therefore per machine, and that path is worth a look.
 
 The engine is deterministic run-to-run (two processes, two servers: bit-identical). A
-chunk-boundary shift only moves the long item (the short items fit one chunk either way):
-long100k argmax 0.9746-0.9766, mean KL 9.4e-3-9.5e-3. Thresholds:
+chunk-boundary shift only moves the long items (the short items fit one chunk either way):
+long100k argmax 0.9746-0.9766, mean KL 9.4e-3-9.5e-3; long_dec argmax 1.0, mean KL 4.7e-3-5.4e-3.
+Thresholds:
 
 | Gate | Exact lever (`--exact`) | Numeric lever (default) | Env knob |
 |---|---|---|---|
-| rows | all 7370 bit-identical | — | — |
+| rows | all 8010 bit-identical | — | — |
 | argmax agreement, overall | (implied) | `>= 0.99` (floor 0.998) | `PICKLE_GATE_ARGMAX_MIN` |
 | top-5 overlap | (implied) | `>= 0.98` (floor 0.994) | `PICKLE_GATE_TOP5_MIN` |
-| mean KL(ref ‖ cand) | (implied) | `<= 0.005` (floor 6.6e-4) | `PICKLE_GATE_KL_MAX` |
+| mean KL(ref ‖ cand) | (implied) | `<= 0.005` (floor 6.9e-4) | `PICKLE_GATE_KL_MAX` |
 | max KL, any row | (implied) | `<= 1.0` (floor 0.47) | `PICKLE_GATE_KL_MAXROW` |
 | PPL ratio cand/ref | (implied) | `<= 1.005` (floor 1.0002) | `PICKLE_GATE_PPL_MAX` |
 | every item: argmax / mean KL | (implied) | `>= 0.95` / `<= 0.02` (floor worst 0.975 / 9.5e-3) | `PICKLE_GATE_ITEM_ARGMAX_MIN` / `_ITEM_KL_MAX` |
@@ -174,7 +187,7 @@ appends the `results/gate/gate-<tag>.json` verdict to the result json. Until the
 | Input | PickleEngine source |
 |---|---|
 | Fsrc | content hash of the files that build the binary: `src/ apps/ include/ cmake/ third_party/ CMakeLists.txt CMakePresets.json` (working tree, so dirty edits count). NOT docs/, PROGRESS.md, RALPH.md, results/, bench/, tests/, tools/ |
-| Ccfg | model `config.json` + draft (DFlash2) `config.json` + the behaviour-changing knobs that are set, with their values. The whitelist is derived from the sources (every `PICKLE_*`/`QW_*` name the engine reads) (`PICKLE_*`, `QW_*`, `QWENGINE_*`, `WEZGINE_*`) minus diagnostics (dump/trace/profile/stats/debug/verify knobs), so bookkeeping variables the engine never reads (`PICKLE_BENCH`, `PICKLE_HOST`, `PICKLE_REMOTE_DIR`, `PICKLE_IDENTITY`, `PICKLE_GATE_*`) never enter. A knob set explicitly to its default counts as set (conservative) |
+| Ccfg | model `config.json` + draft (DFlash2) `config.json` + the behaviour-changing knobs that are set, with their values. The whitelist is derived from the sources (every `PICKLE_*`, `QW_*`, `QWENGINE_*`, `WEZGINE_*` name the engine reads) minus diagnostics (dump/trace/profile/stats/debug/verify knobs), so bookkeeping variables the engine never reads (`PICKLE_BENCH`, `PICKLE_HOST`, `PICKLE_REMOTE_DIR`, `PICKLE_IDENTITY`, `PICKLE_GATE_*`) never enter. A knob set explicitly to its default counts as set (conservative) |
 | Dlock | build type + CUDA arch + nvcc/c++ versions (`build/CMakeCache.txt`) |
 | Ttopo | GPU name + bus id (`nvidia-smi`) |
 | Aweights | model + draft checkpoint manifests: their json + per-file sizes (not the bytes) |

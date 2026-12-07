@@ -10,7 +10,8 @@ Run it on the GPU machine under the GPU lock, e.g. from the desktop:
   bench/on-aidator 'tools/pickle-gate check --env PICKLE_SMALL_PREFILL=1 --tag small'
 
 What it measures (the text set is tests/gate/spec.txt: chat, code, SVG, prose, license prose,
-tool-call JSON, and the last 512 positions of a ~100K-token sample; synthetic/public text only):
+tool-call JSON, the last 512 positions of a ~100K-token sample, and 640 decode-path rows (T = 1
+steps on chat, code and at ~94K depth); synthetic/public text only):
   1. Distribution (teacher-forced, `qwengine-profile --gate`): per position the reference's
      top-32 logits + full log-sum-exp; the candidate's logits at the reference's top-32 ids.
      mean / max KL(reference || candidate) (exact over the reference top-32, the remaining
@@ -47,10 +48,10 @@ HOST = os.uname().nodename
 DFLASH = os.environ.get("PICKLE_DFLASH_DIR", str(CKPT / "Qwen4-35B-A3B-Dflash2"))
 
 # numeric-lever limits (override with the env knob). Measured floor (desktop RTX 5090, 2026-12-07,
-# docs/LIVING-ARCHITECTURE.md §6.1): run-to-run and server-to-server = bit-identical; chunk-boundary
-# shift (--chunk 2048 / 3000 vs 4096) = argmax 0.9982/0.9984, top-5 0.9946/0.9941, mean KL
-# 6.5e-4/6.6e-4, max KL 0.35/0.47, PPL ratio 1.0000/1.0002, worst item (long100k) argmax 0.9746,
-# mean KL 9.5e-3. Limits sit at ~2-8x the floor's disagreement.
+# ref 33bb8a86c27a507f, docs/LIVING-ARCHITECTURE.md §6.1): run-to-run and server-to-server =
+# bit-identical; chunk-boundary shift (--chunk 2048 / 3000 vs 4096) = argmax 0.9984/0.9985, top-5
+# 0.9937/0.9933, mean KL 6.9e-4, max KL 0.35/0.47, PPL ratio 0.9998/1.0000, worst item (long100k)
+# argmax 0.9746, mean KL 9.5e-3. Limits sit at ~2-8x the floor's disagreement.
 LIM = {
     "argmax_min": float(os.environ.get("PICKLE_GATE_ARGMAX_MIN", "0.99")),
     "top5_min": float(os.environ.get("PICKLE_GATE_TOP5_MIN", "0.98")),
