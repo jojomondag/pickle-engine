@@ -2406,3 +2406,72 @@ Plan, five foreground workers, one lever each (worktrees pickle-engine-i31-w1..w
 - W5 (aidator GPU): queue 8, offline draft adaptation feasibility (teacher-forced acceptance of a last-layer
   fine-tune on recorded agent turns vs the stock draft, held-out set); build only if >= +5 % relative.
 The supervising session's workers sup3 (lookup choice) and sup5 (greedy width) are still running; not duplicated.
+
+### Supervisor worker: greedy output versus verify width (branch sup-greedy-width @ ec211cc)
+
+ANSWER: two causes, neither is a near-tie, and both are fixed behind switches (default off). With both switches on,
+greedy text is bit-identical for every width. It is not free: codegen -2.0 %. Ready to merge: no (see the end).
+Method (MEASURED, aidator): bench/greedy-width.py starts one fresh server per config and sends the 31 greedy bench
+requests in this order: chat, svg, codegen, prose, chat again (5th), QA 20, code 5, svg again. The diagnostic
+PICKLE_GREEDY_PROBE=1 logs, for every generated position, the width of the pass, the chosen token, the full FP8
+lm_head top-2 and a hash of the final BF16 hidden. bench/greedy-width-report.py finds the first divergence.
+Cause 1, a draft-dependent argmax (most cases; a logic flaw, not numerics). Greedy uses the screened lm_head: a 2-bit
+proxy keeps the top-2 tokens of each of 170 stage-1 CTAs, and stage 2 rescores them in FP8. In the verify kernel
+(T >= 2), stage 2 ALSO scores every offered draft as a candidate of every row. The proxy misses the true FP8 argmax at
+0.65 % of positions (14/2148 at T=1). It misses most often among neighbouring low ids (digits and punctuation, ids
+11-24), which compete for the same CTA's two slots. When the missed token happens to be a draft, it wins. So the
+chosen token depends on which drafts were offered: K=1 has none, and other widths offer different ones.
+Evidence, at the first divergence the hidden state was the same on both sides and the full-head logits were
+identical to 1e-5. Example, chat at generated position 153: the top-2 are 11 (22.004) and 1532 (21.449), margin
+0.555. K=1 picked 1532, K>=1 picked 11. Every first-divergence margin was between 0.26 and 3.5 logits, with
+1 exception at 0.05 (qa13). Fix: PICKLE_GREEDY_NO_INJECT=1, so stage 2 scores only the screen's own candidates
+and each row's argmax depends on that row alone.
+Cause 2, numerics that depend on the width (state). qsa_attention_splits gives ceil(170/T) split-K partitions,
+capped at 33. T=1..5 get 33 splits; T=6/7/8 get 29/25/22. Once a query has more than 22 chunks of 32 keys (more than
+704 keys), T=8 groups the chunks differently, so the merged output differs in its last bits. The BF16 activations
+(and MoE routing) amplify that to logit changes of 0.05-1.8 at the following positions. In svg, codegen and prose,
+the first large difference sat at absolute position 705 every time, whatever the prompt; up to there the top-1
+logits were bit-identical between T=4 and T=8. Fix: PICKLE_QSA_FIXED_SPLITS=1, so every T <= 8 uses 33 splits.
+The draft logic needed no change: greedy acceptance is already argmax-equality only, with an id tie-break.
+Rate table (MEASURED, 31 greedy requests, prompts differing from K=1):
+| switches | K=1 (T2) | K=3 (T4) | K=4 | K=5 | K=7 (T8) | adaptive |
+|---|---|---|---|---|---|---|
+| none (gw2; gw5base same, 3 fresh adaptive servers with random warmup) | 7 | 7 | - | - | 8 | 7 (chat, svg, codegen, prose, chat#5, code4, svg#last) |
+| NO_INJECT (gw3) | 0 | 0 | - | - | 3 | 3 (svg, prose, svg#last; after position 705) |
+| NO_INJECT + QSA_FIXED_SPLITS (gw4, gw5fix) | 0 | 0 | 0 | 0 | 0 | 0 |
+| + SCREEN_TOP4 (gw6) | - | - | - | - | 0 | 0 |
+- With both fixes (gw4), the final-hidden hash is identical at 6565/6565 positions for every K versus K=1, and
+  greedy text is identical on 31/31 requests for K=1/3/7, for 3 fresh adaptive servers (random warmup, yield table on
+  and off), and for the same request as 1st vs 5th and 2nd vs last. The K=1 text equals the unfixed K=1 text.
+- Margins at the K=1 reference positions: p1 0.078, p5 0.51, median 10.9; 0.7 % are below 0.05. No divergence came
+  from a margin under 1e-5. With the fixes, the remaining full-head logit differences (up to 1.1e-5) come only from
+  the probe's own lm_head GEMM path, not from the decision path.
+Guarantee: the decision of each row is a deterministic function of that row's final hidden, which is bit-identical
+across T=1..8. So the text is bit-identical to K=1 for any drafts and any controller state. MEASURED up to about
+1.5K positions; not measured past 2048 keys (sparse block selection) or with the RAM tier.
+Caveat: K=1 greedy is the screened approximation itself. Without TOP4 the chosen token differs from the full FP8
+argmax at 0.65 % of positions; PICKLE_SCREEN_TOP4=1 (4 per CTA, 680 candidates) brings that to 0.09 % (6/6560). The
+injection used to hide that: NO_INJECT without TOP4 gave code 4/5 (code4 now shows K=1's weaker answer) and svg
+1203 (1 run, gwon1), because accepted drafts the screen had missed are now rejected.
+Speed, MEASURED, aidator, 5 pickle-bench runs per side, interleaved (results/bench-gwoff1-5, gwt1-5):
+| metric | off mean (min-max) | NO_INJECT+QSA_FIXED+TOP4 mean (min-max) | delta |
+|---|---|---|---|
+| qa / code | 20 / 5 | 20 / 5 | = |
+| svg | 1278.2 (1265-1288) | 1308.6 (1297-1321) | +2.4 % |
+| codegen | 1057.2 (1043-1062) | 1036.2 (1030-1045) | -2.0 % (3 of 5 runs below the 1034 target) |
+| longcode | 1054.0 | 1055.4 | +0.1 % |
+| chat | 630.2 | 626.8 | -0.5 % |
+| prose | 604.0 (596-608) | 590.8 (583-596) | -2.2 % (floor 3.3 %) |
+| prefill | 25867 | 25875 | = |
+| real (sampled; path changes because QSA splits touch sampled decode too: path luck, judge with ab-real) | 852.6 | 845.7 | n/a |
+- ESTIMATED, not separated: whether the codegen/prose loss is kernel cost (33 splits at T=6-8, double stage-2
+  candidates) or content (the greedy text itself changed). Not measured.
+Verdict: no fix free of cost by the keep rule (codegen loses more than its 1.5 % floor and drops below the target in
+3/5 runs). Ready to merge: no, as a default. The switches are safe to merge default-off. Next step if wanted: separate the cost
+(per-width step times with PICKLE_SPEC_STATS=1 on identical text), then TOP4 only in the verify kernel or a cheaper
+recall fix (spread neighbouring ids across CTAs in the proxy layout).
+Proposed RALPH.md wording if the switches stay off: "Greedy output is exact with respect to the engine's screened
+lm_head at width 1 only. With speculation, a draft can win a position that the screen missed (about 0.65 % of
+positions, at margins of 0.25-3.5 logits). From 704 keys on, T>=6 verify passes also differ from narrower widths in
+their last bits. Greedy text may therefore differ between speculation widths and runs; correctness is judged by
+QA/code quality, not by bit-identity with K=1."
