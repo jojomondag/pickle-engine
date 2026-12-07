@@ -38,6 +38,10 @@ public:
     std::uint32_t propose_hint(std::span<const TokenId> context, std::span<const TokenId> hint,
                                std::span<TokenId> out);
     static constexpr int kKeyCandidates = 16;
+    // Tokens of the context suffix equal to the last proposal's occurrence (0 when none).
+    [[nodiscard]] std::size_t match_length() const noexcept {
+        return proposal_window_ >= 0 ? proposal_match_ : 0;
+    }
     [[nodiscard]] static int key_mode() noexcept;
 
     // Scores the last proposal against the round's committed tokens.

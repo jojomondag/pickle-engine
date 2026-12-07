@@ -1,0 +1,12 @@
+=== real think 3 paths: 11091 rounds, 43713 tokens, base 3.941 tok/round; copy-missed rounds 3309 (29.8 % of rounds)
+| class | rounds | share of missed copies | oracle tok/round (this class fixed alone) | gain |
+|---|---|---|---|---|
+| a0 | 394 | 11.9 % | 4.099 | +4.0 % |
+| a1 | 245 | 7.4 % | 4.036 | +2.4 % |
+| b | 1148 | 34.7 % | 4.400 | +11.6 % |
+| c | 1131 | 34.2 % | 4.422 | +12.2 % |
+| d | 391 | 11.8 % | 4.026 | +2.2 % |
+| all | 3309 | 100 % | 5.218 | +32.4 % |
+b: occurrences of the copy's first 4-gram: {1: 234, 2: 138, 3: 67, 4: 70, 5: 38, 6: 36, 7: 35, 8: 17, 9: 513}
+b: which rule finds a best occurrence: {'recent+longest-left': 799, 'neither': 247, 'longest-left': 59, 'recent': 43}
+a0: left-context agreement of the best occurrence (tokens): {0: 394}

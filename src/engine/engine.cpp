@@ -1252,7 +1252,15 @@ void Engine::Impl::process(RequestState& rq) {
             // PICKLE_LOOKUP_KEY=2: a DFlash round switches to the lookup proposal when its first
             // two tokens equal the DFlash block's and it is longer than the chosen width (the copy
             // DFlash starts, the lookup continues). Exact: lookup drafts are verified one-hot.
-            if (text::PromptLookup::key_mode() == 2 && choice.source == engine::SpecSource::Mtp &&
+            // PICKLE_LOOKUP_KEY=3: the same, only when the lookup's key matched >= 4 context tokens
+            // (keeps 2-token prose keys, common at depth 0 in chat, from switching).
+            static const std::size_t kKeyMinMatch = [] {
+                const char* v = std::getenv("PICKLE_LOOKUP_KEY_MIN_MATCH");
+                return v && *v ? std::size_t(std::atoi(v)) : std::size_t(4);
+            }();
+            const int key_mode = text::PromptLookup::key_mode();
+            if ((key_mode == 2 || (key_mode == 3 && lookup_.match_length() >= kKeyMinMatch)) &&
+                choice.source == engine::SpecSource::Mtp &&
                 look_n > choice.k && look_n >= 2 && mtp_available >= 2 &&
                 look[0] == mtp_drafts[0] && look[1] == mtp_drafts[1]) {
                 choice.source = engine::SpecSource::Lookup;
