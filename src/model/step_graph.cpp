@@ -395,7 +395,8 @@ StepResult StepRunner::first_token(int32_t length) {
     return finish(secs, draft);
 }
 
-StepResult StepRunner::step(int32_t anchor, std::span<const int32_t> drafts, bool mtp_drafts) {
+StepResult StepRunner::step(int32_t anchor, std::span<const int32_t> drafts, bool mtp_drafts,
+                            uint32_t forced_mask) {
     const int32_t k = int32_t(drafts.size());
     const int32_t T = k + 1;
     if (T > dims::kMaxGraphWidth) throw std::invalid_argument("step: too many drafts");
@@ -419,8 +420,22 @@ StepResult StepRunner::step(int32_t anchor, std::span<const int32_t> drafts, boo
     in_host_->k          = k;
     in_host_->length     = p0;
     in_host_->seq        = seq;
-    in_host_->draft_kind = mtp_drafts && k > 0 && k <= last_mtp_count_ &&
-                           std::equal(drafts.begin(), drafts.end(), last_mtp_.begin());
+    // draft_kind: bit j = drafts[j] was drawn from the drafter's stored distribution (coupled
+    // acceptance); otherwise drafts[j] is verified one-hot.
+    if (forced_mask == 0) {
+        in_host_->draft_kind = (mtp_drafts && k > 0 && k <= last_mtp_count_ &&
+                                std::equal(drafts.begin(), drafts.end(), last_mtp_.begin()))
+                                   ? int32_t((1u << k) - 1u)
+                                   : 0;
+    } else if (mtp_drafts) {
+        uint32_t mask = 0;
+        for (int32_t j = 0; j < k && j < last_mtp_count_; ++j) {
+            if (!(forced_mask >> j & 1u) && drafts[std::size_t(j)] == last_mtp_[std::size_t(j)]) {
+                mask |= 1u << j;
+            }
+        }
+        in_host_->draft_kind = int32_t(mask);
+    }
 
     GraphSet& graphs = graphs_[raw_greedy_ ? 1 : 0];
     if (graph && !graphs[std::size_t(T)]) {

@@ -17,6 +17,7 @@
 #include "text/frontend.h"
 #include "text/output_session.h"
 #include "text/prompt_lookup.h"
+#include "engine/forced_draft.h"
 
 #include <cuda_runtime.h>
 #include <spdlog/spdlog.h>
@@ -221,6 +222,7 @@ private:
     std::unique_ptr<engine::SessionStore> sessions_;
     std::unique_ptr<engine::ConversationCache> conversations_;  // null when disabled
     text::PromptLookup lookup_;
+    std::unique_ptr<engine::ForcedDraft> forced_;  // PICKLE_FORCED_DRAFT (default off)
     std::vector<std::int32_t> seq_;
     std::size_t last_prompt_len_ = 0;  // prompt that started seq_
     RuntimeStats local_;
@@ -535,6 +537,22 @@ void Engine::Impl::process(RequestState& rq) {
     }
     seq_.assign(prompt.begin(), prompt.end());
     last_prompt_len_            = prompt.size();
+    // PICKLE_FORCED_DRAFT=1|2: grammar-forced draft tokens inside tool calls (forced_draft.h).
+    static const int kForcedMode = [] {
+        const char* v = std::getenv("PICKLE_FORCED_DRAFT");
+        return v != nullptr ? std::atoi(v) : 0;
+    }();
+    static const int kForcedCap = [] {
+        const char* v = std::getenv("PICKLE_FORCED_CAP");  // max drafts in a forced row
+        return v != nullptr ? std::clamp(std::atoi(v), 0, 7) : 7;
+    }();
+    if (kForcedMode > 0 && !forced_) {
+        forced_ = std::make_unique<engine::ForcedDraft>(frontend.tokenizer(), kForcedMode);
+    }
+    const bool fd_on = forced_ && forced_->begin_request(prompt);
+    engine::ForcedDraft::State fd_state;
+    std::size_t fd_pos = prompt.size();
+    std::uint64_t fd_rounds = 0, fd_forced = 0, fd_extended = 0;
     result.reused_prompt_tokens = static_cast<std::uint32_t>(reused);
     ++local_.requests;
     local_.reused_prompt_tokens += static_cast<std::uint64_t>(reused);
@@ -811,9 +829,57 @@ void Engine::Impl::process(RequestState& rq) {
                 drafts = std::span<const std::int32_t>(look.data(), std::size_t(choice.k));
             }
 
-            const model::StepResult r =
-                runner_->step(anchor, drafts, choice.source == engine::SpecSource::Mtp);
-            const int width = 1 + choice.k;
+            // Forced draft tokens: where the tool-call grammar allows exactly one next token, the
+            // row carries it (substituted inside the row, appended after it while forced tokens
+            // continue). Decided from the row's own prefix only, never from a draft's own value.
+            std::array<TokenId, model::kStepMaxTokens> fd_row{};
+            std::uint32_t fd_mask = 0;
+            if (fd_on) {
+                while (fd_pos < seq_.size()) forced_->advance(fd_state, seq_[fd_pos++]);
+                if (fd_state.in_call || fd_state.after_end) {
+                    const int k0  = int(drafts.size());
+                    const int cap = std::max(k0, std::min(kmax, kForcedCap));
+                    std::copy(drafts.begin(), drafts.end(), fd_row.begin());
+                    engine::ForcedDraft::State s2 = fd_state;
+                    int n = 0;
+                    for (; n < cap; ++n) {
+                        const std::int32_t f = forced_->forced(s2);
+                        if (n >= k0 && f < 0) break;
+                        if (f >= 0) {
+                            fd_row[std::size_t(n)] = f;
+                            fd_mask |= 1u << n;
+                        }
+                        forced_->advance(s2, fd_row[std::size_t(n)]);
+                        if (std::find(stop_tokens.begin(), stop_tokens.end(),
+                                      fd_row[std::size_t(n)]) != stop_tokens.end()) {
+                            ++n;
+                            break;
+                        }
+                    }
+                    if (fd_mask != 0) {
+                        ++fd_rounds;
+                        fd_forced += std::uint64_t(__builtin_popcount(fd_mask));
+                        if (n > k0) ++fd_extended;
+                        drafts = std::span<const std::int32_t>(fd_row.data(), std::size_t(n));
+                    }
+                }
+            }
+
+            const model::StepResult r = runner_->step(
+                anchor, drafts, choice.source == engine::SpecSource::Mtp, fd_mask);
+            const int width = 1 + int(drafts.size());
+            if (fd_on && fd_mask != 0) {
+                static const bool kFdDebug = std::getenv("PICKLE_FORCED_DEBUG") != nullptr;
+                if (kFdDebug) {
+                    std::string row, lic;
+                    for (std::size_t i = 0; i < drafts.size(); ++i) {
+                        row += ((fd_mask >> i & 1u) ? "*" : "") + std::to_string(drafts[i]) + " ";
+                    }
+                    for (const auto t : r.tokens()) lic += std::to_string(t) + " ";
+                    spdlog::info("fd anchor {} k0 {} row [{}] acc {} licensed [{}]", anchor, choice.k,
+                                 row, r.accepted, lic);
+                }
+            }
             ++local_.decode_steps;
             local_.committed_decode_tokens += static_cast<std::uint64_t>(r.count);
             timed = {width, r.seconds};
@@ -834,7 +900,7 @@ void Engine::Impl::process(RequestState& rq) {
             ++result.speculative.rounds;
             switch (choice.source) {
             case engine::SpecSource::Mtp:
-                controller_->record_mtp_outcome(choice.k, r.accepted);
+                controller_->record_mtp_outcome(choice.k, std::min(r.accepted, choice.k));
                 ++result.speculative.mtp_rounds;
                 result.speculative.mtp_drafted += std::uint64_t(choice.k);
                 result.speculative.mtp_accepted += std::uint64_t(r.accepted);
@@ -843,7 +909,7 @@ void Engine::Impl::process(RequestState& rq) {
                 local_.mtp_accepted_tokens += std::uint64_t(r.accepted);
                 break;
             case engine::SpecSource::Lookup:
-                controller_->record_lookup_outcome(0, choice.k, r.accepted);
+                controller_->record_lookup_outcome(0, choice.k, std::min(r.accepted, choice.k));
                 ++result.speculative.lookup_rounds;
                 result.speculative.lookup_drafted += std::uint64_t(choice.k);
                 result.speculative.lookup_accepted += std::uint64_t(r.accepted);
@@ -852,11 +918,11 @@ void Engine::Impl::process(RequestState& rq) {
                 local_.lookup_accepted_tokens += std::uint64_t(r.accepted);
                 break;
             case engine::SpecSource::None:
-                controller_->record_plain_round();
+                if (drafts.empty()) controller_->record_plain_round();
                 ++result.speculative.plain_steps;
                 break;
             }
-            result.speculative.drafted_tokens += std::uint64_t(choice.k);
+            result.speculative.drafted_tokens += std::uint64_t(drafts.size());
             result.speculative.accepted_tokens += std::uint64_t(r.accepted);
             for (int i = 0; i < std::min(r.accepted, kMaxPositionStats); ++i) {
                 ++result.speculative.accepted_per_position[std::size_t(i)];
@@ -872,6 +938,11 @@ void Engine::Impl::process(RequestState& rq) {
             if (local_.decode_steps % 32 == 0) publish_stats();
         }
         record_timed();
+        if (fd_on && spec_stats) {
+            spdlog::info("forced draft: rounds {} forced tokens {} extended rounds {} cache {}/{}",
+                         fd_rounds, fd_forced, fd_extended, forced_->cache_hits,
+                         forced_->cache_hits + forced_->cache_misses);
+        }
         if (spec_stats) {
             std::string line;
             for (int w = 1; w <= model::kStepMaxTokens; ++w) {

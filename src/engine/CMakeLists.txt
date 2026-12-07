@@ -4,6 +4,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/speculation.cmake)
 add_library(qwengine_engine STATIC
   conversation_cache.cpp
   engine.cpp
+  forced_draft.cpp
   session.cpp
 )
 qwengine_internal_includes(qwengine_engine)

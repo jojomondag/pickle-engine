@@ -245,7 +245,7 @@ __launch_bounds__(kSamplerGroupBlock) __global__ void speculative_sampling_group
         if (done_cols == extent + 1) {
             __threadfence();
             const int L        = *length;
-            const bool coupled = draft_dist != nullptr && draft_kind != nullptr && *draft_kind != 0;
+            const int kind_bits = draft_dist != nullptr && draft_kind != nullptr ? *draft_kind : 0;
             int a              = 0;
             int tstar          = 0;
             for (int i = 0; i <= extent; ++i) {
@@ -265,6 +265,7 @@ __launch_bounds__(kSamplerGroupBlock) __global__ void speculative_sampling_group
                     // fixed draft, or when the stored distribution does not hold the draft.
                     const DraftDistribution* q = nullptr;
                     float qd                   = 1.0f;
+                    const bool coupled = (kind_bits >> i) & 1;
                     if (coupled) {
                         const DraftDistribution& dd = draft_dist[i];
                         const int q_n = dd.n < kDraftSupport ? dd.n : kDraftSupport;

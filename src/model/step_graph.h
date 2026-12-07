@@ -55,7 +55,10 @@ class StepRunner {
   // sampling request then accepts them against the distributions they were drawn from
   // (kernels::speculative_accept). The caller must choose them without looking at them:
   // offering the previous MTP drafts only for some of their values would bias the output.
-  StepResult step(int32_t anchor, std::span<const int32_t> drafts, bool mtp_drafts = false);
+  // forced_mask: bit j set = drafts[j] was put there by the forced-draft grammar, so it is
+  // verified with a one-hot draft distribution even if it equals the drafter's token.
+  StepResult step(int32_t anchor, std::span<const int32_t> drafts, bool mtp_drafts = false,
+                  uint32_t forced_mask = 0);
 
   // Drops captured graphs (e.g. after the KV/state buffers were reallocated).
   void reset_graphs();

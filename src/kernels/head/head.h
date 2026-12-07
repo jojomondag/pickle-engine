@@ -145,7 +145,7 @@ void speculative_prepare_verify_inputs(const std::int32_t* anchor, const std::in
  *   Sampling: column i's truncated distribution p_i (sample() rules, penalty overlay =
  *     drafts[0..i)) accepts drafts[i] when u q_i(drafts[i]) < p_i(drafts[i]) with
  *     u = rng(seed, L+i+1, SpeculativeAccept), where q_i is the distribution the draft was drawn
- *     from: draft_dist[i] when `draft_dist` is set, *draft_kind != 0 and its n > 0 and it
+ *     from: draft_dist[i] when `draft_dist` is set, bit i of *draft_kind is set and its n > 0 and it
  *     holds the draft; otherwise one-hot (q_i(drafts[i]) = 1). On the first rejection the
  *     terminal is drawn from max(0, p_i - q_i) normalized (one-hot: p_i with drafts[i] removed;
  *     rng purpose SpeculativeCorrection); when all P drafts are accepted the terminal is drawn
