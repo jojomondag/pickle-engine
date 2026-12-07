@@ -163,6 +163,29 @@ def compare(xa, xb, perm, rng):
     return g, df, p_chi, p_perm, tv
 
 
+# noncentrality a chi-square test needs for 80 % power at alpha 0.05, by degrees of freedom
+_LAMBDA80 = [(1, 7.85), (2, 9.64), (3, 10.91), (4, 11.94), (5, 12.83), (6, 13.63), (8, 15.03), (10, 16.24),
+             (15, 18.8), (20, 20.9), (30, 24.4), (50, 30.0)]
+
+
+def lambda80(df):
+    for (d0, l0), (d1, l1) in zip(_LAMBDA80, _LAMBDA80[1:]):
+        if df <= d1:
+            return l0 + (l1 - l0) * (max(df, d0) - d0) / (d1 - d0)
+    return _LAMBDA80[-1][1]
+
+
+def min_shift(xa, nb, df):
+    """Smallest mass eps moved between the two most likely values (TV = eps) that the test finds with 80 %
+    power at alpha 0.05: two samples of na and nb give noncentrality na nb/(na+nb) eps^2 (1/p1 + 1/p2)."""
+    c = collections.Counter(xa).most_common(2)
+    if len(c) < 2:
+        return float("nan")
+    na = len(xa)
+    p1, p2 = c[0][1] / na, c[1][1] / na
+    return math.sqrt(lambda80(df) / (na * nb / (na + nb) * (1 / p1 + 1 / p2)))
+
+
 def load(path):
     by = collections.defaultdict(list)
     for line in open(path):
@@ -189,10 +212,15 @@ def test(a):
                 f = (lambda ids: tok(ids, pos)) if kind == "tok" else (lambda ids: (tok(ids, pos - 1), tok(ids, pos)))
                 g, df, pc, pp, tv = compare([f(x) for x in A[p]], [f(x) for x in B[p]], a.perm, rng)
                 worst = min(worst, pc)
-                rows.append((p, kind, pos, len(A[p]), len(B[p]), df, g, pc, pp, tv))
+                ms = min_shift([f(x) for x in A[p]], len(B[p]), df)
+                rows.append((p, kind, pos, len(A[p]), len(B[p]), df, g, pc, pp, tv, ms))
                 print(f"p{p} {kind:4s} pos{pos}: nA={len(A[p])} nB={len(B[p])} cells={df + 1} G={g:7.2f} "
-                      f"p_chi={pc:.4f} p_perm={pp if pp is None else round(pp, 4)} TV={tv:.4f}", flush=True)
+                      f"p_chi={pc:.4f} p_perm={pp if pp is None else round(pp, 4)} TV={tv:.4f} "
+                      f"resolves(80%)={ms:.4f}", flush=True)
     m = len(rows)
+    # Fisher's combination over all tests (they share samples, so read it as a summary, not exact)
+    chi = -2 * sum(math.log(max(r[7], 1e-300)) for r in rows)
+    print(f"Fisher combined: X2={chi:.1f} df={2 * m} p={gammaincc(m, chi / 2):.4g}")
     print(f"tests {m}; smallest p_chi {worst:.4g}; Bonferroni threshold at 0.05: {0.05 / m:.4g}; "
           f"count p_chi<0.05: {sum(r[7] < 0.05 for r in rows)} (expected under H0 ~{0.05 * m:.1f})")
 
