@@ -834,6 +834,7 @@ void Engine::Impl::process(RequestState& rq) {
             // continue). Decided from the row's own prefix only, never from a draft's own value.
             std::array<TokenId, model::kStepMaxTokens> fd_row{};
             std::uint32_t fd_mask = 0;
+            const std::span<const std::int32_t> orig_drafts = drafts;
             if (fd_on) {
                 while (fd_pos < seq_.size()) forced_->advance(fd_state, seq_[fd_pos++]);
                 if (fd_state.in_call || fd_state.after_end) {
@@ -868,6 +869,18 @@ void Engine::Impl::process(RequestState& rq) {
             const model::StepResult r = runner_->step(
                 anchor, drafts, choice.source == engine::SpecSource::Mtp, fd_mask);
             const int width = 1 + int(drafts.size());
+            // The controller learns the drafter's own acceptance: with forced tokens in the row,
+            // count how far the ORIGINAL proposal matches the committed tokens.
+            int ctl_accepted = std::min(r.accepted, choice.k);
+            if (fd_mask != 0) {
+                const auto lic = r.tokens();
+                ctl_accepted = 0;
+                while (ctl_accepted < choice.k && ctl_accepted < int(orig_drafts.size()) &&
+                       ctl_accepted < int(lic.size()) - 1 &&
+                       orig_drafts[std::size_t(ctl_accepted)] == lic[std::size_t(ctl_accepted)]) {
+                    ++ctl_accepted;
+                }
+            }
             if (fd_on && fd_mask != 0) {
                 static const bool kFdDebug = std::getenv("PICKLE_FORCED_DEBUG") != nullptr;
                 if (kFdDebug) {
@@ -900,7 +913,7 @@ void Engine::Impl::process(RequestState& rq) {
             ++result.speculative.rounds;
             switch (choice.source) {
             case engine::SpecSource::Mtp:
-                controller_->record_mtp_outcome(choice.k, std::min(r.accepted, choice.k));
+                controller_->record_mtp_outcome(choice.k, ctl_accepted);
                 ++result.speculative.mtp_rounds;
                 result.speculative.mtp_drafted += std::uint64_t(choice.k);
                 result.speculative.mtp_accepted += std::uint64_t(r.accepted);
@@ -909,7 +922,7 @@ void Engine::Impl::process(RequestState& rq) {
                 local_.mtp_accepted_tokens += std::uint64_t(r.accepted);
                 break;
             case engine::SpecSource::Lookup:
-                controller_->record_lookup_outcome(0, choice.k, std::min(r.accepted, choice.k));
+                controller_->record_lookup_outcome(0, choice.k, ctl_accepted);
                 ++result.speculative.lookup_rounds;
                 result.speculative.lookup_drafted += std::uint64_t(choice.k);
                 result.speculative.lookup_accepted += std::uint64_t(r.accepted);
