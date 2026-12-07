@@ -2852,3 +2852,14 @@ desktop); one on-aidator sync was refused by the permission system and not retri
 **Ready to merge: yes** (additive and deterministic; use it instead of real_agent to size draft levers, keeping the
 free-argument / XML residual above in mind). **Not yet a 5-pp match**; next step to close it: longer, writing-heavy
 turns (subtasks that ask for scripts / notes) or weighting the measured windows toward the first turns after a shift.
+
+(06:01, supervising session, verdict on sup-agent-workload @ 70b1222: READY TO MERGE AS TOOLING, with a
+stated residual. real_agent2 (bench.py) / --workload agent2 (ab-real.py): frozen sessions the model wrote itself in
+a simulated repo (bench/agent2_sessions; synthetic, no user data). First-rejection classes, real vs real_agent2, %
+of rounds: none 43/42, copy 25/27, free argument 23/12 (too low), XML structure 6.5/16 (too high), tokens per round
++5.3-5.5 % above real. Worst class gap 11 pp against 26 pp for the old real_agent. Noise: 3 fresh servers 0.15 %
+spread on identical token paths; A/A -0.05 % [-0.14, +0.04]. HOW TO USE: agent2 replaces real_agent for draft
+levers on both machines; it still overstates structure levers (~2.5x) and understates free-argument levers (~2x),
+so the FINAL verdict on a draft lever stays the real-turn replay on the desktop (baseline 3.943 / 4.069). Measured
+on the desktop only: one sync to aidator was refused by the permission system and was not retried, so the aidator
+numbers are owed (the loop's own bench path can produce them).)
