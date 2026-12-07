@@ -2279,3 +2279,43 @@ first, a kernel only if the gap is over 3 % of a round. (2) worktree pickle-engi
 on aidator: why greedy text depends on the verify width, how often, and a width-invariant fix if it is free.
 Still running: sup3 (lookup-versus-DFlash choice, sup-lookup-choice). Not taken by anyone: item 8 (draft
 adaptation; needs training runs, does not fit the 20-minute rule as written, split it first), item 4.)
+
+## Iteration 30: results and verdict (orchestrator, 03:00)
+Five foreground workers resumed iter29's levers (worktrees pickle-engine-i29-w1..w4, pickle-engine-i30-w5).
+| lever (rung) | result | verdict |
+|---|---|---|
+| W1 small-delta prefill (r1), iter29-delta-prefill 2d109f1 | Prefill chunks were still cut every 4096 tokens although snapshots moved to 16384 (b45a9b3): 3 of 4 cuts did nothing. Cut now only at the snapshot grid. Deltas crossing a dead boundary: -15/-23/-35/-102 ms (MEASURED desktop); typical 100-400-token delta unchanged (~20 ms fixed + 73 us/token on the exact path; first_token() is only 1.1 ms). | KEPT |
+| W4 tier-off cost (r1), e71647d | Identity-addressing QSA variant when the RAM tier is off. Bit-identical (logit fingerprints, QW_SEL_DUMP with --spec none). aidator prefill +2.1 % vs main (4 interleaved rounds), deep 207K prefill +2.0 % aidator / +1.8 % desktop. | KEPT |
+| W2 draft forward (r1), iter29-draft-fwd 49fc73d | Only the context-projection overlap is exact AND faster: -20..-35 us/round (0.5-0.8 %, desktop n=3). PDL slower (+39 us), ILP slower (reverted), ATTN2 fastest (-31 us/draft) but NOT bit-exact, SWA_STAGE exact but invisible. All 24 draft dumps identical. | KEPT (small, exact) |
+| W3 coupled sampling (r0 analysis), iter29-coupled 70b933a | NEGATIVE. Acceptance is already standard speculative sampling = maximal coupling (speculative_round.cu:248-296). Offline on 2870 rounds: Gumbel -1.0 %, block verification +0.85 %, sharper draft temperature +1.5 %. The headroom is drafter calibration: perfect q over the same 16 candidates = +33 % tokens/round, oracle per-position temperature +6 %. | DROPPED |
+| W5 forced-token tool-call drafts (r2), iter30-forced-draft fc31012 | Oracle on sup3's synthetic trace +9.4 % tokens/round (precision 1.000), but MEASURED on real_agent 100K: +0.7 % [-4.6, +6.4] and +0.1 % [-5.0, +5.5]. Tool calls are Qwen XML (`<function=..><parameter=..>`), which DFlash already drafts well. | NOT MERGED (branch kept: per-position draft_kind mask is needed for any lossless splice under sampling) |
+| W4 hot-window ring (r2), 6be3774 | Bit-exact, beats the prefix design, but +5.2 % per step at 250K (rule: < 2 %); stays on the branch, flag off. Harder recall test (`longqa.py --filler src`, facts at 10/25/50/75 %): 4/4 + tail at 400K, tier on and off. | CONTINUE on branch |
+Also merged (supervisor, judged ready): sup-fast-path a40a559 (bench DET_WARMUP, verdict floor; PICKLE_FIRST_CONF /
+PICKLE_LOCAL_DRAFT_RNG default off), sup-kv-persist 6388b89 (PICKLE_KV_PERSIST, default OFF).
+Desktop A/A floor of ab-real (W5): +/-0.6-0.7 % when both sides keep the token path; a path-changing lever only
+resolves ~3 % (real) / ~5.5 % (agent workload) at seeds 8-12.
+
+COMBINED CANDIDATE iter30-merge (main + the three kept levers + both sup branches), n=1 per machine:
+- aidator: QA 20/20, code 5/5, svg 1299 (best, was 1290), codegen 1074, chat 637, prose 609, prefill 26474 (best,
+  was 26036), real 857.9 (chat 703.8, code 857.9, mixed 1045.8 best). Same-night main (W4's 4 rounds): svg 1285-1288,
+  codegen 1062-1065, chat 631-636, prose 602-610, prefill 25904-25953. The stored bests codegen 1133 / chat 692 are
+  old lucky maxima; against tonight's main nothing is worse.
+- desktop: QA 20/20, code 5/5, svg 1260, codegen 1044, chat 621 (best), prose 596 (best), prefill 25661 (best, was
+  24165, +6 %), real 802.8. Paired ab-real main vs candidate: +0.5 % [-2.3, +3.4] INCONCLUSIVE (sides took
+  different token paths because the bench warmup is now deterministic); no regression.
+Verdict: MERGED to main (4168cc2), bests updated per metric, released. HONEST SIZE: prefill +2 % (aidator) / +6 %
+(desktop best), boundary-crossing deltas much faster, decode ~+0.5 %; the real-settings decode target did not move
+measurably this iteration. Pickle-identity and the KL/argmax gate were not run (owed).
+
+NEXT (ordered):
+1. Desktop confirmation of PICKLE_KV_PERSIST (one stop/start with a deep conversation on the release build), then
+   enable it in basalt-serve's environment: restarts were ~18 % of the user's waiting time. Biggest user-visible item.
+2. Drafter calibration under sampling (W3's finding): fit the DFlash selector temperature / score bias against the
+   target p on traces (tools/couple_sim.py shows headroom +6 % oracle-tau, +33 % bound). Cheap first test: a fixed
+   sharper draft temperature (+1.5 % est.).
+3. Small-delta prefill, the real cost: ~20 ms fixed per chunk on the exact path (MoE expert weight reads 11 ms,
+   GDN 8.5, GR read 6.9 with an odd ~5 ms fixed part, QSA 5.8 at T=196). Plus host prep 11-23 ms at 110K
+   (sup-turn-fixed-cost, on hold until its regression question is answered).
+4. Warm-turn nondeterminism (W1) and width-dependent greedy text (sup-greedy-width): same root, a correctness item.
+5. Hot-window ring: fuse memset+mark+gather (14 us/layer) to get under 2 %.
+6. A round trace of the user's REAL tool-call turns before re-judging forced drafts or lookup splice.
