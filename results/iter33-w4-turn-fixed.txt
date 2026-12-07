@@ -1,0 +1,47 @@
+iter33 W4 (branch iter33-turn-fixed): where the "fixed" part of a real_agent2 turn goes. aidator, 2026-12-07.
+All numbers MEASURED with real_agent2 (bench.py PICKLE_REAL_AGENT2=1, 3 sessions x 16 turns x {think,nothink} = 96
+scored turns per run), server stamps PICKLE_TURN_TS=1 + client stamps in bench.py, joined by tools/turn_spans.py
+(spans telescope: their sum equals the client turn wall exactly, 96/96 turns).
+
+1. The 69-74 ms is NOT on main. It was measured on the desktop with the sup-agent-workload engine (merge base 8d87b16),
+   which predates the iteration-31 incremental prepare (ff66d69). Reproduced on aidator with main +
+   PICKLE_PREP_INCREMENTAL=0: fixed 54 ms mean / 60 ms median, of which template render 47 ms mean (53 median) and
+   tokenise 2.4 ms (spans-w4prof-noinc.txt). On main (w4prof1) fixed is 6.5 ms median / 7.1 mean.
+
+2. Span table, main (w4prof1.txt), median ms per depth, share of mean wall:
+   span                                  75K     120K    165K   share   depth-scaling   side
+   client json encode                    0.92    1.30    1.23   0.8 %   yes (body)      client only
+   send + HTTP receive to handler        0.42    0.40    0.35   0.3 %   no              client+server
+   server JSON parse (0.4-0.5 MB)        1.96    2.79    2.74   1.7 %   yes             server
+   request build/validate                0.14    0.18    0.15   0.1 %   no              server
+   prepare (incremental render+tok)      1.55    1.77    1.51   1.1 %   weak            server
+   handler->provider, SSE start          0.10    0.13    0.10   0.1 %   no              server
+   queue -> engine (overlaps, <0)       -0.09   -0.12   -0.08  -0.1 %   no              server
+   session reuse (lcp + 71.6 MiB restore) 1.51   1.62    1.61   0.9 %   no              server, IN prompt_ms
+   prefill + first token                 34.83   30.60   59.97  26.7 %  delta size      GPU
+   feed first token + first snapshot     1.44    1.42    1.36   0.8 %   no              server, IN predicted_ms
+   decode loop                           93.94   92.49  128.70  67.3 %  tokens          GPU
+   post-decode, finish, terminal write   0.24    0.32    0.19   0.2 %   no              server
+   last bytes -> client done             0.15    0.19    0.25   0.1 %   no              client
+   wall                                 137.74  129.87  200.53
+   bench fixed_ms (wall-prompt-predicted) 5.84   7.51    6.61
+   Definitions: prompt_ms = engine t_begin -> first token (includes session reuse); predicted_ms = first token ->
+   end of decode (includes feeding the first token and the 71.6 MiB prompt-end snapshot). So host work per turn =
+   fixed (6.5) + reuse (1.6) + first snapshot (1.4) ~ 9.5 ms; client-only part ~1.5 ms.
+
+3. Change: fast exact JSON body parser (src/serve/fast_json.cpp, used in src/serve/http_transport.cpp
+   parse_json_body), switch PICKLE_FAST_JSON (default ON), PICKLE_FAST_JSON_CHECK=1 cross-checks against nlohmann.
+   Server JSON parse 2.6 -> 1.3 ms median (w4prof-fast.txt).
+   Identity: unit test 11204 accepted docs identical, no invalid doc accepted; server check mode 102/102 request
+   bodies identical; tokens/draft_n/draft_acc/prompt_tokens identical turn by turn in all runs (6 A/B + 3 profile).
+   A/B, 3 fresh servers per side, interleaved (w4ab-j0-r*, w4ab-j1-r*):
+     fixed med  A 5.08/5.30/5.17  B 4.22/4.22/4.16 ms
+     wall med   A 159.00/152.89/151.23  B 151.50/152.29/150.44 ms (A r1 had a slow-prefill outlier, prompt_ms 44.8)
+     per-turn paired (median over runs): wall -0.89 ms median (ratio 0.9941), fixed -0.95 ms.
+
+4. Guardrail, aidator, bench/pickle-bench (PICKLE_REMOTE_DIR=Work/pickle-engine-i33-w4), ctest 7/7 passed:
+   i33w4    (fast JSON on):  QA 20/20 code 5/5 svg 1296 codegen 1073 chat 637 prose 608 prefill 26442 real 857.2
+   i33w4-r2 (fast JSON on):  QA 20/20 code 5/5 svg 1296 codegen 1073 chat 637 prose 608 prefill 26440 real 857.1
+   i33w4-j0 (same build, PICKLE_FAST_JSON=0): svg 1297 codegen 1072 chat 637 prose 608 prefill 26469 real 839.2
+   vs results/best-aidator.json: codegen -5.3 %, chat -8.0 % below the stored per-metric max, but the same build
+   with the switch off gives the same numbers, so that gap is today's aidator state / the stored max, not this change.

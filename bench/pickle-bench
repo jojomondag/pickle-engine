@@ -1,23 +1,48 @@
 #!/bin/bash
 # PickleEngine benchmark, safe to call from Fast Friend itself (takes ~6-10 min):
-#   bench/pickle-bench <tag>     build, borrow the GPU from Fast Friend's server, benchmark, give the GPU back
-# Prints the result next to the best so far (results/best.json) and the reference engines (docs/RESEARCH.md).
-# Machine 2: PICKLE_HOST=<tailscale name> runs the build and benchmark there over ssh instead (no GPU borrowing).
+#   bench/pickle-bench [--env K=V]... <tag>   build, run ctest, run the numeric gate, borrow the GPU from
+#                                             Fast Friend's server, benchmark, give the GPU back
+# Prints the result next to the machine's best (results/best.json here, results/best-<host>.json for a
+# remote host) and the reference engines (docs/RESEARCH.md). The best file is updated PER METRIC
+# (tools/best_merge.py: a best is only ever raised, never by a run with QA < 19 / code < 4 or a gate FAIL).
+# Machine 2: PICKLE_HOST=<tailscale name> runs the build and benchmark there over ssh instead (no GPU borrowing);
+# PICKLE_REMOTE_DIR (default Work/<this checkout's dir name>) is the checkout there, one per worktree so two
+# workers' runs never build each other's code.
+# --env K=V: an engine switch for this candidate (exported for the gate AND the bench; repeatable).
+# Gate (tools/pickle-gate check, ~31 s, after the build): result stored in results/bench-<tag>.json "gate".
+#   PICKLE_GATE=0 skips it; PICKLE_GATE_EXACT=1 uses --exact (exact levers); PICKLE_GATE_* limits pass through.
+# PICKLE_SKIP_CTEST=1 skips ctest; PICKLE_BEST_UPDATE=0 leaves the best file alone.
 set -u
 export PICKLE_BENCH=1   # allowed to borrow the GPU from the loop's server (and give it back)
 cd "$(dirname "$0")/.."
+envargs=()
+while [[ ${1:-} == --env ]]; do
+  [[ ${2:-} == *=* ]] || { echo "usage: bench/pickle-bench [--env K=V]... <tag>"; exit 2; }
+  envargs+=(--env "$2"); export "${2%%=*}=${2#*=}"; shift 2
+done
 tag=${1:-$(git rev-parse --short HEAD 2>/dev/null || date +%s)}
 # default: benchmark on aidator (the second RTX 5090) so Fast Friend keeps this GPU; PICKLE_HOST= runs it here
 PICKLE_HOST=${PICKLE_HOST-aidator1}
 if [[ -n $PICKLE_HOST ]] && ! timeout 15 ssh -o BatchMode=yes "$PICKLE_HOST" true 2>/dev/null; then
   echo "($PICKLE_HOST unreachable, benchmarking on this machine)"; PICKLE_HOST=
 fi
+best_merge() {  # best_merge <best-file>: fold results/bench-$tag.json into it, per metric
+  [[ ${PICKLE_BEST_UPDATE:-1} == 0 ]] && { echo "(PICKLE_BEST_UPDATE=0: best file not touched)"; return 0; }
+  python3 tools/best_merge.py "$1" "results/bench-$tag.json" "$tag"
+}
 if [[ -n ${PICKLE_HOST:-} ]]; then
+  rdir=${PICKLE_REMOTE_DIR:-Work/$(basename "$PWD")}
+  rhost=$(ssh "$PICKLE_HOST" hostname 2>/dev/null); rhost=${rhost:-$PICKLE_HOST}
   # results/ is excluded: --delete used to wipe the remote results/ (other tools' outputs) on every run
-  rsync -a --delete --exclude build --exclude .git --exclude results ./ "$PICKLE_HOST:${PICKLE_REMOTE_DIR:-Work/pickle-engine}/" && \
-  fwd=$(env | grep -E '^PICKLE_' | grep -vE '^PICKLE_(HOST|BENCH)=' | tr '\n' ' ')   # engine switches (PICKLE_PDL, ...)
-  ssh "$PICKLE_HOST" "cd ${PICKLE_REMOTE_DIR:-Work/pickle-engine} && mkdir -p results && $fwd PICKLE_HOST= bench/pickle-bench $tag" ; rc=$?
-  rsync -a "$PICKLE_HOST:${PICKLE_REMOTE_DIR:-Work/pickle-engine}/results/" results/; exit $rc
+  rsync -a --delete --exclude build --exclude .git --exclude results ./ "$PICKLE_HOST:$rdir/" && \
+  fwd=$(env | grep -E '^PICKLE_' | grep -vE '^PICKLE_(HOST|BENCH|BEST_UPDATE|REMOTE_DIR)=' | while IFS= read -r kv; do printf '%q ' "$kv"; done)
+  eargs=""; [[ ${#envargs[@]} -gt 0 ]] && eargs=$(printf '%q ' "${envargs[@]}")
+  # the remote never touches a best file: its copy is stale (results/ is not synced to it), and pulling
+  # it back used to REPLACE the local bests with lower values (iteration 32). The merge happens here.
+  ssh "$PICKLE_HOST" "cd $rdir && mkdir -p results && env $fwd PICKLE_HOST= PICKLE_BEST_UPDATE=0 bench/pickle-bench $eargs $tag" ; rc=$?
+  rsync -a --exclude 'best*.json' "$PICKLE_HOST:$rdir/results/" results/
+  [[ -f results/bench-$tag.json ]] && best_merge "results/best-$rhost.json"
+  exit $rc
 fi
 export PATH=/opt/cuda/bin:$PATH
 # stop Fast Friend + Little Friend FIRST: a running server can hold an inherited fd
@@ -28,61 +53,73 @@ had_ff=0; curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null && had_ff=1
 # one GPU job at a time on this machine; PICKLE_LOCK_HELD=1: a parent `flock ~/.pickle-gpu.lock` already
 # holds it (a short batch of runs), so taking it again here would deadlock
 [[ -n ${PICKLE_LOCK_HELD:-} ]] || { exec 9>"$HOME/.pickle-gpu.lock"; flock 9; }
-[[ -d build ]] || cmake --preset release -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc > results/build-$tag.log 2>&1
+# tests are built (QWENGINE_BUILD_TESTS=ON) so ctest below has something to run; the release preset leaves
+# them off (and changing CMakePresets.json would change every pickle-identity), so the flag is passed here
+tests=ON; [[ -n ${PICKLE_SKIP_CTEST:-} ]] && tests=OFF
+if [[ ! -d build ]]; then
+  cmake --preset release -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc -DQWENGINE_BUILD_TESTS=$tests > results/build-$tag.log 2>&1
+elif [[ $tests == ON ]] && grep -q '^QWENGINE_BUILD_TESTS:BOOL=OFF' build/CMakeCache.txt 2>/dev/null; then
+  cmake -S . -B build -DQWENGINE_BUILD_TESTS=ON > results/build-$tag.log 2>&1
+fi
 if ! cmake --build build -j 16 >> results/build-$tag.log 2>&1; then echo "BUILD FAILED, last lines:"; grep -E "error|Error" results/build-$tag.log | head -n 20; exit 1; fi
 if [[ -z ${PICKLE_SKIP_CTEST:-} ]]; then
-  if ! (cd build && ctest --output-on-failure) >> results/build-$tag.log 2>&1; then
+  if ! (cd build && ctest --output-on-failure --no-tests=error) >> results/build-$tag.log 2>&1; then
     echo "TESTS FAILED, last lines:"; grep -E "FAIL|Error" results/build-$tag.log | head -n 10; exit 1
   fi
+  echo "ctest: $(grep -E 'tests passed' results/build-$tag.log | tail -1)"
+fi
+# the numeric gate (docs/LIVING-ARCHITECTURE.md §6) on this build with this env, before the bench
+gate_rc=skip
+if [[ ${PICKLE_GATE:-1} != 0 && -x tools/pickle-gate ]]; then
+  gargs=(check --tag "bench-$tag"); [[ ${PICKLE_GATE_EXACT:-0} != 0 ]] && gargs+=(--exact)
+  rm -f "results/gate/gate-bench-$tag.json"
+  timeout 900 tools/pickle-gate "${gargs[@]}" > "results/gate-bench-$tag.log" 2>&1; gate_rc=$?
+  grep -E "reference identity|^  argmax|^  termination|^GATE " "results/gate-bench-$tag.log" | sed 's/^ */gate: /'
+  [[ $gate_rc == 124 ]] && echo "GATE ERROR: timed out after 900 s (results/gate-bench-$tag.log)"
 fi
 python3 bench/bench.py "$PWD/build/apps/qwengine-serve" "$tag" 2>&1 | grep -E "QA|ERROR|Traceback|Error" ; rc=${PIPESTATUS[0]}
-# record the canonical state identity with the result (RSInfer-style, docs/LIVING-ARCHITECTURE.md §7)
-if [[ -x tools/pickle-identity ]]; then
-  ident="$(tools/pickle-identity 2>/dev/null || true)"
-  [[ -n "$ident" ]] && python3 - "$tag" "$ident" <<'PY'
-import json, sys
-tag, ident = sys.argv[1], sys.argv[2]
+# record the canonical state identity (RSInfer-style, docs/LIVING-ARCHITECTURE.md §7) and the gate with the result
+ident=""; [[ -x tools/pickle-identity ]] && ident="$(tools/pickle-identity 2>/dev/null || true)"
+python3 - "$tag" "$ident" "$gate_rc" <<'PY'
+import json, os, re, sys
+tag, ident, grc = sys.argv[1:4]
 f = f"results/bench-{tag}.json"
 try:
-    d = json.load(open(f)); d["identity"] = ident; json.dump(d, open(f, "w"), indent=1)
+    d = json.load(open(f))
 except Exception:
-    pass
+    sys.exit(0)
+if ident:
+    d["identity"] = ident
+if grc != "skip":
+    res = {"0": "PASS", "1": "FAIL", "3": "NO-REFERENCE"}.get(grc, "ERROR")
+    g = {"result": res, "exit": int(grc), "log": f"results/gate-bench-{tag}.log"}
+    try:
+        line = [l for l in open(g["log"]) if l.startswith("GATE ")][-1].strip()
+        g["line"] = line
+        m = re.search(r"reference identity (\S+)", open(g["log"]).read())
+        if m:
+            g["ref_identity"] = m.group(1)
+    except Exception:
+        pass
+    try:
+        j = json.load(open(f"results/gate/gate-bench-{tag}.json"))
+        dist, term = j["dist"], j.get("term") or {}
+        g.update(mode=j["mode"], argmax=round(dist["argmax"], 6), top5=round(dist["top5"], 6),
+                 kl_mean=dist["kl_mean"], kl_max=dist["kl_max"], ppl_ratio=round(dist["ppl_ratio"], 6),
+                 bit_identical=f"{dist['bit_identical']}/{dist['rows']}", fails=j["fails"])
+        if term:
+            g["texts_identical"] = f"{term['same_text']}/{term['prompts']}"
+            g["texts_all_identical"] = term["same_text"] == term["prompts"]
+    except Exception:
+        pass
+    d["gate"] = g
+else:
+    d["gate"] = {"result": "SKIPPED"}
+json.dump(d, open(f, "w"), indent=1)
 PY
-fi
 # give the GPU back before the caller's next model request
 [[ $had_ff == 1 ]] && { "$HOME/.local/bin/basalt-serve" start >/dev/null 2>&1; for _ in $(seq 60); do curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null && break; sleep 1; done; }
-# Update the machine's best file to the PER-METRIC MAX of this run and the old best (a run that
-# beats the best on one metric keeps that metric's number; tags merge).
+# Update the machine's best file, PER METRIC (tools/best_merge.py): never lowers a best value.
 best_file=results/best.json; [[ $(hostname) != jojomondag ]] && best_file=results/best-$(hostname).json
-python3 - "$tag" "$best_file" <<'PY'
-import json, os, sys
-tag = sys.argv[1]; f = f"results/bench-{tag}.json"; best_file = sys.argv[2]
-if not os.path.exists(f):
-    print("no result file"); sys.exit(1)
-r = json.load(open(f)).get("pickle", {})
-keys = ["qa", "code", "svg", "codegen", "chat", "prose", "prefill", "real",
-        "real_chat", "real_code", "real_mixed"]
-best = json.load(open(best_file)) if os.path.exists(best_file) else {}
-old = {k: best.get(k) for k in keys}
-merged = dict(best)
-for k in keys:
-    v = r.get(k)
-    if not isinstance(v, (int, float)):
-        continue
-    if k not in best:
-        merged[k] = v
-    elif k in ("qa", "code"):
-        merged[k] = v              # quality is the latest run's, never a historical max
-    elif v > best[k] and r.get("qa", 20) >= 19 and r.get("code", 5) >= 4:
-        merged[k] = v              # speed: per-metric max, only from a run that holds quality
-merged["tag"] = (merged.get("tag", "") + " + " if best else "") + tag
-json.dump(merged, open(best_file, "w"), indent=1)
-print("metric   this    best(merged)   target(best engine)")
-target = {"svg": 1278, "codegen": 1034, "chat": 501, "prose": 413, "prefill": 17447}
-for k in keys:
-    print(f"{k:8s} {r.get(k, '-')!s:7s} {merged.get(k, '-')!s:7s} {target.get(k, '')}")
-for k in keys:
-    if isinstance(r.get(k), (int, float)) and isinstance(old.get(k), (int, float)) and r[k] != old[k]:
-        print(f"best {k}: {old[k]} -> {r[k]} (tag {tag})")
-PY
+best_merge "$best_file" || rc=${rc:-1}
 exit $rc

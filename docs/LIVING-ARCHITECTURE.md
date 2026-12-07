@@ -49,7 +49,7 @@ Ralph loop, so we take the *concepts*, not RSInfer's Python microkernel literall
 
 | Paper concept | PickleEngine realization |
 |---|---|
-| Frozen reference + KL/argmax/PPL gate | `tools/pickle-gate` (exists, §6): frozen per-machine top-32 reference, KL/argmax/top-5/PPL per item; not yet called by `bench/pickle-bench` |
+| Frozen reference + KL/argmax/PPL gate | `tools/pickle-gate` (exists, §6): frozen per-machine top-32 reference, KL/argmax/top-5/PPL per item; called by `bench/pickle-bench` and `tools/pickle-release` (§6.2) |
 | Termination probe | `tools/pickle-gate`: 16 greedy requests through a real server, EOS state + length + text vs the reference |
 | Downstream gate | our QA 20/20 + code 5/5 *are* the downstream gate — formalize as a keep-rule |
 | Reward-hacking audit | a documented inspection step: vocab/output-head coverage, EOS kept |
@@ -164,8 +164,11 @@ Thresholds:
 | every item: argmax / mean KL | (implied) | `>= 0.95` / `<= 0.02` (floor worst 0.975 / 9.5e-3) | `PICKLE_GATE_ITEM_ARGMAX_MIN` / `_ITEM_KL_MAX` |
 | termination | 16/16 same text (so same EOS, same length) | EOS state same 16/16, every length within ±50 % | `PICKLE_GATE_EOS_MIN` / `_LEN_TOL` |
 
-The termination length tolerance has no measured floor yet (no passing numeric lever changed a
-greedy text); ±50 % only catches runaways / early stops. The old design numbers (argmax
+Termination floor, measured (aidator, iteration 33, ref `424fcb3497fd47cc`, `results/gate/gate-i33w3-*.json`):
+main vs main N=3, `--chunk 2048` and `PICKLE_MOE_BF16=1` all give EOS state 16/16, same length 16/16,
+same text 16/16, max length diff 0.0 % (the desktop's chunk shifts and MOE_BF16 above: 16/16 too). So the
+floor of every known PASSING numeric variant is zero length change; ±50 % only catches runaways / early
+stops, and any text change at all is already outside the measured noise. The old design numbers (argmax
 `>= 0.88`, KL `<= 0.05`, PPL `<= 1.05`) were guesses 10-80x looser than the floor and would have
 passed the wrong checkpoint; they are replaced. Downstream (QA 20/20 + code 5/5 promote, `>= 19/20`
 / `>= 4/5` keep) and the vocab/output-head audit stay as before (bench numbers, not in the tool).
@@ -176,11 +179,26 @@ Two distinct bars, do not conflate them:
 - **Keep-rule floor** (existing loop rule): QA >= 19/20, code >= 4/5, real-settings decode
   improves beyond noise, no greedy metric > 3 % below best, exact levers bit-identical.
 
-### 6.2 Not yet integrated into `bench/pickle-bench`
+### 6.2 Wired into `bench/pickle-bench` and `tools/pickle-release` (iteration 33)
 
-Planned: pickle-bench calls `tools/pickle-gate check` after the bench (it takes ~30 s) and
-appends the `results/gate/gate-<tag>.json` verdict to the result json. Until then run it by hand
-(or on aidator with `bench/on-aidator`) for every numeric/exact lever before a keep decision.
+`bench/pickle-bench [--env K=V]... <tag>` runs `tools/pickle-gate check --tag bench-<tag>` after the
+build + ctest and before the bench, with the same env as the bench (`--env` exports it for both), prints
+the `gate:` lines and stores `"gate": {result PASS|FAIL|NO-REFERENCE|ERROR, argmax, top5, kl_mean,
+kl_max, ppl_ratio, bit_identical, texts_identical, fails, ref_identity}` in `results/bench-<tag>.json`.
+`PICKLE_GATE=0` skips it, `PICKLE_GATE_EXACT=1` makes it `--exact`. A gate FAIL never raises a best
+value. `tools/pickle-release` stops :8090 after the new build compiles, runs the new commit's gate and
+starts the new build only on PASS (FAIL: refused, exit 1, old build serving again; override
+`PICKLE_RELEASE_GATE_OVERRIDE=1`). Gate exit codes: 0 PASS, 1 FAIL, 3 NO-REFERENCE (cannot judge),
+4 ERROR (the candidate crashed in the gate run); the last `GATE ` line always names the outcome.
+
+**Reference vs identity, the re-baseline flow.** `check` compares against the ONE reference listed for
+this host in `tests/gate/REFERENCE.json`, whatever the candidate's identity (it prints both identities;
+they differ after any src/knob change, which is normal). So after a deliberate numeric change is
+promoted (merged with a numeric PASS, or with the user's consent to changed greedy texts), re-run
+`tools/pickle-gate ref` on the promoted main ON EACH MACHINE (`bench/on-aidator 'tools/pickle-gate ref'`
+for aidator, the desktop at night) and commit `tests/gate/ref/ref-<identity>.bin{,.term.json}` +
+`REFERENCE.json`; otherwise the next exact lever is judged against the old numerics and fails.
+NO-REFERENCE (missing host entry / file / sha, or a changed `spec.txt`) is reported, never a silent pass.
 
 ## 7. State identity
 

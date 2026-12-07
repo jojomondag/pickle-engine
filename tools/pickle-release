@@ -25,10 +25,21 @@
 # Daytime: a release restart is the one allowed daytime restart (RALPH.md), but never while :8090
 # is in use: it waits until no request reached it for 2 minutes (6 tries, 30 s apart), else aborts.
 #
+# Numeric gate (iteration 33): after the new build compiles, the served engine is stopped and
+# `tools/pickle-gate check` (from the new commit, ~31 s, against this host's frozen reference in
+# tests/gate/REFERENCE.json) must PASS before the new build is started. On FAIL the release is REFUSED
+# (exit 1, old build back and serving, NOT written to release-rejected.txt: a deliberate numeric change
+# needs `tools/pickle-gate ref` re-run, then release again) unless PICKLE_RELEASE_GATE_OVERRIDE=1.
+# A gate that cannot judge (exit 3, no reference for this host / reference file missing) is reported
+# loudly and the release continues on the answer check alone (PICKLE_RELEASE_GATE_REQUIRED=1 makes it
+# a no-verdict abort instead); a gate ERROR (the new build crashed in the gate run) is a no-verdict
+# abort. PICKLE_RELEASE_GATE=0 skips the gate.
+#
 # Test hooks (tools/test-pickle-release.sh drives the whole flow with a fake server, no GPU):
 #   PICKLE_RELEASE_REPO / _REL / _SERVE / _URL / _LOCK / _SERVE_LOG / _BUILD_CMD,
 #   PICKLE_RELEASE_LOCK_TIMEOUT (s, 1800), _LOCK_POLL (s, 10), _START_TIMEOUT (s, 180),
 #   _ASK_TIMEOUT (s, 120), _QUIET_SECS (s, 120), _QUIET_TRIES (6), _QUIET_WAIT (s, 30),
+#   _GATE_CMD (the gate command, run in the release dir; default its tools/pickle-gate check),
 #   _LIB=1 when sourced (define the functions only).
 set -euo pipefail
 repo="${PICKLE_RELEASE_REPO:-$HOME/Work/pickle-engine}"
@@ -44,6 +55,7 @@ ask_timeout="${PICKLE_RELEASE_ASK_TIMEOUT:-120}"
 quiet_secs="${PICKLE_RELEASE_QUIET_SECS:-120}"
 quiet_tries="${PICKLE_RELEASE_QUIET_TRIES:-6}"
 quiet_wait="${PICKLE_RELEASE_QUIET_WAIT:-30}"
+gate_cmd="${PICKLE_RELEASE_GATE_CMD:-}"
 log="$repo/results/release-build.log"
 bad_file="$repo/results/release-rejected.txt"
 EX_NOVERDICT=75
@@ -241,7 +253,12 @@ fi
 echo "release $cur -> main $main"
 if [[ $dry == 1 ]]; then
   echo "  (dry-run) would: wait for the GPU lock, check the old build's answers, checkout $main in $rel,"
-  echo "  rebuild, restart :8090, check the new build's answers"
+  if [[ ${PICKLE_RELEASE_GATE:-1} == 0 ]]; then
+    echo "  rebuild, (gate skipped: PICKLE_RELEASE_GATE=0) restart :8090, check the new build's answers"
+  else
+    echo "  rebuild, stop :8090, run the numeric gate (${gate_cmd:-tools/pickle-gate check --build $rel/build}),"
+    echo "  start :8090 on the new build only if it passes (override: PICKLE_RELEASE_GATE_OVERRIDE=1), check its answers"
+  fi
   exit 0
 fi
 
@@ -289,8 +306,42 @@ if ! checkout_build "$main"; then
   exit 1
 fi
 
-# 5. restart :8090 on the new build
+# 5. the numeric gate on the new build: it needs the whole GPU, so the old server stops first
 serve_stop
+if [[ ${PICKLE_RELEASE_GATE:-1} != 0 ]]; then
+  gcmd=$gate_cmd
+  [[ -z $gcmd && -x $rel/tools/pickle-gate ]] && gcmd="tools/pickle-gate check --build $rel/build --tag release-${main:0:12}"
+  if [[ -z $gcmd ]]; then
+    echo "  GATE NOT RUN: $rel/tools/pickle-gate does not exist in $main; releasing on the answer check alone"
+  else
+    echo "  gate: $gcmd"
+    grc=0; gate_out=$(cd "$rel" && eval "$gcmd" 2>&1) || grc=$?
+    printf '%s\n' "$gate_out" >> "$log"
+    gline=$(grep -E '^GATE ' <<<"$gate_out" | tail -1 || true); gline=${gline:-"(no GATE line; exit $grc, see $log)"}
+    grep -E '^  (argmax|termination|reference identity)' <<<"$gate_out" | sed 's/^ */  gate: /' || true
+    case $grc in
+      0) echo "  gate: $gline" ;;
+      1) if [[ ${PICKLE_RELEASE_GATE_OVERRIDE:-0} == 1 ]]; then
+           echo "  gate: $gline -- OVERRIDDEN by PICKLE_RELEASE_GATE_OVERRIDE=1, releasing anyway"
+         else
+           echo "  gate: $gline"
+           echo "  REFUSED: main $main fails the numeric gate; keeping $cur (not written to $(basename "$bad_file"))."
+           echo "  A deliberate numeric change: re-run \`tools/pickle-gate ref\` on main, commit the reference, release"
+           echo "  again; or release once with PICKLE_RELEASE_GATE_OVERRIDE=1."
+           restore_old; exit 1
+         fi ;;
+      3) if [[ ${PICKLE_RELEASE_GATE_REQUIRED:-0} == 1 ]]; then
+           restore_old; noverdict "the gate could not run ($gline) and PICKLE_RELEASE_GATE_REQUIRED=1"
+         fi
+         echo "  WARNING, GATE COULD NOT RUN: $gline"
+         echo "  releasing on the answer check alone (PICKLE_RELEASE_GATE_REQUIRED=1 would abort here)" ;;
+      *) echo "  gate error: $gline"
+         restore_old; noverdict "the gate could not finish on the new build ($gline)" ;;
+    esac
+  fi
+fi
+
+# 6. restart :8090 on the new build
 serve_start
 new_up=no; wait_up "$start_timeout" && new_up=yes
 if [[ $new_up == no ]]; then
@@ -300,7 +351,7 @@ if [[ $new_up == no ]]; then
   noverdict "server failed to start: $reason"
 fi
 
-# 6. the new build must answer
+# 7. the new build must answer
 new_ans=$(answer_check)
 new_up_after=no; up && new_up_after=yes
 if [[ $new_ans != ok && $new_up_after == yes && $old_ok == unknown ]]; then

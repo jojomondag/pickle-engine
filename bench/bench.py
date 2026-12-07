@@ -299,15 +299,18 @@ def agent_turn(messages, seed, max_tokens=None, timeout=300, nothink=False, tool
     t_json = time.time()
     resp = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions", data,
                                   {"Content-Type": "application/json"}), timeout=min(timeout, 600))
+    ts = {"c_t0": t0, "c_json": t_json, "c_resp": time.time()}   # client stage times (epoch s), tools/turn_spans.py
     for line in resp:
         if time.time() - t0 > timeout:
             raise TimeoutError(f"turn exceeded {timeout}s")
         line = line.decode().strip()
         if not line.startswith("data:") or line.endswith("[DONE]"):
             continue
+        ts.setdefault("c_line1", time.time())
         d = json.loads(line[5:])
         if d.get("usage"):
             usage = d["usage"]
+            ts["c_usage"] = time.time()
         if isinstance(d.get("timings"), dict):
             tm = d["timings"]
         for ch in d.get("choices") or []:
@@ -324,6 +327,8 @@ def agent_turn(messages, seed, max_tokens=None, timeout=300, nothink=False, tool
                 c["name"] += f.get("name") or ""
                 c["arguments"] += f.get("arguments") or ""
                 got = True
+            if got:
+                ts["c_lastdelta"] = time.time()
             if got and first is None:
                 first = time.time()
             h.update(json.dumps(delta, sort_keys=True).encode())
@@ -334,7 +339,7 @@ def agent_turn(messages, seed, max_tokens=None, timeout=300, nothink=False, tool
            "prompt_tokens": usage.get("prompt_tokens", 0), "prompt_n": tm.get("prompt_n", 0), "cache_n": tm.get("cache_n", 0),
            "prompt_ms": tm.get("prompt_ms", 0.0), "predicted_ms": tm.get("predicted_ms", 0.0),
            "draft_n": tm.get("draft_n", 0), "draft_acc": tm.get("draft_n_accepted", 0),
-           "tool_call": bool(calls), "path": h.hexdigest()[:16]}
+           "tool_call": bool(calls), "path": h.hexdigest()[:16], "ts": dict(ts, c_t1=t1), "body_bytes": len(data)}
     # A tool call is streamed as one burst at the end (the parser holds it back), so client-side TTFT ~ wall and
     # client decode timing is meaningless: decode speed comes from the server's predicted_ms, and the per-turn
     # fixed cost is the wall time spent neither prefilling nor decoding (HTTP, template, tokenize, cache lookup).

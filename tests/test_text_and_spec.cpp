@@ -4,6 +4,7 @@
 #include "engine/speculation.h"
 #include "qwengine/types.h"
 #include "serve/cli_common.h"
+#include "serve/fast_json.h"
 #include "serve/request.h"
 #include "serve/serve_options.h"
 #include "serve/translate.h"
@@ -21,6 +22,8 @@
 #include <sys/resource.h>
 #include <csignal>
 #include <fstream>
+#include <functional>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <unistd.h>
@@ -1118,10 +1121,135 @@ void test_kv_persist_file() {
     std::cout << "  kv persist file OK\n";
 }
 
+// serve/fast_json: accepted => nlohmann accepts and builds an identical value (types, order).
+void test_fast_json() {
+    using serve::RequestJson;
+    std::size_t accepted = 0, rejected = 0;
+    const auto check = [&](const std::string& text) {
+        std::optional<RequestJson> fast = serve::fast_parse_json(text);
+        bool ref_ok = true;
+        RequestJson ref;
+        try {
+            ref = RequestJson::parse(text);
+        } catch (const std::exception&) { ref_ok = false; }
+        if (fast) {
+            if (!ref_ok) std::cerr << "fast accepted invalid: " << text.substr(0, 200) << "\n";
+            require(ref_ok, "fast_json accepted JSON nlohmann rejects");
+            if (!serve::json_identical(*fast, ref)) std::cerr << "mismatch: " << text.substr(0, 200) << "\n";
+            require(serve::json_identical(*fast, ref), "fast_json value differs from nlohmann");
+            ++accepted;
+        } else {
+            ++rejected;
+        }
+    };
+    const std::vector<std::string> fixed = {
+        "{}", "[]", " {\"a\" : 1 } ", "{\"a\":1,\"a\":2,\"b\":3}", "{\"b\":1,\"a\":[1,-1,0,-0,1.5,1e3,1E-3,-2.5e+2]}",
+        "\"\\u00e5\\u4e2d\\ud83d\\ude00\\u0000\"", "\"\\ud83d\"", "\"\\ude00\"", "\"\\ud83dx\"", "\"\\uZZZZ\"",
+        "\"a\\/b\\\\c\\\"d\\b\\f\\n\\r\\t\"", "\"\\x\"", "\"tab\there\"", "\"\x01\"", "01", "-", "1.", ".5", "1e",
+        "1e999", "-1e999", "123456789012345678", "1234567890123456789", "-123456789012345678", "18446744073709551616",
+        "true", "false", "null", "tru", "nul", "[1,]", "{\"a\":1,}", "{,}", "[1 2]", "{\"a\" 1}", "{1:2}", "", " ",
+        "{} x", "[1]]", "\"\xc3\xa5\"", "\"\xc3\"", "\"\xe0\x80\x80\"", "\"\xed\xa0\x80\"", "\"\xf4\x90\x80\x80\"",
+        "\"\xf0\x9f\x98\x80\"", "\"\xc0\xaf\"", "\"\xff\"", "{\"model\":\"m\",\"temperature\":0.7,\"top_p\":0.8}",
+        std::string("\"a\0b\"", 5), "[[[[[[[[[[1]]]]]]]]]]", "0.1", "-0.0", "1E+2", "2.2250738585072011e-308",
+    };
+    for (const std::string& t : fixed) check(t);
+    std::string deep(300, '[');
+    deep += std::string(300, ']');
+    check(deep);
+    // Random documents (random code points, escapes via dump with and without ensure_ascii), then
+    // random byte mutations of them.
+    std::mt19937 rng(12345);
+    const auto rand_string = [&] {
+        std::string s;
+        const int n = int(rng() % 40);
+        for (int i = 0; i < n; ++i) {
+            const unsigned r = rng() % 10;
+            std::uint32_t cp = r < 5 ? 0x20 + rng() % 0x5F : r < 6 ? rng() % 0x20 : r < 8 ? 0x80 + rng() % 0x780
+                             : r < 9 ? 0x800 + rng() % 0xD000 : 0x10000 + rng() % 0xFFFFF;
+            if (cp >= 0xD800 && cp <= 0xDFFF) cp = 0x41;
+            if (cp > 0x10FFFF) cp = 0x10FFFF;
+            if (cp < 0x80) s.push_back(char(cp));
+            else if (cp < 0x800) { s.push_back(char(0xC0 | (cp >> 6))); s.push_back(char(0x80 | (cp & 0x3F))); }
+            else if (cp < 0x10000) { s.push_back(char(0xE0 | (cp >> 12))); s.push_back(char(0x80 | ((cp >> 6) & 0x3F))); s.push_back(char(0x80 | (cp & 0x3F))); }
+            else { s.push_back(char(0xF0 | (cp >> 18))); s.push_back(char(0x80 | ((cp >> 12) & 0x3F))); s.push_back(char(0x80 | ((cp >> 6) & 0x3F))); s.push_back(char(0x80 | (cp & 0x3F))); }
+        }
+        return s;
+    };
+    std::function<RequestJson(int)> rand_value = [&](int depth) -> RequestJson {
+        const unsigned r = rng() % (depth > 4 ? 6 : 8);
+        switch (r) {
+        case 0: return RequestJson(rand_string());
+        case 1: return RequestJson(std::int64_t(rng()) - (1LL << 31));
+        case 2: return RequestJson(std::uint64_t(rng()) * (rng() % 3 ? 1ULL : 4294967296ULL));
+        case 3: return RequestJson(double(std::int32_t(rng())) / double(1 + rng() % 100000) * (rng() % 2 ? 1e-5 : 1e7));
+        case 4: return RequestJson(rng() % 2 == 0);
+        case 5: return RequestJson(nullptr);
+        case 6: {
+            RequestJson o = RequestJson::object();
+            const int n = int(rng() % 5);
+            for (int i = 0; i < n; ++i) o[rand_string()] = rand_value(depth + 1);
+            return o;
+        }
+        default: {
+            RequestJson a = RequestJson::array();
+            const int n = int(rng() % 5);
+            for (int i = 0; i < n; ++i) a.push_back(rand_value(depth + 1));
+            return a;
+        }
+        }
+    };
+    for (int iter = 0; iter < 4000; ++iter) {
+        const RequestJson v  = rand_value(0);
+        const std::string t1 = v.dump(-1, ' ', iter % 2 == 0);
+        const std::string t2 = v.dump(iter % 3, ' ', iter % 2 == 1);
+        check(t1);
+        check(t2);
+        for (int m = 0; m < 4 && !t1.empty(); ++m) {
+            std::string mu = t1;
+            const std::size_t at = rng() % mu.size();
+            switch (rng() % 4) {
+            case 0: mu[at] = char(rng() % 256); break;
+            case 1: mu.erase(at, 1); break;
+            case 2: mu.insert(at, 1, "\"\\{}[],:0e.-u\x80"[rng() % 15]); break;
+            default: mu.resize(at); break;
+            }
+            check(mu);
+        }
+    }
+    std::cout << "  fast json: " << accepted << " accepted identical, " << rejected << " left to nlohmann\n";
+    // Speed on an agent-sized body (~0.5 MB, string heavy).
+    RequestJson body = RequestJson::object();
+    body["model"]    = "qwen4-35b-a3b";
+    RequestJson msgs = RequestJson::array();
+    for (int i = 0; i < 400; ++i) {
+        std::string c;
+        while (c.size() < 1200) c += "    line " + std::to_string(i) + ": x = foo(\"bar\")\tbaz \\ qux \xc3\xa5\xc3\xa4\n";
+        msgs.push_back({{"role", i % 2 ? "assistant" : "tool"}, {"content", c}});
+    }
+    body["messages"]       = msgs;
+    body["temperature"]    = 0.7;
+    const std::string text = body.dump();
+    using C                = std::chrono::steady_clock;
+    double best_fast = 1e9, best_ref = 1e9;
+    for (int r = 0; r < 5; ++r) {
+        auto t0 = C::now();
+        auto f  = serve::fast_parse_json(text);
+        auto t1 = C::now();
+        auto g  = RequestJson::parse(text);
+        auto t2 = C::now();
+        require(f && serve::json_identical(*f, g), "fast_json differs on the agent-sized body");
+        best_fast = std::min(best_fast, std::chrono::duration<double, std::milli>(t1 - t0).count());
+        best_ref  = std::min(best_ref, std::chrono::duration<double, std::milli>(t2 - t1).count());
+    }
+    std::cout << "  fast json: " << text.size() << " B body, fast " << best_fast << " ms, nlohmann " << best_ref
+              << " ms\n";
+}
+
 int main() {
     std::cout << "[test_text_and_spec]\n";
     test_history_thinking();
     test_reasoning_effort_and_cli();
+    test_fast_json();
     test_speculation_controller();
     test_round_conf();
     test_conf_gamma();
