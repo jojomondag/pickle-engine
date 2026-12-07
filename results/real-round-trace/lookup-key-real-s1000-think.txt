@@ -1,0 +1,490 @@
+
+=== s1000-think: 1925 rounds (617 lookup rounds), base 3.870 tok/round, 881 tok/s round time; engine lookup reproduced in 1901/1925 rounds
+  variant                tok/round    gain time-adj   gain by first-reject class (tokens/round x1000)
+  a2|k16:agree2              4.003   +3.4%    +2.6%   copy +80, xml +30, none +26, arg -4
+  a2|k16:agree4              4.009   +3.6%    +2.7%   copy +84, xml +33, none +27, arg -4
+  a2|k16:agree8              4.012   +3.7%    +2.6%   copy +86, xml +34, none +26, arg -4
+  a2|k16:agreeR4             3.981   +2.9%    +2.0%   copy +55, xml +29, none +29, arg -2
+  a2|k16:cur                 3.910   +1.0%    +0.5%   none +22, xml +13, copy +5, arg -1
+  a2|k16:hind2               4.029   +4.1%    +3.3%   copy +92, xml +35, none +32, arg -1
+  a2|k16:hind4               4.047   +4.6%    +3.7%   copy +103, xml +39, none +35, arg -1
+  a2|k16:hind8               4.058   +4.9%    +3.9%   copy +108, xml +42, none +39, arg -1
+  a2|k16:hyb16               3.984   +3.0%    +2.4%   copy +76, none +22, xml +20, arg -4
+  a2|k16:longest             3.997   +3.3%    +2.7%   copy +77, xml +31, none +23, arg -4
+  a2|k16:major2              3.875   +0.1%    -0.4%   none -35, xml +25, copy +21, arg -6
+  a2|k16:major4              3.790   -2.1%    -2.5%   none -112, xml +27, copy +11, arg -7
+  a2|k16:major8              3.664   -5.3%    -5.7%   none -228, xml +26, arg -8, copy +4
+  a2|k16:outonly             3.712   -4.1%    -4.5%   none -170, xml +14, arg -4, copy +2
+  a2|k16:recent2             3.728   -3.7%    -3.8%   none -182, xml +25, copy +16, arg -2
+  a2|k16:recent4             3.650   -5.7%    -5.7%   none -242, xml +25, arg -4, copy -1
+  a2|k16:recent8             3.457  -10.7%   -10.6%   none -430, xml +25, copy -5, arg -4
+  agree1:agree2              4.050   +4.6%    +1.5%   copy +106, xml +52, none +32, arg -10
+  agree1:agree4              4.063   +5.0%    +1.8%   copy +110, xml +55, none +38, arg -10
+  agree1:agree8              4.066   +5.1%    +1.6%   copy +112, xml +55, none +40, arg -11
+  agree1:agreeR4             4.038   +4.3%    +1.1%   copy +82, xml +55, none +40, arg -8
+  agree1:cur                 3.968   +2.5%    +0.0%   xml +42, copy +35, none +29, arg -7
+  agree1:hind2               4.086   +5.6%    +2.5%   copy +123, xml +60, none +41, arg -7
+  agree1:hind4               4.113   +6.3%    +3.1%   copy +136, xml +65, none +50, arg -7
+  agree1:hind8               4.126   +6.6%    +3.2%   copy +142, xml +65, none +56, arg -7
+  agree1:hyb16               4.033   +4.2%    +1.6%   copy +103, xml +42, none +29, arg -10
+  agree1:longest             4.044   +4.5%    +1.8%   copy +103, xml +52, none +28, arg -10
+  agree1:major2              3.924   +1.4%    -1.3%   copy +49, xml +46, none -29, arg -12
+  agree1:major4              3.835   -0.9%    -3.3%   none -101, xml +40, copy +39, arg -13
+  agree1:major8              3.705   -4.3%    -6.5%   none -220, xml +39, copy +31, arg -15
+  agree1:outonly             3.766   -2.7%    -5.1%   none -166, xml +41, copy +32, arg -10
+  agree1:recent2             3.770   -2.6%    -4.7%   none -179, xml +47, copy +39, arg -8
+  agree1:recent4             3.684   -4.8%    -6.8%   none -240, xml +41, copy +22, arg -10
+  agree1:recent8             3.489   -9.9%   -11.6%   none -428, xml +39, copy +18, arg -10
+  agree1w:agree2             3.995   +3.2%    +2.8%   copy +97, xml +33, arg -10, none +6
+  agree1w:agree4             4.005   +3.5%    +2.9%   copy +100, xml +35, arg -10, none +9
+  agree1w:agree8             4.007   +3.5%    +2.9%   copy +102, xml +35, none +11, arg -11
+  agree1w:agreeR4            3.980   +2.8%    +2.3%   copy +72, xml +35, none +11, arg -8
+  agree1w:cur                3.921   +1.3%    +1.0%   copy +25, xml +24, none +9, arg -7
+  agree1w:hind2              4.025   +4.0%    +3.6%   copy +112, xml +38, none +12, arg -7
+  agree1w:hind4              4.048   +4.6%    +4.1%   copy +125, xml +43, none +17, arg -7
+  agree1w:hind8              4.059   +4.9%    +4.3%   copy +130, xml +43, none +22, arg -7
+  agree1w:hyb16              3.986   +3.0%    +2.7%   copy +94, xml +24, arg -10, none +8
+  agree1w:longest            3.992   +3.1%    +2.8%   copy +94, xml +32, arg -10, none +6
+  agree1w:major2             3.868   -0.1%    -0.4%   none -54, copy +39, xml +25, arg -12
+  agree1w:major4             3.781   -2.3%    -2.5%   none -128, copy +29, xml +22, arg -13
+  agree1w:major8             3.654   -5.6%    -5.8%   none -245, xml +21, copy +21, arg -15
+  agree1w:outonly            3.719   -3.9%    -4.2%   none -186, xml +23, copy +23, arg -10
+  agree1w:recent2            3.724   -3.8%    -3.7%   none -198, copy +31, xml +29, arg -8
+  agree1w:recent4            3.641   -5.9%    -5.8%   none -260, xml +26, copy +14, arg -10
+  agree1w:recent8            3.446  -11.0%   -10.8%   none -448, xml +24, arg -10, copy +10
+  agree2:agree2              3.998   +3.3%    +2.6%   copy +77, none +31, xml +25, arg -4
+  agree2:agree4              4.005   +3.5%    +2.7%   copy +81, none +31, xml +28, arg -4
+  agree2:agree8              4.006   +3.5%    +2.6%   copy +83, none +31, xml +27, arg -4
+  agree2:agreeR4             3.980   +2.8%    +2.0%   copy +52, none +33, xml +27, arg -2
+  agree2:cur                 3.915   +1.2%    +0.7%   none +26, xml +15, copy +5, arg -1
+  agree2:hind2               4.025   +4.0%    +3.3%   copy +89, none +36, xml +30, arg -1
+  agree2:hind4               4.043   +4.5%    +3.7%   copy +100, none +39, xml +34, arg -1
+  agree2:hind8               4.052   +4.7%    +3.8%   copy +105, none +43, xml +35, arg -1
+  agree2:hyb16               3.980   +2.8%    +2.4%   copy +73, none +26, xml +15, arg -4
+  agree2:longest             3.993   +3.2%    +2.7%   copy +74, none +27, xml +25, arg -4
+  agree2:major2              3.871   +0.0%    -0.5%   none -31, xml +20, copy +18, arg -6
+  agree2:major4              3.784   -2.2%    -2.6%   none -108, xml +20, copy +8, arg -7
+  agree2:major8              3.658   -5.5%    -5.8%   none -223, xml +19, arg -8, copy +1
+  agree2:outonly             3.714   -4.0%    -4.4%   none -168, xml +14, arg -4, copy +2
+  agree2:recent2             3.724   -3.8%    -3.8%   none -178, xml +20, copy +13, arg -2
+  agree2:recent4             3.643   -5.9%    -5.8%   none -240, xml +20, arg -4, copy -4
+  agree2:recent8             3.448  -10.9%   -10.8%   none -428, xml +19, copy -8, arg -4
+  agree3:agree2              3.967   +2.5%    +2.6%   copy +73, none +14, xml +13, arg -3
+  agree3:agree4              3.970   +2.6%    +2.6%   copy +75, none +15, xml +13, arg -3
+  agree3:agree8              3.968   +2.5%    +2.5%   copy +75, xml +13, none +13, arg -3
+  agree3:agreeR4             3.944   +1.9%    +1.9%   copy +46, none +16, xml +12
+  agree3:cur                 3.893   +0.6%    +0.8%   none +15, xml +4, copy +4
+  agree3:hind2               3.988   +3.0%    +3.2%   copy +86, none +19, xml +13, arg +1
+  agree3:hind4               4.002   +3.4%    +3.5%   copy +95, none +22, xml +15, arg +1
+  agree3:hind8               4.009   +3.6%    +3.7%   copy +97, none +25, xml +16, arg +1
+  agree3:hyb16               3.958   +2.3%    +2.5%   copy +72, none +14, xml +4, arg -3
+  agree3:longest             3.969   +2.6%    +2.8%   copy +74, none +17, xml +11, arg -3
+  agree3:major2              3.844   -0.7%    -0.4%   none -44, copy +16, xml +6, arg -5
+  agree3:major4              3.756   -2.9%    -2.7%   none -121, copy +6, xml +6, arg -5
+  agree3:major8              3.631   -6.2%    -5.9%   none -236, arg -7, xml +5, copy -2
+  agree3:outonly             3.692   -4.6%    -4.4%   none -180, xml +4, arg -3, copy +1
+  agree3:recent2             3.701   -4.4%    -3.7%   none -187, copy +11, xml +8, arg -1
+  agree3:recent4             3.619   -6.5%    -5.9%   none -250, xml +8, copy -7, arg -3
+  agree3:recent8             3.424  -11.5%   -10.9%   none -438, copy -12, xml +7, arg -3
+  keep:agree2                3.941   +1.8%    +2.6%   copy +69, xml +9, none -5, arg -3
+  keep:agree4                3.941   +1.8%    +2.6%   copy +70, xml +9, none -5, arg -3
+  keep:agree8                3.938   +1.8%    +2.5%   copy +70, xml +9, none -8, arg -3
+  keep:agreeR4               3.915   +1.2%    +1.9%   copy +41, xml +8, none -4
+  keep:cur                   3.870   +0.0%    +0.7%   
+  keep:hind2                 3.960   +2.3%    +3.1%   copy +82, xml +9, none -1, arg +1
+  keep:hind4                 3.969   +2.6%    +3.3%   copy +89, xml +10, none -1, arg +1
+  keep:hind8                 3.974   +2.7%    +3.4%   copy +92, xml +11, none -1, arg +1
+  keep:hyb16                 3.935   +1.7%    +2.4%   copy +68, arg -3, none -1
+  keep:longest               3.942   +1.9%    +2.6%   copy +70, xml +7, arg -3, none -2
+  keep:major2                3.816   -1.4%    -0.7%   none -63, copy +12, arg -5, xml +2
+  keep:major4                3.729   -3.6%    -2.9%   none -139, arg -5, copy +2, xml +2
+  keep:major8                3.608   -6.8%    -6.1%   none -252, arg -7, copy -4, xml +1
+  keep:outonly               3.674   -5.1%    -4.4%   none -193, arg -3, copy -1
+  keep:recent2               3.688   -4.7%    -3.7%   none -194, copy +7, xml +6, arg -1
+  keep:recent4               3.605   -6.8%    -5.8%   none -257, copy -11, xml +6, arg -3
+  keep:recent8               3.415  -11.8%   -10.7%   none -443, copy -14, xml +5, arg -3
+  key16:agree2               3.954   +2.2%    +2.8%   copy +74, xml +16, none -4, arg -3
+  key16:agree4               3.954   +2.2%    +2.8%   copy +75, xml +16, none -5, arg -3
+  key16:agree8               3.953   +2.1%    +2.7%   copy +75, xml +18, none -7, arg -3
+  key16:agreeR4              3.925   +1.4%    +2.0%   copy +46, xml +12, none -3
+  key16:cur                  3.871   +0.0%    +0.6%   none -2, copy +2, xml +1
+  key16:hind2                3.973   +2.7%    +3.3%   copy +87, xml +16, none -1, arg +1
+  key16:hind4                3.982   +2.9%    +3.5%   copy +95, xml +18, none -1, arg +1
+  key16:hind8                3.988   +3.0%    +3.6%   copy +97, xml +20, arg +1, none -1
+  key16:hyb16                3.948   +2.0%    +2.6%   copy +73, xml +7, arg -3
+  key16:longest              3.955   +2.2%    +2.8%   copy +75, xml +14, arg -3, none -1
+  key16:major2               3.829   -1.1%    -0.5%   none -62, copy +17, xml +9, arg -5
+  key16:major4               3.744   -3.3%    -2.7%   none -139, xml +10, copy +7, arg -5
+  key16:major8               3.620   -6.5%    -5.9%   none -253, xml +10, arg -7, copy -1
+  key16:outonly              3.675   -5.0%    -4.4%   none -193, arg -3, xml +2, copy -1
+  key16:recent2              3.699   -4.4%    -3.5%   none -193, copy +12, xml +11, arg -1
+  key16:recent4              3.619   -6.5%    -5.6%   none -254, xml +11, copy -6, arg -3
+  key16:recent8              3.428  -11.4%   -10.5%   none -441, xml +12, copy -11, arg -3
+  key32:agree2               3.948   +2.0%    +2.7%   copy +69, xml +16, none -5, arg -3
+  key32:agree4               3.948   +2.0%    +2.7%   copy +70, xml +16, none -5, arg -3
+  key32:agree8               3.945   +1.9%    +2.7%   copy +70, xml +16, none -8, arg -3
+  key32:agreeR4              3.918   +1.2%    +2.0%   copy +41, xml +11, none -4
+  key32:cur                  3.870   +0.0%    +0.7%   
+  key32:hind2                3.967   +2.5%    +3.2%   copy +82, xml +16, none -1, arg +1
+  key32:hind4                3.976   +2.7%    +3.5%   copy +89, xml +17, none -1, arg +1
+  key32:hind8                3.980   +2.8%    +3.6%   copy +92, xml +18, none -1, arg +1
+  key32:hyb16                3.942   +1.9%    +2.6%   copy +68, xml +7, arg -3, none -1
+  key32:longest              3.949   +2.0%    +2.8%   copy +70, xml +14, arg -3, none -2
+  key32:major2               3.823   -1.2%    -0.5%   none -63, copy +12, xml +8, arg -5
+  key32:major4               3.736   -3.5%    -2.8%   none -139, xml +8, arg -5, copy +2
+  key32:major8               3.615   -6.6%    -5.9%   none -252, xml +8, arg -7, copy -4
+  key32:outonly              3.674   -5.1%    -4.4%   none -193, arg -3, copy -1
+  key32:recent2              3.695   -4.5%    -3.5%   none -194, xml +12, copy +7, arg -1
+  key32:recent4              3.612   -6.7%    -5.7%   none -257, xml +12, copy -11, arg -3
+  key32:recent8              3.422  -11.6%   -10.5%   none -443, copy -14, xml +12, arg -3
+  perfect:agree2             4.468  +15.4%   +11.8%   xml +260, copy +195, none +139, name +3, arg +2
+  perfect:agree4             4.487  +15.9%   +12.1%   xml +265, copy +202, none +146, name +3, arg +2
+  perfect:agree8             4.494  +16.1%   +12.3%   xml +265, copy +207, none +147, name +3, arg +2
+  perfect:agreeR4            4.437  +14.6%   +10.9%   xml +248, copy +167, none +148, name +3, arg +2
+  perfect:cur                4.345  +12.3%    +8.9%   xml +218, none +132, copy +121, name +3, arg +2
+  perfect:hind2              4.517  +16.7%   +12.7%   xml +273, copy +223, none +146, name +3, arg +2
+  perfect:hind4              4.566  +18.0%   +13.6%   xml +288, copy +246, none +156, arg +3, name +3
+  perfect:hind8              4.588  +18.5%   +13.9%   xml +293, copy +259, none +159, arg +4, name +3
+  perfect:hyb16              4.416  +14.1%   +10.8%   xml +218, copy +191, none +132, name +3, arg +2
+  perfect:longest            4.471  +15.5%   +11.9%   xml +261, copy +201, none +135, name +3, arg +2
+  perfect:major2             4.389  +13.4%    +9.8%   xml +238, copy +141, none +135, name +3, arg +2
+  perfect:major4             4.364  +12.8%    +9.3%   xml +225, copy +140, none +123, arg +3, name +3
+  perfect:major8             4.346  +12.3%    +8.9%   xml +220, copy +135, none +116, arg +3, name +3
+  perfect:outonly            4.324  +11.7%    +8.4%   xml +205, none +129, copy +119, arg +2
+  perfect:recent2            4.311  +11.4%    +8.2%   xml +213, copy +117, none +106, name +3, arg +2
+  perfect:recent4            4.270  +10.3%    +7.4%   xml +196, copy +106, none +93, name +3, arg +2
+  perfect:recent8            4.247   +9.7%    +6.8%   xml +182, copy +103, none +90, arg +2
+  rejected rounds by class of the true token, and what could have delivered it:
+    arg      577: no verbatim copy (drafter-only) 98%, a >=4-token copy exists, not at the anchor key (mid-block key / splice) 1%, another of the top-8 occurrences has it 1%, anchor lookup (current key) has it 1%
+    copy     380: a >=4-token copy exists, not at the anchor key (mid-block key / splice) 42%, anchor lookup (current key) has it 21%, another of the top-8 occurrences has it 19%, no verbatim copy (drafter-only) 18%
+    xml      124: anchor lookup (current key) has it 69%, another of the top-8 occurrences has it 17%, a >=4-token copy exists, not at the anchor key (mid-block key / splice) 12%, no verbatim copy (drafter-only) 2%
+    eot       11: anchor lookup (current key) has it 100%
+    name       1: anchor lookup (current key) has it 100%
+
+=== s1000-think: 1409 rounds (585 lookup rounds), base 4.232 tok/round, 923 tok/s round time; engine lookup reproduced in 1403/1409 rounds
+  variant                tok/round    gain time-adj   gain by first-reject class (tokens/round x1000)
+  a2|k16:agree2              4.362   +3.1%    +1.5%   copy +94, xml +79, none -45, name +5, arg -3
+  a2|k16:agree4              4.334   +2.4%    +0.7%   copy +100, xml +79, none -79, name +5, arg -3
+  a2|k16:agree8              4.283   +1.2%    -0.7%   none -135, copy +101, xml +82, name +5, arg -3
+  a2|k16:agreeR4             4.333   +2.4%    +0.7%   copy +88, xml +67, none -57, name +5, arg -3
+  a2|k16:cur                 4.376   +3.4%    +1.9%   xml +67, none +44, copy +27, name +4, arg +2
+  a2|k16:hind2               4.500   +6.3%    +4.7%   copy +126, xml +89, none +49, name +5, arg -1
+  a2|k16:hind4               4.547   +7.4%    +5.7%   copy +150, xml +94, none +67, name +5, arg -1
+  a2|k16:hind8               4.575   +8.1%    +6.3%   copy +163, xml +99, none +75, name +5, arg +1
+  a2|k16:hyb16               4.402   +4.0%    +2.5%   copy +90, xml +82, none -4, name +4, arg -1
+  a2|k16:longest             4.402   +4.0%    +2.4%   copy +90, xml +82, none -4, name +3, arg -1
+  a2|k16:major2              4.291   +1.4%    -0.0%   none -109, xml +87, copy +79, name +3, arg -1
+  a2|k16:major4              4.238   +0.1%    -1.3%   none -161, xml +88, copy +81, arg -5, name +3
+  a2|k16:major8              4.207   -0.6%    -1.9%   none -189, xml +87, copy +79, arg -7, name +4
+  a2|k16:outonly             4.170   -1.5%    -2.7%   none -146, xml +67, copy +18, arg -1
+  a2|k16:recent2             4.141   -2.2%    -2.8%   none -237, copy +79, xml +68, arg -5, name +3
+  a2|k16:recent4             4.056   -4.2%    -4.7%   none -313, copy +79, xml +63, arg -9, name +3
+  a2|k16:recent8             3.973   -6.1%    -6.7%   none -333, xml +55, copy +24, arg -9, name +4
+  agree1:agree2              4.390   +3.7%    +0.4%   copy +126, xml +77, none -51, name +9, arg -4
+  agree1:agree4              4.375   +3.4%    -0.2%   copy +133, xml +77, none -74, name +9, arg -4
+  agree1:agree8              4.322   +2.1%    -1.5%   copy +135, none -131, xml +80, name +9, arg -4
+  agree1:agreeR4             4.383   +3.6%    +0.0%   copy +121, xml +75, none -51, name +9, arg -4
+  agree1:cur                 4.419   +4.4%    +1.3%   xml +80, copy +55, none +42, name +8, arg +2
+  agree1:hind2               4.537   +7.2%    +3.8%   copy +162, xml +91, none +44, name +9, arg -1
+  agree1:hind4               4.605   +8.8%    +5.2%   copy +192, xml +96, none +78, name +9, arg -1
+  agree1:hind8               4.634   +9.5%    +5.8%   copy +207, xml +101, none +84, name +9, arg +1
+  agree1:hyb16               4.439   +4.9%    +1.8%   copy +118, xml +84, name +8, none -2, arg -1
+  agree1:longest             4.433   +4.7%    +1.6%   copy +119, xml +80, name +7, none -4, arg -1
+  agree1:major2              4.309   +1.8%    -1.2%   none -123, copy +109, xml +85, name +7, arg -1
+  agree1:major4              4.253   +0.5%    -2.5%   none -175, copy +107, xml +86, name +7, arg -5
+  agree1:major8              4.208   -0.6%    -3.4%   none -205, copy +99, xml +81, name +8, arg -7
+  agree1:outonly             4.210   -0.5%    -3.4%   none -152, xml +79, copy +48, name +4, arg -2
+  agree1:recent2             4.157   -1.8%    -4.0%   none -251, copy +107, xml +71, arg -5, name +3
+  agree1:recent4             4.079   -3.6%    -5.7%   none -325, copy +106, xml +71, arg -9, name +3
+  agree1:recent8             3.996   -5.6%    -7.6%   none -345, xml +62, copy +51, arg -9, name +4
+  agree1w:agree2             4.304   +1.7%    +0.9%   copy +111, none -84, xml +45, arg -4, name +4
+  agree1w:agree4             4.280   +1.1%    +0.2%   copy +116, none -115, xml +46, arg -4, name +4
+  agree1w:agree8             4.228   -0.1%    -1.1%   none -171, copy +118, xml +49, arg -4, name +4
+  agree1w:agreeR4            4.288   +1.3%    +0.4%   copy +104, none -92, xml +44, arg -4, name +4
+  agree1w:cur                4.333   +2.4%    +1.7%   xml +43, copy +42, none +11, name +3, arg +1
+  agree1w:hind2              4.437   +4.8%    +4.0%   copy +143, xml +54, none +6, name +4, arg -2
+  agree1w:hind4              4.491   +6.1%    +5.2%   copy +172, xml +59, none +26, name +4, arg -2
+  agree1w:hind8              4.518   +6.8%    +5.8%   copy +187, xml +64, none +31, name +4
+  agree1w:hyb16              4.352   +2.8%    +2.1%   copy +104, xml +48, none -33, name +3, arg -2
+  agree1w:longest            4.348   +2.7%    +2.0%   copy +104, xml +47, none -35, arg -2, name +2
+  agree1w:major2             4.233   +0.0%    -0.7%   none -148, copy +97, xml +52, arg -2, name +2
+  agree1w:major4             4.179   -1.3%    -1.9%   none -199, copy +97, xml +53, arg -6, name +2
+  agree1w:major8             4.136   -2.3%    -2.9%   none -229, copy +89, xml +48, arg -8, name +3
+  agree1w:outonly            4.128   -2.5%    -3.1%   none -181, xml +43, copy +35, arg -3, name +1
+  agree1w:recent2            4.091   -3.3%    -3.4%   none -272, copy +94, xml +42, arg -6, name +1
+  agree1w:recent4            4.011   -5.2%    -5.2%   none -346, copy +92, xml +42, arg -9, name +1
+  agree1w:recent8            3.930   -7.1%    -7.1%   none -366, copy +37, xml +34, arg -9, name +1
+  agree2:agree2              4.342   +2.6%    +1.1%   copy +94, xml +59, none -45, name +5, arg -3
+  agree2:agree4              4.314   +1.9%    +0.3%   copy +100, none -79, xml +60, name +5, arg -3
+  agree2:agree8              4.263   +0.7%    -1.0%   none -135, copy +101, xml +62, name +5, arg -3
+  agree2:agreeR4             4.323   +2.1%    +0.5%   copy +88, xml +57, none -57, name +5, arg -3
+  agree2:cur                 4.365   +3.1%    +1.7%   xml +58, none +44, copy +25, name +4, arg +2
+  agree2:hind2               4.479   +5.8%    +4.3%   copy +124, xml +70, none +49, name +5, arg -1
+  agree2:hind4               4.526   +6.9%    +5.3%   copy +148, xml +75, none +67, name +5, arg -1
+  agree2:hind8               4.554   +7.6%    +5.9%   copy +160, xml +79, none +75, name +5, arg +1
+  agree2:hyb16               4.385   +3.6%    +2.2%   copy +88, xml +62, name +4, arg -1
+  agree2:longest             4.385   +3.6%    +2.2%   copy +88, xml +62, name +3, arg -1, none +1
+  agree2:major2              4.271   +0.9%    -0.3%   none -109, copy +79, xml +67, name +3, arg -1
+  agree2:major4              4.218   -0.3%    -1.6%   none -161, copy +81, xml +68, arg -5, name +3
+  agree2:major8              4.187   -1.1%    -2.3%   none -189, copy +79, xml +67, arg -7, name +4
+  agree2:outonly             4.160   -1.7%    -2.9%   none -146, xml +57, copy +18, arg -1
+  agree2:recent2             4.124   -2.5%    -3.1%   none -237, copy +77, xml +54, arg -5, name +3
+  agree2:recent4             4.045   -4.4%    -4.9%   none -313, copy +77, xml +54, arg -9, name +3
+  agree2:recent8             3.962   -6.4%    -6.9%   none -333, xml +45, copy +22, arg -9, name +4
+  agree3:agree2              4.243   +0.3%    -0.1%   copy +76, none -72, xml +11, arg -5, name +1
+  agree3:agree4              4.207   -0.6%    -1.1%   none -114, copy +81, xml +11, arg -5, name +1
+  agree3:agree8              4.155   -1.8%    -2.3%   none -170, copy +82, xml +14, arg -5, name +1
+  agree3:agreeR4             4.215   -0.4%    -0.9%   none -92, copy +69, xml +9, arg -5, name +1
+  agree3:cur                 4.267   +0.8%    +0.5%   none +22, xml +6, copy +6
+  agree3:hind2               4.369   +3.2%    +2.9%   copy +101, none +19, xml +18, arg -3, name +1
+  agree3:hind4               4.407   +4.1%    +3.7%   copy +123, none +30, xml +23, arg -3, name +1
+  agree3:hind8               4.431   +4.7%    +4.2%   copy +136, none +34, xml +28, name +1, arg -1
+  agree3:hyb16               4.287   +1.3%    +1.0%   copy +70, none -22, xml +11, arg -4
+  agree3:longest             4.287   +1.3%    +1.0%   copy +73, none -25, xml +11, arg -4, name -1
+  agree3:major2              4.182   -1.2%    -1.5%   none -126, copy +65, xml +16, arg -4, name -1
+  agree3:major4              4.128   -2.5%    -2.7%   none -179, copy +66, xml +16, arg -7, name -1
+  agree3:major8              4.096   -3.2%    -3.4%   none -207, copy +65, xml +16, arg -9
+  agree3:outonly             4.066   -3.9%    -4.1%   none -168, xml +6, arg -4
+  agree3:recent2             4.041   -4.5%    -4.1%   none -256, copy +62, xml +11, arg -7, name -1
+  agree3:recent4             3.961   -6.4%    -6.0%   none -331, copy +60, xml +11, arg -11, name -1
+  agree3:recent8             3.879   -8.3%    -7.9%   none -350, arg -11, copy +6, xml +2
+  keep:agree2                4.205   -0.6%    -0.3%   none -97, copy +69, arg -5, xml +4, name +1
+  keep:agree4                4.170   -1.5%    -1.1%   none -135, copy +71, xml +5, arg -5, name +1
+  keep:agree8                4.117   -2.7%    -2.4%   none -192, copy +72, xml +8, arg -5, name +1
+  keep:agreeR4               4.178   -1.3%    -0.9%   none -112, copy +59, arg -5, xml +3, name +1
+  keep:cur                   4.236   +0.1%    +0.4%   copy +4
+  keep:hind2                 4.326   +2.2%    +2.6%   copy +94, xml +11, none -11, arg -3, name +1
+  keep:hind4                 4.356   +2.9%    +3.3%   copy +114, xml +16, none -5, arg -3, name +1
+  keep:hind8                 4.378   +3.5%    +3.9%   copy +126, xml +21, none -2, name +1, arg -1
+  keep:hyb16                 4.253   +0.5%    +0.8%   copy +64, none -44, xml +4, arg -4
+  keep:longest               4.253   +0.5%    +0.8%   copy +67, none -47, xml +4, arg -4, name -1
+  keep:major2                4.150   -1.9%    -1.6%   none -146, copy +60, xml +9, arg -4, name -1
+  keep:major4                4.097   -3.2%    -2.9%   none -198, copy +61, xml +10, arg -7, name -1
+  keep:major8                4.070   -3.8%    -3.5%   none -224, copy +61, xml +10, arg -9
+  keep:outonly               4.041   -4.5%    -4.2%   none -185, arg -4, copy -3
+  keep:recent2               4.023   -4.9%    -4.1%   none -264, copy +56, xml +7, arg -7, name -1
+  keep:recent4               3.940   -6.9%    -6.0%   none -339, copy +52, arg -11, xml +7, name -1
+  keep:recent8               3.867   -8.6%    -7.8%   none -357, arg -11, xml +2
+  key16:agree2               4.237   +0.1%    +0.3%   none -95, copy +72, xml +32, arg -5, name +1
+  key16:agree4               4.202   -0.7%    -0.5%   none -133, copy +74, xml +33, arg -5, name +1
+  key16:agree8               4.149   -2.0%    -1.8%   none -190, copy +75, xml +35, arg -5, name +1
+  key16:agreeR4              4.200   -0.8%    -0.5%   none -111, copy +62, xml +21, arg -5, name +1
+  key16:cur                  4.248   +0.4%    +0.6%   xml +9, copy +6, none +1
+  key16:hind2                4.359   +3.0%    +3.2%   copy +99, xml +38, none -9, arg -3, name +1
+  key16:hind4                4.389   +3.7%    +3.9%   copy +119, xml +43, none -4, arg -3, name +1
+  key16:hind8                4.412   +4.2%    +4.5%   copy +131, xml +48, name +1, none -1, arg -1
+  key16:hyb16                4.282   +1.2%    +1.3%   copy +69, none -47, xml +32, arg -4
+  key16:longest              4.282   +1.2%    +1.3%   copy +72, none -50, xml +32, arg -4, name -1
+  key16:major2               4.180   -1.2%    -1.1%   none -145, copy +60, xml +37, arg -4, name -1
+  key16:major4               4.126   -2.5%    -2.3%   none -197, copy +61, xml +38, arg -7, name -1
+  key16:major8               4.098   -3.2%    -3.0%   none -223, copy +61, xml +37, arg -9
+  key16:outonly              4.051   -4.3%    -4.0%   none -184, xml +9, arg -4, copy -3
+  key16:recent2              4.048   -4.4%    -3.6%   none -263, copy +61, xml +26, arg -7, name -1
+  key16:recent4              3.960   -6.4%    -5.7%   none -339, copy +57, xml +21, arg -11, name -1
+  key16:recent8              3.882   -8.3%    -7.5%   none -356, xml +15, arg -11, copy +2
+  key32:agree2               4.214   -0.4%    -0.1%   none -97, copy +69, xml +13, arg -5, name +1
+  key32:agree4               4.178   -1.3%    -1.0%   none -135, copy +71, xml +13, arg -5, name +1
+  key32:agree8               4.126   -2.5%    -2.2%   none -192, copy +72, xml +16, arg -5, name +1
+  key32:agreeR4              4.182   -1.2%    -0.8%   none -112, copy +59, xml +6, arg -5, name +1
+  key32:cur                  4.236   +0.1%    +0.4%   copy +4
+  key32:hind2                4.334   +2.4%    +2.7%   copy +94, xml +20, none -11, arg -3, name +1
+  key32:hind4                4.364   +3.1%    +3.5%   copy +114, xml +25, none -5, arg -3, name +1
+  key32:hind8                4.387   +3.7%    +4.0%   copy +126, xml +30, none -2, name +1, arg -1
+  key32:hyb16                4.261   +0.7%    +1.0%   copy +64, none -44, xml +13, arg -4
+  key32:longest              4.261   +0.7%    +1.0%   copy +67, none -47, xml +13, arg -4, name -1
+  key32:major2               4.159   -1.7%    -1.4%   none -146, copy +60, xml +18, arg -4, name -1
+  key32:major4               4.106   -3.0%    -2.7%   none -198, copy +61, xml +18, arg -7, name -1
+  key32:major8               4.078   -3.6%    -3.4%   none -224, copy +61, xml +18, arg -9
+  key32:outonly              4.041   -4.5%    -4.2%   none -185, arg -4, copy -3
+  key32:recent2              4.032   -4.7%    -3.9%   none -264, copy +56, xml +16, arg -7, name -1
+  key32:recent4              3.949   -6.7%    -5.9%   none -339, copy +52, xml +16, arg -11, name -1
+  key32:recent8              3.875   -8.4%    -7.6%   none -357, xml +11, arg -11
+  perfect:agree2             4.939  +16.7%   +12.4%   xml +273, copy +261, none +143, name +16, arg +8, think +6
+  perfect:agree4             4.959  +17.2%   +12.6%   xml +271, copy +271, none +155, name +16, arg +8, think +6
+  perfect:agree8             4.964  +17.3%   +12.7%   xml +274, copy +273, none +155, name +16, arg +8, think +6
+  perfect:agreeR4            4.938  +16.7%   +12.2%   xml +267, copy +254, none +155, name +16, arg +8, think +6
+  perfect:cur                4.847  +14.5%   +10.6%   xml +275, copy +166, none +148, name +11, arg +8, think +6
+  perfect:hind2              5.098  +20.5%   +15.3%   xml +349, copy +319, none +167, name +16, arg +9, think +6
+  perfect:hind4              5.199  +22.9%   +17.0%   xml +370, copy +369, none +194, name +16, think +9, arg +9
+  perfect:hind8              5.235  +23.7%   +17.6%   copy +392, xml +376, none +199, name +16, think +11, arg +10
+  perfect:hyb16              4.920  +16.3%   +12.1%   xml +280, copy +233, none +148, name +11, arg +8, think +6
+  perfect:longest            4.923  +16.3%   +12.1%   xml +282, copy +238, none +144, name +11, arg +8, think +6
+  perfect:major2             4.960  +17.2%   +12.9%   xml +319, copy +251, none +131, name +11, arg +8, think +6
+  perfect:major4             4.968  +17.4%   +13.0%   xml +325, copy +252, none +131, name +11, think +9, arg +7
+  perfect:major8             4.944  +16.8%   +12.6%   xml +318, copy +241, none +126, name +11, think +9, arg +7
+  perfect:outonly            4.823  +14.0%   +10.1%   xml +272, copy +160, none +137, arg +11, think +6, name +4
+  perfect:recent2            4.857  +14.8%   +10.9%   xml +253, copy +238, none +111, arg +9, name +7, think +6
+  perfect:recent4            4.806  +13.6%    +9.9%   xml +224, copy +221, none +108, arg +9, name +7, think +6
+  perfect:recent8            4.734  +11.9%    +8.4%   xml +214, copy +160, none +106, arg +9, name +7, think +6
+  rejected rounds by class of the true token, and what could have delivered it:
+    copy     332: a >=4-token copy exists, not at the anchor key (mid-block key / splice) 38%, another of the top-8 occurrences has it 26%, anchor lookup (current key) has it 25%, no verbatim copy (drafter-only) 11%
+    arg      242: no verbatim copy (drafter-only) 88%, a >=4-token copy exists, not at the anchor key (mid-block key / splice) 7%, anchor lookup (current key) has it 3%, another of the top-8 occurrences has it 1%
+    xml      105: anchor lookup (current key) has it 72%, another of the top-8 occurrences has it 20%, a >=4-token copy exists, not at the anchor key (mid-block key / splice) 8%
+    think     46: no verbatim copy (drafter-only) 76%, anchor lookup (current key) has it 13%, a >=4-token copy exists, not at the anchor key (mid-block key / splice) 7%, another of the top-8 occurrences has it 4%
+    eot        9: anchor lookup (current key) has it 89%, another of the top-8 occurrences has it 11%
+    prose      5: no verbatim copy (drafter-only) 100%
+    name       4: anchor lookup (current key) has it 75%, another of the top-8 occurrences has it 25%
+
+=== s1000-think: 3334 rounds (1202 lookup rounds), base 4.023 tok/round, 899 tok/s round time; engine lookup reproduced in 3304/3334 rounds
+  variant                tok/round    gain time-adj   gain by first-reject class (tokens/round x1000)
+  a2|k16:agree2              4.154   +3.3%    +2.1%   copy +86, xml +51, none -4, arg -4, name +2
+  a2|k16:agree4              4.147   +3.1%    +1.8%   copy +91, xml +52, none -18, arg -4, name +2
+  a2|k16:agree8              4.127   +2.6%    +1.2%   copy +92, xml +54, none -42, arg -4, name +2
+  a2|k16:agreeR4             4.130   +2.6%    +1.4%   copy +69, xml +45, none -7, arg -2, name +2
+  a2|k16:cur                 4.107   +2.1%    +1.2%   xml +36, none +31, copy +14, name +1, arg +0
+  a2|k16:hind2               4.228   +5.1%    +4.0%   copy +107, xml +58, none +39, name +2, arg -1
+  a2|k16:hind4               4.259   +5.9%    +4.6%   copy +123, xml +62, none +49, name +2, arg -1
+  a2|k16:hind8               4.277   +6.3%    +5.0%   copy +131, xml +66, none +54, name +2, arg +0
+  a2|k16:hyb16               4.161   +3.4%    +2.5%   copy +82, xml +46, none +11, arg -3, name +1
+  a2|k16:longest             4.169   +3.6%    +2.6%   copy +83, xml +52, none +12, arg -3, name +1
+  a2|k16:major2              4.051   +0.7%    -0.2%   none -66, xml +52, copy +46, arg -4, name +1
+  a2|k16:major4              3.979   -1.1%    -1.9%   none -133, xml +53, copy +41, arg -6, name +1
+  a2|k16:major8              3.893   -3.2%    -4.0%   none -211, xml +52, copy +36, arg -8, name +1
+  a2|k16:outonly             3.906   -2.9%    -3.7%   none -160, xml +36, copy +9, arg -3
+  a2|k16:recent2             3.903   -3.0%    -3.3%   none -205, xml +43, copy +43, arg -3, name +1
+  a2|k16:recent4             3.822   -5.0%    -5.3%   none -272, xml +41, copy +33, arg -6, name +1
+  a2|k16:recent8             3.675   -8.7%    -8.9%   none -389, xml +38, copy +7, arg -6, name +1
+  agree1:agree2              4.193   +4.2%    +1.0%   copy +115, xml +62, arg -7, name +4, none -3
+  agree1:agree4              4.195   +4.3%    +0.9%   copy +120, xml +64, none -9, arg -7, name +4
+  agree1:agree8              4.174   +3.8%    +0.2%   copy +122, xml +65, none -32, arg -8, name +4
+  agree1:agreeR4             4.184   +4.0%    +0.6%   copy +98, xml +63, arg -6, name +4, none +1
+  agree1:cur                 4.159   +3.4%    +0.6%   xml +58, copy +43, none +34, arg -3, name +3
+  agree1:hind2               4.277   +6.3%    +3.1%   copy +139, xml +73, none +42, arg -5, name +4
+  agree1:hind4               4.321   +7.4%    +4.0%   copy +159, xml +78, none +62, arg -5, name +4
+  agree1:hind8               4.341   +7.9%    +4.4%   copy +170, xml +80, none +68, arg -4, name +4
+  agree1:hyb16               4.205   +4.5%    +1.7%   copy +109, xml +60, none +16, arg -6, name +3
+  agree1:longest             4.208   +4.6%    +1.7%   copy +110, xml +64, none +14, arg -6, name +3
+  agree1:major2              4.086   +1.6%    -1.2%   copy +74, none -69, xml +63, arg -8, name +3
+  agree1:major4              4.012   -0.3%    -2.9%   none -132, copy +68, xml +59, arg -10, name +3
+  agree1:major8              3.918   -2.6%    -5.1%   none -214, copy +60, xml +57, arg -11, name +3
+  agree1:outonly             3.954   -1.7%    -4.3%   none -160, xml +57, copy +39, arg -7, name +2
+  agree1:recent2             3.933   -2.2%    -4.4%   none -209, copy +68, xml +57, arg -7, name +1
+  agree1:recent4             3.851   -4.3%    -6.3%   none -276, copy +58, xml +54, arg -9, name +1
+  agree1:recent8             3.703   -8.0%    -9.8%   none -393, xml +49, copy +32, arg -10, name +1
+  agree1w:agree2             4.125   +2.5%    +1.9%   copy +103, xml +38, none -32, arg -8, name +2
+  agree1w:agree4             4.121   +2.4%    +1.7%   copy +107, none -43, xml +40, arg -8, name +2
+  agree1w:agree8             4.100   +1.9%    +1.1%   copy +109, none -66, xml +41, arg -8, name +2
+  agree1w:agreeR4            4.110   +2.2%    +1.4%   copy +85, xml +39, none -33, arg -6, name +2
+  agree1w:cur                4.095   +1.8%    +1.3%   copy +32, xml +32, none +10, arg -4, name +1
+  agree1w:hind2              4.199   +4.4%    +3.8%   copy +125, xml +45, none +9, arg -5, name +2
+  agree1w:hind4              4.235   +5.3%    +4.6%   copy +145, xml +49, none +21, arg -5, name +2
+  agree1w:hind8              4.253   +5.7%    +5.0%   copy +154, xml +52, none +26, arg -4, name +2
+  agree1w:hyb16              4.141   +2.9%    +2.4%   copy +98, xml +34, none -9, arg -7, name +1
+  agree1w:longest            4.142   +3.0%    +2.4%   copy +98, xml +38, none -12, arg -7, name +1
+  agree1w:major2             4.022   -0.0%    -0.5%   none -94, copy +63, xml +37, arg -8, name +1
+  agree1w:major4             3.949   -1.8%    -2.3%   none -158, copy +58, xml +35, arg -10, name +1
+  agree1w:major8             3.857   -4.1%    -4.5%   none -238, copy +50, xml +33, arg -12, name +1
+  agree1w:outonly            3.892   -3.3%    -3.7%   none -184, xml +31, copy +28, arg -7, name +1
+  agree1w:recent2            3.879   -3.6%    -3.6%   none -229, copy +57, xml +34, arg -7, name +0
+  agree1w:recent4            3.797   -5.6%    -5.6%   none -296, copy +47, xml +33, arg -10, name +0
+  agree1w:recent8            3.651   -9.3%    -9.1%   none -413, xml +28, copy +21, arg -10, name +1
+  agree2:agree2              4.144   +3.0%    +2.0%   copy +84, xml +39, arg -4, name +2, none -1
+  agree2:agree4              4.136   +2.8%    +1.6%   copy +89, xml +41, none -16, arg -4, name +2
+  agree2:agree8              4.115   +2.3%    +1.0%   copy +91, xml +42, none -39, arg -4, name +2
+  agree2:agreeR4             4.125   +2.5%    +1.3%   copy +67, xml +40, none -5, arg -2, name +2
+  agree2:cur                 4.105   +2.0%    +1.2%   none +34, xml +33, copy +13, name +1, arg +0
+  agree2:hind2               4.217   +4.8%    +3.8%   copy +104, xml +47, none +42, name +2, arg -1
+  agree2:hind4               4.247   +5.6%    +4.4%   copy +120, xml +51, none +51, name +2, arg -1
+  agree2:hind8               4.264   +6.0%    +4.8%   copy +128, none +57, xml +54, name +2, arg +0
+  agree2:hyb16               4.151   +3.2%    +2.3%   copy +79, xml +35, none +15, arg -3, name +1
+  agree2:longest             4.159   +3.4%    +2.5%   copy +80, xml +41, none +16, arg -3, name +1
+  agree2:major2              4.040   +0.4%    -0.4%   none -64, copy +44, xml +40, arg -4, name +1
+  agree2:major4              3.967   -1.4%    -2.1%   none -130, xml +40, copy +39, arg -6, name +1
+  agree2:major8              3.882   -3.5%    -4.2%   none -209, xml +40, copy +34, arg -8, name +1
+  agree2:outonly             3.903   -3.0%    -3.7%   none -159, xml +32, copy +9, arg -3
+  agree2:recent2             3.893   -3.2%    -3.5%   none -203, copy +40, xml +34, arg -3, name +1
+  agree2:recent4             3.813   -5.2%    -5.4%   none -271, xml +34, copy +31, arg -6, name +1
+  agree2:recent8             3.665   -8.9%    -9.0%   none -388, xml +30, arg -6, copy +4, name +1
+  agree3:agree2              4.084   +1.5%    +1.4%   copy +74, none -23, xml +12, arg -4, name +1
+  agree3:agree4              4.070   +1.2%    +1.0%   copy +77, none -40, xml +12, arg -4, name +1
+  agree3:agree8              4.047   +0.6%    +0.4%   copy +78, none -64, xml +13, arg -4, name +1
+  agree3:agreeR4             4.059   +0.9%    +0.7%   copy +55, none -29, xml +11, arg -2, name +1
+  agree3:cur                 4.051   +0.7%    +0.7%   none +18, xml +5, copy +5
+  agree3:hind2               4.149   +3.1%    +3.1%   copy +92, none +19, xml +15, arg -1, name +1
+  agree3:hind4               4.173   +3.7%    +3.6%   copy +107, none +25, xml +18, arg -1, name +1
+  agree3:hind8               4.187   +4.1%    +3.9%   copy +114, none +29, xml +21, name +1, arg +0
+  agree3:hyb16               4.097   +1.8%    +1.8%   copy +71, xml +7, arg -3, none -1
+  agree3:longest             4.103   +2.0%    +2.0%   copy +73, xml +11, arg -3, none -1, name -0
+  agree3:major2              3.987   -0.9%    -0.9%   none -79, copy +37, xml +10, arg -4, name -0
+  agree3:major4              3.913   -2.7%    -2.7%   none -145, copy +31, xml +10, arg -6, name -0
+  agree3:major8              3.827   -4.9%    -4.8%   none -224, copy +26, xml +9, arg -8
+  agree3:outonly             3.850   -4.3%    -4.3%   none -175, xml +4, arg -3, copy +1
+  agree3:recent2             3.845   -4.4%    -3.9%   none -216, copy +32, xml +9, arg -3, name -0
+  agree3:recent4             3.763   -6.5%    -5.9%   none -284, copy +22, xml +9, arg -6, name -0
+  agree3:recent8             3.616  -10.1%    -9.6%   none -401, arg -6, xml +5, copy -4
+  keep:agree2                4.052   +0.7%    +1.3%   copy +69, none -43, xml +7, arg -4, name +1
+  keep:agree4                4.037   +0.4%    +0.9%   copy +70, none -60, xml +7, arg -4, name +1
+  keep:agree8                4.014   -0.2%    +0.3%   none -85, copy +71, xml +8, arg -4, name +1
+  keep:agreeR4               4.026   +0.1%    +0.7%   none -49, copy +48, xml +6, arg -2, name +1
+  keep:cur                   4.025   +0.0%    +0.6%   copy +1
+  keep:hind2                 4.115   +2.3%    +2.9%   copy +87, xml +10, none -5, arg -1, name +1
+  keep:hind4                 4.133   +2.7%    +3.3%   copy +100, xml +13, none -3, arg -1, name +1
+  keep:hind8                 4.145   +3.0%    +3.6%   copy +106, xml +16, none -1, name +1, arg +0
+  keep:hyb16                 4.069   +1.1%    +1.7%   copy +66, none -19, arg -3, xml +2
+  keep:longest               4.073   +1.3%    +1.8%   copy +69, none -21, xml +6, arg -3, name -0
+  keep:major2                3.957   -1.6%    -1.1%   none -98, copy +32, xml +5, arg -4, name -0
+  keep:major4                3.885   -3.4%    -2.9%   none -164, copy +27, arg -6, xml +5, name -0
+  keep:major8                3.803   -5.5%    -4.9%   none -241, copy +24, arg -8, xml +5
+  keep:outonly               3.829   -4.8%    -4.3%   none -189, arg -3, copy -2
+  keep:recent2               3.830   -4.8%    -3.9%   none -224, copy +28, xml +6, arg -3, name -0
+  keep:recent4               3.747   -6.9%    -5.9%   none -292, copy +16, xml +6, arg -6, name -0
+  keep:recent8               3.606  -10.4%    -9.4%   none -407, copy -8, arg -6, xml +4
+  key16:agree2               4.073   +1.3%    +1.7%   copy +73, none -43, xml +23, arg -4, name +1
+  key16:agree4               4.058   +0.9%    +1.3%   copy +74, none -59, xml +23, arg -4, name +1
+  key16:agree8               4.036   +0.3%    +0.7%   none -85, copy +75, xml +25, arg -4, name +1
+  key16:agreeR4              4.041   +0.4%    +0.9%   copy +52, none -49, xml +16, arg -2, name +1
+  key16:cur                  4.030   +0.2%    +0.6%   xml +4, copy +4, none -1
+  key16:hind2                4.136   +2.8%    +3.2%   copy +92, xml +25, none -4, arg -1, name +1
+  key16:hind4                4.154   +3.3%    +3.7%   copy +105, xml +28, none -2, arg -1, name +1
+  key16:hind8                4.167   +3.6%    +4.0%   copy +112, xml +32, none -1, name +1, arg +0
+  key16:hyb16                4.089   +1.6%    +2.0%   copy +71, none -20, xml +18, arg -3
+  key16:longest              4.094   +1.8%    +2.2%   copy +74, xml +22, none -22, arg -3, name -0
+  key16:major2               3.977   -1.1%    -0.7%   none -97, copy +35, xml +21, arg -4, name -0
+  key16:major4               3.906   -2.9%    -2.5%   none -163, copy +30, xml +22, arg -6, name -0
+  key16:major8               3.822   -5.0%    -4.6%   none -240, copy +25, xml +21, arg -8
+  key16:outonly              3.834   -4.7%    -4.2%   none -189, xml +5, arg -3, copy -2
+  key16:recent2              3.846   -4.4%    -3.6%   none -223, copy +33, xml +17, arg -3, name -0
+  key16:recent4              3.763   -6.5%    -5.6%   none -289, copy +21, xml +15, arg -6, name -0
+  key16:recent8              3.620  -10.0%    -9.1%   none -405, xml +13, arg -6, copy -5
+  key32:agree2               4.060   +0.9%    +1.5%   copy +69, none -43, xml +14, arg -4, name +1
+  key32:agree4               4.045   +0.5%    +1.1%   copy +70, none -60, xml +15, arg -4, name +1
+  key32:agree8               4.021   -0.0%    +0.5%   none -85, copy +71, xml +16, arg -4, name +1
+  key32:agreeR4              4.030   +0.2%    +0.7%   none -49, copy +48, xml +9, arg -2, name +1
+  key32:cur                  4.025   +0.0%    +0.6%   copy +1
+  key32:hind2                4.122   +2.5%    +3.0%   copy +87, xml +17, none -5, arg -1, name +1
+  key32:hind4                4.140   +2.9%    +3.5%   copy +100, xml +20, none -3, arg -1, name +1
+  key32:hind8                4.152   +3.2%    +3.8%   copy +106, xml +23, none -1, name +1, arg +0
+  key32:hyb16                4.077   +1.3%    +1.9%   copy +66, none -19, xml +9, arg -3
+  key32:longest              4.081   +1.4%    +2.0%   copy +69, none -21, xml +13, arg -3, name -0
+  key32:major2               3.965   -1.4%    -0.9%   none -98, copy +32, xml +12, arg -4, name -0
+  key32:major4               3.892   -3.3%    -2.7%   none -164, copy +27, xml +13, arg -6, name -0
+  key32:major8               3.811   -5.3%    -4.8%   none -241, copy +24, xml +12, arg -8
+  key32:outonly              3.829   -4.8%    -4.3%   none -189, arg -3, copy -2
+  key32:recent2              3.837   -4.6%    -3.7%   none -224, copy +28, xml +14, arg -3, name -0
+  key32:recent4              3.754   -6.7%    -5.8%   none -292, copy +16, xml +14, arg -6, name -0
+  key32:recent8              3.613  -10.2%    -9.2%   none -407, xml +11, copy -8, arg -6
+  perfect:agree2             4.667  +16.0%   +12.0%   xml +265, copy +223, none +140, name +8, arg +4, think +3
+  perfect:agree4             4.687  +16.5%   +12.4%   xml +268, copy +231, none +150, name +8, arg +4, think +3
+  perfect:agree8             4.692  +16.6%   +12.5%   xml +269, copy +235, none +151, name +8, arg +4, think +3
+  perfect:agreeR4            4.648  +15.5%   +11.5%   xml +256, copy +204, none +151, name +8, arg +4, think +3
+  perfect:cur                4.558  +13.3%    +9.7%   xml +242, copy +140, none +139, name +6, arg +4, think +3
+  perfect:hind2              4.763  +18.4%   +13.9%   xml +305, copy +264, none +155, name +8, arg +5, think +3
+  perfect:hind4              4.834  +20.2%   +15.1%   xml +323, copy +298, none +172, name +8, arg +5, think +4
+  perfect:hind8              4.861  +20.8%   +15.6%   xml +328, copy +315, none +176, name +8, arg +6, think +4
+  perfect:hyb16              4.629  +15.1%   +11.4%   xml +244, copy +209, none +139, name +6, arg +4, think +3
+  perfect:longest            4.662  +15.9%   +12.0%   xml +270, copy +217, none +139, name +6, arg +4, think +3
+  perfect:major2             4.630  +15.1%   +11.2%   xml +272, copy +187, none +133, name +6, arg +4, think +3
+  perfect:major4             4.619  +14.8%   +11.0%   xml +268, copy +187, none +127, name +6, arg +4, think +4
+  perfect:major8             4.599  +14.3%   +10.6%   xml +261, copy +180, none +120, name +6, arg +4, think +4
+  perfect:outonly            4.535  +12.7%    +9.2%   xml +233, copy +136, none +132, arg +5, think +3, name +2
+  perfect:recent2            4.541  +12.9%    +9.4%   xml +230, copy +168, none +108, arg +4, name +4, think +3
+  perfect:recent4            4.496  +11.8%    +8.5%   xml +208, copy +155, none +99, arg +4, name +4, think +3
+  perfect:recent8            4.453  +10.7%    +7.5%   xml +196, copy +127, none +97, arg +4, name +3, think +2
+  rejected rounds by class of the true token, and what could have delivered it:
+    arg      819: no verbatim copy (drafter-only) 95%, a >=4-token copy exists, not at the anchor key (mid-block key / splice) 3%, anchor lookup (current key) has it 1%, another of the top-8 occurrences has it 1%
+    copy     712: a >=4-token copy exists, not at the anchor key (mid-block key / splice) 40%, anchor lookup (current key) has it 23%, another of the top-8 occurrences has it 22%, no verbatim copy (drafter-only) 15%
+    xml      229: anchor lookup (current key) has it 71%, another of the top-8 occurrences has it 18%, a >=4-token copy exists, not at the anchor key (mid-block key / splice) 10%, no verbatim copy (drafter-only) 1%
+    think     46: no verbatim copy (drafter-only) 76%, anchor lookup (current key) has it 13%, a >=4-token copy exists, not at the anchor key (mid-block key / splice) 7%, another of the top-8 occurrences has it 4%
+    eot       20: anchor lookup (current key) has it 95%, another of the top-8 occurrences has it 5%
+    prose      5: no verbatim copy (drafter-only) 100%
+    name       5: anchor lookup (current key) has it 80%, another of the top-8 occurrences has it 20%
