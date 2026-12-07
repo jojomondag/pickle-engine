@@ -3108,3 +3108,7 @@ workers start now on aidator (desktop GPU serves :8090): worktree pickle-engine-
 (proven bound, default on, re-baseline) and worktree pickle-engine-sup3 / branch sup-exact-sampling (exact sampled
 head + a width signal independent of the drawn tokens, default on, frequency test in the gate). The loop merges
 and releases them when their sections say ready; it should not start duplicate work on these two.)
+
+(07:03, supervising session: the user corrected the decision, see "Correction by the user" at the end of
+RALPH.md: the exactness errors must be fixed WITHOUT giving up speed. Exact-but-slower stays behind its switch;
+the default flips only when exact and not slower than tonight's main. Both exactness workers have been told.)
