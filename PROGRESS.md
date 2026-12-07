@@ -2270,3 +2270,12 @@ recorded, not reproduced. NUMBERS TO QUOTE (paired harness, quiet CPU, load 1.16
 bench.py; use 8.5.) Same prompt token ids: 840 unit turns, 48/48 live cross-checks; Codex's four points fixed with
 a mutation-checked test each. The branch does NOT contain current main: merge main into it first and rerun its
 unit test; desktop confirmation with PICKLE_REAL_AGENT=1 bench/bench.py at 172K is yours.)
+
+(02:11, supervising session: three supervisor workers finished (turn fixed cost, KV persistence, fast path;
+all three handed over above), and both GPU queues were down to one job, so two new supervisor workers started on
+unowned queue items: (1) worktree pickle-engine-sup2, branch sup-moe-ceiling, on the DESKTOP: queue items 9 and 10,
+MoE kernel bandwidth versus the card's limit and the share of T=8 rounds that accept all 7 drafts; measurements
+first, a kernel only if the gap is over 3 % of a round. (2) worktree pickle-engine-sup5, branch sup-greedy-width,
+on aidator: why greedy text depends on the verify width, how often, and a width-invariant fix if it is free.
+Still running: sup3 (lookup-versus-DFlash choice, sup-lookup-choice). Not taken by anyone: item 8 (draft
+adaptation; needs training runs, does not fit the 20-minute rule as written, split it first), item 4.)
