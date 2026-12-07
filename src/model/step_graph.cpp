@@ -78,7 +78,18 @@ StepRunner::StepRunner(ModelRuntime& rt, bool use_graphs, bool mtp, bool logit_d
     in_mapped_    = static_cast<const StepInDev*>(host_.device_ptr());
     out_mapped_   = reinterpret_cast<StepOutDev*>(static_cast<unsigned char*>(host_.device_ptr()) +
                                                 align_up(sizeof(StepInDev)));
+    if (greedy_probe()) {
+        probe_proxy_ = DeviceBuffer(sizeof(float) * std::size_t(kStepMaxTokens) * dims::kVocab);
+    }
     set_sampling(k::SamplingConfig{});
+}
+
+bool greedy_probe() {
+    static const bool on = [] {
+        const char* v = std::getenv("PICKLE_GREEDY_PROBE");
+        return v != nullptr && std::atoi(v) != 0;
+    }();
+    return on;
 }
 
 void StepRunner::set_sampling(const k::SamplingConfig& config) {
@@ -244,7 +255,13 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
     if (!use_screened && !use_screened_sampled) {
         fwd.lm_head(ws.mix, T, ws.logits, s);
         if (logit_diagnostics_) step_logit_gaps(ws.logits, T, out_dev_, s);
+        if (greedy_probe()) step_logit_probe(ws.logits, T, out_dev_, s);
+    } else if (greedy_probe()) {
+        // Diagnostic: the full FP8 lm_head's top-2 of every row, beside the screened decision.
+        fwd.lm_head(ws.mix, T, ws.logits, s);
+        step_logit_probe(ws.logits, T, out_dev_, s);
     }
+    if (greedy_probe()) step_mix_probe(ws.mix, T, out_dev_, s);
     bool transition_done = false;
     if (T == 1) {
         if (use_screened) {
@@ -320,6 +337,17 @@ void StepRunner::enqueue_step(int32_t T, cudaStream_t s, bool draft) {
                     bg ? kBackgroundFoldCtas : 0);
         k::ple_fold(st.ple_conv_state(), ws.c_record, &out_dev_->licensed_count, T, bg ? bg : s);
     }
+    if (use_screened && greedy_probe()) {
+        static const bool kTop4 = [] {
+            const char* v = std::getenv("PICKLE_SCREEN_TOP4");
+            return v != nullptr && std::atoi(v) != 0;
+        }();
+        const auto& q2 = rt_.weights().lm_head_q2();
+        auto* proxy    = static_cast<float*>(probe_proxy_.p);
+        step_screen_proxy_dump(ws.mix, T, q2.codes, q2.scales, dims::kVocab, scratch_, kTop4, proxy, s);
+        step_screen_probe(ws.logits, proxy, T, kTop4 ? kScreenSampledCands : kScreenCands, out_dev_,
+                          scratch_, s);
+    }
     if (dflash_) {
         if (ctx_async) {
             fwd.dflash_context_join(s);
@@ -370,9 +398,23 @@ StepResult StepRunner::finish(double seconds, bool draft) {
             std::fflush(dump);
         }
     }
+    if (greedy_probe()) {
+        std::memcpy(r.probe_id, out_host_->probe_id, sizeof(r.probe_id));
+        std::memcpy(r.probe_v, out_host_->probe_v, sizeof(r.probe_v));
+        std::memcpy(r.probe_mix, out_host_->probe_mix, sizeof(r.probe_mix));
+        std::memcpy(r.probe_inset, out_host_->probe_inset, sizeof(r.probe_inset));
+        std::memcpy(r.probe_rank_cta, out_host_->probe_rank_cta, sizeof(r.probe_rank_cta));
+        std::memcpy(r.probe_rank_glob, out_host_->probe_rank_glob, sizeof(r.probe_rank_glob));
+        std::memcpy(r.probe_proxy_t, out_host_->probe_proxy_t, sizeof(r.probe_proxy_t));
+        std::memcpy(r.probe_bound, out_host_->probe_bound, sizeof(r.probe_bound));
+        std::memcpy(r.probe_err, out_host_->probe_err, sizeof(r.probe_err));
+        std::memcpy(r.probe_fire, out_host_->probe_fire, sizeof(r.probe_fire));
+    }
     if (logit_diagnostics_) {
         std::memcpy(r.target_gap, out_host_->target_gap, sizeof(float) * std::size_t(r.count));
     }
+    r.fb_rows       = out_host_->fb_rows;
+    out_host_->fb_rows = 0;
     r.seconds       = seconds;
     last_mtp_count_ = r.mtp_count;
     last_mtp_.fill(0);
@@ -411,6 +453,8 @@ StepResult StepRunner::first_token(int32_t length) {
         first_logits_hash_ = h;
     }
     if (logit_diagnostics_) step_logit_gaps(ws.logits, 1, out_dev_, s);
+    if (greedy_probe()) step_logit_probe(ws.logits, 1, out_dev_, s);
+    if (greedy_probe()) step_mix_probe(ws.mix, 1, out_dev_, s);
     k::sample(ws.logits, 1, dims::kVocab, config_dev_, in_dev_->positions, k::kSamplePurposePrefill,
               out_dev_->licensed, ws.sample_ws, ws.sample_ws_bytes, s);
     step_finish_single(in_dev_, out_dev_, s);

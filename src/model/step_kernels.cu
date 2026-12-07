@@ -1,3 +1,4 @@
+#include <climits>
 #include "model/step_kernels.h"
 
 #include "core/device.h"
@@ -48,6 +49,43 @@ __global__ void logit_gaps_kernel(const float* logits, StepOutDev* out) {
     __syncthreads();
   }
   if (lane == 0) out->target_gap[blockIdx.x] = first[0] - second[0];
+}
+
+__global__ void logit_probe_kernel(const float* logits, StepOutDev* out) {
+  __shared__ float fa[256], fb[256];
+  __shared__ int ia[256], ib[256];
+  const int lane = threadIdx.x;
+  const float* row = logits + std::size_t(blockIdx.x) * dims::kVocab;
+  float a = -INFINITY, b = -INFINITY;
+  int xa = INT_MAX, xb = INT_MAX;
+  for (int i = lane; i < dims::kVocab; i += blockDim.x) {
+    const float v = row[i];
+    if (v > a) { b = a; xb = xa; a = v; xa = i; }
+    else if (v > b) { b = v; xb = i; }
+  }
+  fa[lane] = a; fb[lane] = b; ia[lane] = xa; ib[lane] = xb;
+  __syncthreads();
+  for (int stride = 128; stride; stride >>= 1) {
+    if (lane < stride) {
+      // merge two sorted pairs (a1>=b1), (a2>=b2); ties -> lower id first
+      float a1 = fa[lane], b1 = fb[lane], a2 = fa[lane + stride], b2 = fb[lane + stride];
+      int i1 = ia[lane], j1 = ib[lane], i2 = ia[lane + stride], j2 = ib[lane + stride];
+      const bool first1 = a1 > a2 || (a1 == a2 && i1 < i2);
+      float na = first1 ? a1 : a2; int nia = first1 ? i1 : i2;
+      float c1 = first1 ? b1 : a1; int ci1 = first1 ? j1 : i1;
+      float c2 = first1 ? a2 : b2; int ci2 = first1 ? i2 : j2;
+      const bool second1 = c1 > c2 || (c1 == c2 && ci1 < ci2);
+      fa[lane] = na; ia[lane] = nia;
+      fb[lane] = second1 ? c1 : c2; ib[lane] = second1 ? ci1 : ci2;
+    }
+    __syncthreads();
+  }
+  if (lane == 0) {
+    out->probe_id[blockIdx.x][0] = ia[0];
+    out->probe_id[blockIdx.x][1] = ib[0];
+    out->probe_v[blockIdx.x][0] = fa[0];
+    out->probe_v[blockIdx.x][1] = fb[0];
+  }
 }
 
 __global__ void mtp_transition_kernel(const StepInDev* in, const StepOutDev* out, int32_t T,
@@ -493,6 +531,32 @@ void step_finish_single(const StepInDev* in, StepOutDev* out, cudaStream_t s) {
 
 void step_logit_gaps(const float* logits, int32_t rows, StepOutDev* out, cudaStream_t s) {
   logit_gaps_kernel<<<rows, 256, 0, s>>>(logits, out);
+  CUDA_CHECK(cudaGetLastError());
+}
+
+__global__ void mix_probe_kernel(const __nv_bfloat16* mix, StepOutDev* out) {
+  __shared__ uint32_t h[256];
+  const auto* row = reinterpret_cast<const uint16_t*>(mix) + std::size_t(blockIdx.x) * dims::kHidden;
+  uint32_t acc = 0;
+  for (int i = threadIdx.x; i < dims::kHidden; i += blockDim.x) {
+    acc += (uint32_t(row[i]) + 1u) * (2654435761u * uint32_t(i + 1));
+  }
+  h[threadIdx.x] = acc;
+  __syncthreads();
+  for (int st = 128; st; st >>= 1) {
+    if (int(threadIdx.x) < st) h[threadIdx.x] += h[threadIdx.x + st];
+    __syncthreads();
+  }
+  if (threadIdx.x == 0) out->probe_mix[blockIdx.x] = h[0];
+}
+
+void step_mix_probe(const __nv_bfloat16* mix, int32_t rows, StepOutDev* out, cudaStream_t s) {
+  mix_probe_kernel<<<rows, 256, 0, s>>>(mix, out);
+  CUDA_CHECK(cudaGetLastError());
+}
+
+void step_logit_probe(const float* logits, int32_t rows, StepOutDev* out, cudaStream_t s) {
+  logit_probe_kernel<<<rows, 256, 0, s>>>(logits, out);
   CUDA_CHECK(cudaGetLastError());
 }
 

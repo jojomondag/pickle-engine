@@ -822,6 +822,25 @@ void Engine::Impl::process(RequestState& rq) {
         local_.prefill_seconds += result.timings.prefill_seconds;
 
         TokenId anchor = step.licensed[0];
+        // PICKLE_GREEDY_PROBE=1 (diagnostic, sup-greedy-width): one line per generated position
+        // with the width of the pass that produced it, the chosen token and the full-head top-2.
+        const auto probe_log = [&](const model::StepResult& sr, std::int32_t first_pos, int width) {
+            for (int j = 0; j < sr.count; ++j) {
+                std::uint32_t b1 = 0;
+                std::memcpy(&b1, &sr.probe_v[j][0], sizeof(b1));
+                spdlog::info("gprobe p={} T={} j={} c={} a={} {:.5f} b={} {:.5f} x={:08x} m={:08x} "
+                             "in={} rc={} rg={} pt={:.4f} bd={:.4f} er={:.4f} f={}",
+                             first_pos + j, width, j, sr.licensed[j], sr.probe_id[j][0],
+                             sr.probe_v[j][0], sr.probe_id[j][1], sr.probe_v[j][1], b1,
+                             sr.probe_mix[j], sr.probe_inset[j], sr.probe_rank_cta[j],
+                             sr.probe_rank_glob[j], sr.probe_proxy_t[j], sr.probe_bound[j],
+                             sr.probe_err[j], sr.probe_fire[j]);
+            }
+        };
+        if (model::greedy_probe()) {
+            spdlog::info("gprobe begin n={}", n);
+            probe_log(step, rt_->position(), 0);
+        }
         seq_.push_back(anchor);
         std::array<std::int32_t, model::kStepMaxTokens> mtp_drafts{};
         std::array<float, model::kStepMaxTokens> mtp_conf{};
@@ -896,6 +915,7 @@ void Engine::Impl::process(RequestState& rq) {
         };
         std::array<WidthStats, model::kStepMaxTokens + 1> width_stats{};
         const auto t_decode = Clock::now();
+        std::uint64_t fb_steps = 0, fb_rows_total = 0;  // PICKLE_GREEDY_EXACT fallback counters
         struct {
             int width      = 0;
             double seconds = 0.0;
@@ -955,10 +975,20 @@ void Engine::Impl::process(RequestState& rq) {
                 look_n = until_stop(look.data(), look_n);
                 if (look_n > 0) look_p = std::exp(lookup_.log_probability());
             }
-            const engine::SpecDecision choice = controller_->decide(
+            engine::SpecDecision choice = controller_->decide(
                 until_stop(mtp_drafts.data(), std::min(mtp_available, kmax)), look_n, look_p, 0,
                 rt_->has_dflash() && mtp_available > 0 ? mtp_conf.data() : nullptr,
                 rq.sampling.temperature <= 0.0f);
+            // PICKLE_PROBE_K1_AFTER=<n> (diagnostic): plain width-1 steps once n tokens are generated,
+            // so a state built by wide verify passes can be compared with one built at width 1.
+            static const long kK1After = [] {
+                const char* v = std::getenv("PICKLE_PROBE_K1_AFTER");
+                return (v != nullptr && *v) ? std::atol(v) : -1L;
+            }();
+            if (kK1After >= 0 && long(generated.size()) >= kK1After) {
+                choice.source = engine::SpecSource::None;
+                choice.k      = 0;
+            }
             record_timed();
             static const bool kLookupSplice = [] {
                 const char* v = std::getenv("WEZGINE_LOOKUP_SPLICE");
@@ -1018,9 +1048,12 @@ void Engine::Impl::process(RequestState& rq) {
                 drafts = std::span<const std::int32_t>(look.data(), std::size_t(choice.k));
             }
 
+            const std::int32_t probe_p0 = rt_->position();
             const model::StepResult r =
                 runner_->step(anchor, drafts, choice.source == engine::SpecSource::Mtp);
             const int width = 1 + choice.k;
+            if (r.fb_rows > 0) { ++fb_steps; fb_rows_total += r.fb_rows; }
+            if (model::greedy_probe()) probe_log(r, probe_p0 + 1, int(drafts.size()) + 1);
             ++local_.decode_steps;
             local_.committed_decode_tokens += static_cast<std::uint64_t>(r.count);
             timed = {width, r.seconds};
@@ -1100,6 +1133,10 @@ void Engine::Impl::process(RequestState& rq) {
             if (local_.decode_steps % 32 == 0) publish_stats();
         }
         record_timed();
+        if (fb_steps > 0 || std::getenv("PICKLE_GREEDY_EXACT") != nullptr) {
+            spdlog::info("greedy exact: {} of {} steps rescored {} screen ranges (~1461 tokens each)",
+                         fb_steps, result.speculative.rounds, fb_rows_total);
+        }
         if (spec_stats) {
             std::string line;
             for (int w = 1; w <= model::kStepMaxTokens; ++w) {
