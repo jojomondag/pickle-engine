@@ -31,6 +31,14 @@ struct StepResult {
   int32_t probe_id[kStepMaxTokens][2] = {};  // PICKLE_GREEDY_PROBE: full-head top-2 per row
   float probe_v[kStepMaxTokens][2] = {};
   uint32_t probe_mix[kStepMaxTokens] = {};
+  int32_t fb_rows = 0;  // PICKLE_GREEDY_EXACT: rows rescored over the full vocabulary this step
+  int32_t probe_inset[kStepMaxTokens] = {};
+  int32_t probe_rank_cta[kStepMaxTokens] = {};
+  int32_t probe_rank_glob[kStepMaxTokens] = {};
+  float probe_proxy_t[kStepMaxTokens] = {};
+  float probe_bound[kStepMaxTokens] = {};
+  float probe_err[kStepMaxTokens] = {};
+  int32_t probe_fire[kStepMaxTokens] = {};
   double seconds = 0;    // launch -> outputs available
   [[nodiscard]] std::span<const int32_t> tokens() const { return {licensed, std::size_t(count)}; }
 };
@@ -84,6 +92,7 @@ class StepRunner {
   bool logit_diagnostics_;
   bool raw_greedy_ = true;
   DeviceBuffer dev_;
+  DeviceBuffer probe_proxy_;  // PICKLE_GREEDY_PROBE: proxy scores [8][vocab]
   MappedHostBuffer host_;  // StepInDev, then StepOutDev
   StepInDev* in_dev_ = nullptr;
   StepOutDev* out_dev_ = nullptr;

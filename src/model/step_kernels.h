@@ -48,7 +48,16 @@ struct alignas(16) StepOutDev {
   int32_t probe_id[kStepMaxTokens][2];  // PICKLE_GREEDY_PROBE: full-head top-2 ids per row
   float probe_v[kStepMaxTokens][2];     // PICKLE_GREEDY_PROBE: full-head top-2 logits per row
   uint32_t probe_mix[kStepMaxTokens];   // PICKLE_GREEDY_PROBE: hash of the row's final BF16 hidden
-  uint32_t probe_pad_[2];
+  int32_t fb_rows;                      // exact fallback: rows rescored over the full vocabulary this step
+  int32_t probe_pad_;
+  // PICKLE_GREEDY_PROBE screen diagnostics per row (true top t = full-head argmax):
+  int32_t probe_inset[kStepMaxTokens];     // t is in the screen's candidate set
+  int32_t probe_rank_cta[kStepMaxTokens];  // tokens of t's stage-1 CTA with a higher proxy score
+  int32_t probe_rank_glob[kStepMaxTokens]; // tokens of the vocabulary with a higher proxy score
+  float probe_proxy_t[kStepMaxTokens];     // proxy score of t
+  float probe_bound[kStepMaxTokens];       // bound on the dropped tokens' proxy scores
+  float probe_err[kStepMaxTokens];         // max (full - proxy) over tokens within 4 logits of the top
+  int32_t probe_fire[kStepMaxTokens];      // the fallback flag of this row
 };
 
 // Device scratch of the step (MTP bridge/AR bookkeeping).
@@ -64,6 +73,14 @@ struct alignas(16) StepScratch {
   int32_t screen_ids[kStepMaxTokens][kScreenSampledCands];
   float screen_scores[kStepMaxTokens][kScreenCands];
   int32_t screen_top_ids[kStepMaxTokens][64];
+  // Exact greedy fallback (PICKLE_GREEDY_EXACT, sup-greedy-width): per row, an upper bound on the proxy
+  // score of every token the screen dropped (ordered float bits, atomicMax over stage-1 CTAs; 0 = none).
+  uint32_t screen_bound[kStepMaxTokens];
+  uint32_t screen_bound_probe[kStepMaxTokens];  // same, read and reset by the diagnostic probe
+  int32_t fire[kStepMaxTokens];                 // row needs a rescore (diagnostic copy for the probe)
+  int32_t fb_done;                              // fallback CTA barrier (reset to 0)
+  float cta_bound[kStepMaxTokens][kScreenCtas]; // per stage-1 CTA: bound on its dropped proxy scores
+  unsigned long long win_key[kStepMaxTokens];   // stage-2 winner key of each row
 };
 
 // Device-resident distributions the MTP drafts were drawn from. next[i] belongs to
@@ -88,6 +105,13 @@ void step_logit_gaps(const float* logits, int32_t rows, StepOutDev* out, cudaStr
 // PICKLE_GREEDY_PROBE (diagnostic): top-2 ids and logits of each row -> out->probe_id/probe_v.
 void step_logit_probe(const float* logits, int32_t rows, StepOutDev* out, cudaStream_t s);
 void step_mix_probe(const __nv_bfloat16* mix, int32_t rows, StepOutDev* out, cudaStream_t s);
+// PICKLE_GREEDY_PROBE screen diagnostics: needs full logits [rows][vocab] and proxy scores [rows][vocab].
+void step_screen_probe(const float* logits, const float* proxy, int32_t rows, int32_t ncands,
+                       StepOutDev* out, StepScratch* scratch, cudaStream_t s);
+// Proxy scores of every token (diagnostic) into proxy [T][vocab]; same stage-1 math as the screen.
+void step_screen_proxy_dump(const __nv_bfloat16* mix, int32_t T, const std::uint8_t* q2_codes,
+                            const std::uint16_t* q2_scales, std::int32_t vocab, StepScratch* scratch,
+                            bool top4, float* proxy, cudaStream_t s);
 
 // After speculative_accept (verify, T = k + 1): GDN fold commit count = accepted + 1.
 void step_set_gdn_commit(const StepOutDev* out, kernels::GdnStepControl* control, cudaStream_t s);

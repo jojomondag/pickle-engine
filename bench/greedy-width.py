@@ -29,15 +29,27 @@ def prompts():
     out += [(f"qa{i:02d}", q, 300) for i, (q, _) in enumerate(bench.QA)]
     out += [(f"code{i}", q, 800) for i, (q, _) in enumerate(bench.CODE)]
     out.append(("svg#last", bench.SPEED["svg"][0], bench.SPEED["svg"][1]))
+    if os.environ.get("GW_AGENT", "0") != "0":
+        # the real_agent shape at temperature 0: a ~12K-token tool-call history, thinking on
+        msgs, _ = bench.agent_history(int(os.environ.get("GW_AGENT_DEPTH", "12000")))
+        out.append(("agent", msgs, 600))
     return out
 
 
 def ask(port, q, mt):
     bench.PORT = port
-    body = {"model": "qwen4-35b-a3b", "messages": [{"role": "user", "content": q}], "max_tokens": mt,
-            "temperature": 0, "enable_thinking": False}
+    if isinstance(q, list):   # agent: tool-call history, thinking on
+        body = {"model": "qwen4-35b-a3b", "messages": q, "tools": bench.AGENT_TOOLS, "max_tokens": mt,
+                "temperature": 0}
+    else:
+        body = {"model": "qwen4-35b-a3b", "messages": [{"role": "user", "content": q}], "max_tokens": mt,
+                "temperature": 0, "enable_thinking": False}
     d = json.load(bench.post(body, timeout=300))
-    return d["choices"][0]["message"]["content"] or "", d.get("usage", {}).get("completion_tokens", 0)
+    m = d["choices"][0]["message"]
+    text = (m.get("reasoning_content") or "") + "\x00" + (m.get("content") or "") + json.dumps(m.get("tool_calls") or [])
+    if not isinstance(q, list):
+        text = m.get("content") or ""
+    return text, d.get("usage", {}).get("completion_tokens", 0)
 
 
 def main():
