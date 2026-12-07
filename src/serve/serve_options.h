@@ -43,6 +43,15 @@ struct ServeOptions {
     // 8,391 tokens and 16 without it. --history-thinking or PICKLE_HISTORY_THINKING=1 turns it
     // on; a request that sets preserve_thinking=true gets it too.
     bool history_thinking  = false;
+    // With history_thinking off: how much of each earlier turn's thinking stays, counted in bytes
+    // from its start and ended at a sentence. 0 leaves none, which was the rule from 2026-12-06
+    // 16:04 and taught the model to skip thinking: in pi's recorded sessions the share of
+    // tool-call turns with no thinking went from 4 in 2,300 to 99 % that minute, and a run of
+    // 1,400 repeated tool calls followed. 16 recorded situations replayed on 2026-12-07: no
+    // thinking in 15 with none kept, 3 with 300 bytes kept, 2 with all of it kept (and then 5 of
+    // 16 thought past 1,200 tokens, against 2 with 300 bytes). --history-thinking-chars N or
+    // PICKLE_HISTORY_THINKING_CHARS=N sets it.
+    int history_thinking_chars = 300;
     int default_max_tokens = kDefaultMaxTokens;
     bool enable_cors       = false; // permissive CORS headers for browser UIs
     // Process-level overrides layered between model/mode defaults and request fields.

@@ -32,7 +32,10 @@ std::string serve_usage_text(const char* argv0) {
            "                            ends them (also PICKLE_LOOP_GUARD=0)\n"
            "  --history-thinking        show the model the thinking of its earlier turns again\n"
            "                            (also PICKLE_HISTORY_THINKING=1; default: only what it\n"
-           "                            said and did)\n"
+           "                            said and did, and how its thinking began)\n"
+           "  --history-thinking-chars N  bytes of each earlier turn's thinking that stay when\n"
+           "                            --history-thinking is off (default 300, 0 = none; also\n"
+           "                            PICKLE_HISTORY_THINKING_CHARS)\n"
            "  --log-stats-interval-ms N periodic engine stats log (default 5000, 0 = off)\n"
            "  --cors                    permissive CORS headers\n"
            "  --greedy                  force temperature 0 (exact argmax)\n"
@@ -50,6 +53,11 @@ ServeOptions parse_serve_options(int argc, char** argv) {
     if (const char* history = std::getenv("PICKLE_HISTORY_THINKING");
         history != nullptr && std::string_view(history) == "1") {
         options.history_thinking = true;
+    }
+    if (const char* chars = std::getenv("PICKLE_HISTORY_THINKING_CHARS");
+        chars != nullptr && *chars != '\0') {
+        options.history_thinking_chars =
+            parse_nonnegative_int(chars, "PICKLE_HISTORY_THINKING_CHARS");
     }
     options.startup_argv.reserve(static_cast<std::size_t>(argc));
     bool redact_next = false;
@@ -121,6 +129,9 @@ ServeOptions parse_serve_options(int argc, char** argv) {
             options.loop_guard = false;
         } else if (arg == "--history-thinking") {
             options.history_thinking = true;
+        } else if (arg == "--history-thinking-chars") {
+            options.history_thinking_chars = parse_nonnegative_int(
+                value("--history-thinking-chars"), "history-thinking-chars");
         } else if (arg == "--log-stats-interval-ms") {
             options.log_stats_interval_ms = static_cast<std::uint32_t>(
                 parse_nonnegative_int(value("--log-stats-interval-ms"), "log-stats-interval-ms"));

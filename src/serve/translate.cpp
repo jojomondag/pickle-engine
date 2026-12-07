@@ -12,6 +12,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -108,6 +109,23 @@ std::string render_tool_definition(const ToolDefinition& tool) {
 
 } // namespace
 
+std::string thinking_opening(std::string_view thinking, std::size_t max_bytes) {
+    if (thinking.size() <= max_bytes) return std::string(thinking);
+    std::size_t end = max_bytes;
+    // Not inside a UTF-8 character: step back over continuation bytes (10xxxxxx).
+    while (end > 0 && (static_cast<unsigned char>(thinking[end]) & 0xC0) == 0x80) --end;
+    const std::string_view cut = thinking.substr(0, end);
+    std::size_t stop = std::string_view::npos;
+    for (const std::string_view mark : {". ", ".\n", "\n"}) {
+        const std::size_t at = cut.rfind(mark);
+        if (at == std::string_view::npos) continue;
+        const std::size_t after = at + (mark[0] == '.' ? 1 : 0);
+        if (stop == std::string_view::npos || after > stop) stop = after;
+    }
+    if (stop != std::string_view::npos && stop > end / 2) end = stop;
+    return std::string(thinking.substr(0, end));
+}
+
 ResolvedPromptSemantics resolve_prompt_semantics(const GenerationRequest& request,
                                                  const ServeOptions& server) {
     using Json  = RequestJson;
@@ -157,6 +175,9 @@ ResolvedPromptSemantics resolve_prompt_semantics(const GenerationRequest& reques
         .drop_thinking_loops       = server.loop_guard,
         // An explicit preserve_thinking=true in the request asks for the earlier thinking.
         .drop_history_thinking     = !server.history_thinking && !(preserve && *preserve),
+        .history_thinking_chars    = server.history_thinking_chars > 0
+                                         ? static_cast<std::size_t>(server.history_thinking_chars)
+                                         : 0,
     };
     if (effort) {
         const bool enables = *effort != qwengine::ReasoningEffort::None;
@@ -212,11 +233,13 @@ qwengine::PromptInput to_prompt_input(const GenerationRequest& request,
             for (const ContentPart& part : turn.content) message.content += part.text;
         }
         // The manner of earlier thinking is copied by the next turn (serve_options.h): an earlier
-        // assistant turn keeps what it said and did. A final assistant message is being
+        // assistant turn keeps what it said and did, and how its thinking began. With none of it
+        // the model copies that too and stops thinking. A final assistant message is being
         // continued, not remembered, and keeps its thinking.
         if (semantics.drop_history_thinking && turn.role == ChatRole::Assistant &&
             turn_index + 1 < request.messages.size()) {
-            message.reasoning_content.clear();
+            message.reasoning_content =
+                thinking_opening(message.reasoning_content, semantics.history_thinking_chars);
         }
         // A loop an earlier turn fell into is copied by the next one: the turn is kept up to
         // where its loop began.

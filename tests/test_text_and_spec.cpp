@@ -641,8 +641,8 @@ void test_qwen4_frontend_if_present() {
 
 }  // namespace
 
-// Earlier assistant turns reach the prompt without their thinking unless the server or the
-// request asks for it; a final assistant message keeps its thinking.
+// Earlier assistant turns reach the prompt with only the start of their thinking unless the
+// server or the request asks for all of it; a final assistant message keeps its thinking.
 void test_history_thinking() {
     using namespace qwengine::serve;
     GenerationRequest request;
@@ -659,9 +659,32 @@ void test_history_thinking() {
     ServeOptions server;
     {
         const auto input = to_prompt_input(request, resolve_prompt_semantics(request, server));
-        require(input.messages[1].reasoning_content.empty(), "earlier thinking is left out");
+        require(input.messages[1].reasoning_content == "Hmm. Let me reconsider.",
+                "short earlier thinking stays");
         require(input.messages[1].content == "I ran ls.", "what the turn said stays");
     }
+    {
+        ServeOptions none = server;
+        none.history_thinking_chars = 0;
+        const auto input = to_prompt_input(request, resolve_prompt_semantics(request, none));
+        require(input.messages[1].reasoning_content.empty(),
+                "--history-thinking-chars 0 leaves earlier thinking out");
+    }
+    {
+        GenerationRequest longer = request;
+        std::string thinking = "The config has two server blocks. ";
+        for (int i = 0; i < 40; ++i) thinking += "Hmm, let me reconsider that once more. ";
+        longer.messages[1].reasoning_content = thinking;
+        const auto input = to_prompt_input(longer, resolve_prompt_semantics(longer, server));
+        const std::string& kept = input.messages[1].reasoning_content;
+        require(!kept.empty() && kept.size() <= 300, "long earlier thinking is cut to its start");
+        require(kept.back() == '.', "the cut ends a sentence");
+        require(thinking.compare(0, kept.size(), kept) == 0, "what stays is the beginning");
+    }
+    require(thinking_opening("abc", 300) == "abc", "short thinking is kept whole");
+    // "å" is two bytes: a cut at byte 3 would split the second one.
+    require(thinking_opening("\xc3\xa5\xc3\xa5\xc3\xa5", 3) == "\xc3\xa5", "cut between characters");
+    require(thinking_opening("abc", 0).empty(), "0 keeps nothing");
     {
         ServeOptions keep = server;
         keep.history_thinking = true;
