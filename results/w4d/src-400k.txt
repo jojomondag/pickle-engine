@@ -1,0 +1,29 @@
+engine /home/jojomondag/Work/pickle-engine-i29-w4/build/apps/qwengine-serve
+ctx 524288  target 400000 tokens  kv k8v8
+
+building ~400000 tokens of prompt at ctx 524288 (sized in real tokens by the engine)
+
+=== tier ON  (PICKLE_RAM_KV=1) ctx 524288 ===
+  probes [(4297, 1252), (48297, 14420)] -> 0.2993 tok/char; prompt 1336282 chars (~399912 tokens), facts A-D at 10/25/50/75 % depth, control fact on the last line
+  d10     HIT   'Mimsy'
+  d25     HIT   'Vanora Trelawney'
+  d50     HIT   '5562'
+  d75     HIT   'Kestrel-November-49'
+  tail    HIT   '90210'
+  prompt_n 398953  early 4/4  mid None  tail True  prefill 12378 tok/s  ttft 32.35s (warm 2.99s)  decode 95.2 tok/s
+
+=== tier OFF (PICKLE_RAM_KV=0) ctx 524288 ===
+  d10     HIT   'Mimsy'
+  d25     HIT   'Vanora Trelawney'
+  d50     HIT   '5562'
+  d75     HIT   'Kestrel-November-49'
+  tail    HIT   '90210'
+  prompt_n 398953  early 4/4  mid None  tail True  prefill 21767 tok/s  ttft 18.39s (warm 1.20s)  decode 132.7 tok/s
+
+| tier | ctx | prompt_tok | d10 | d25 | d50 | d75 | mid | tail | hits | prefill tok/s | ttft s | warm ttft s | decode tok/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ON | 524288 | 398953 | hit | hit | hit | hit | fail | hit | 4/4 | 12378 | 32.35 | 2.99 | 95.2 |
+| OFF | 524288 | 398953 | hit | hit | hit | hit | fail | hit | 4/4 | 21767 | 18.39 | 1.20 | 132.7 |
+
+json: /home/jojomondag/Work/pickle-engine-i29-w4/bench/../results/longqa-20261207-013811.json
+verdict: tier ON 4/4 early facts and tail True vs tier OFF 4/4 early facts -- SAME recall, the RAM tier loses nothing

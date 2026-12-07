@@ -1,0 +1,11 @@
+A results/w4c-desk/par-off.sel 180 recs
+B results/w4c-desk/par-on.sel 180 recs
+compared 180 differing 10 first_diff_rec 100
+diff by pass (0=prefill,1=decode,2=verify): {2: 10}
+texts equal: True (3 vs 3 answers)
+sel bytes 1893680 1852560 files differ
+ring off 1 exit 0 logit-fingerprint: sum=-2.3162987843e+02 argmax=32868 max=25.3886 logit-fingerprint: sum=-2.2064562328e+04 argmax=32868 max=24.9647 CUDA-graph T=1 decode: 3122.99 us/step (320.21 tok/s) CUDA-graph T=4 verify+DFlash2: 3526.73 us/step (283.55 steps/s) 
+ring on 1 exit 0 logit-fingerprint: sum=-2.3162987843e+02 argmax=32868 max=25.3886 logit-fingerprint: sum=-2.2064562328e+04 argmax=32868 max=24.9647 CUDA-graph T=1 decode: 3394.97 us/step (294.55 tok/s) CUDA-graph T=4 verify+DFlash2: 4178.31 us/step (239.33 steps/s) 
+ring off 2 exit 0 logit-fingerprint: sum=-2.3162987843e+02 argmax=32868 max=25.3886 logit-fingerprint: sum=-2.2064562328e+04 argmax=32868 max=24.9647 CUDA-graph T=1 decode: 3120.41 us/step (320.47 tok/s) CUDA-graph T=4 verify+DFlash2: 3518.05 us/step (284.25 steps/s) 
+ring on 2 exit 0 logit-fingerprint: sum=-2.3162987843e+02 argmax=32868 max=25.3886 logit-fingerprint: sum=-2.2064562328e+04 argmax=32868 max=24.9647 CUDA-graph T=1 decode: 3393.76 us/step (294.66 tok/s) CUDA-graph T=4 verify+DFlash2: 4169.60 us/step (239.83 steps/s) 
+JOBDONE

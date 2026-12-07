@@ -1,0 +1,154 @@
+{
+ "ctx": 524288,
+ "target_tokens": 400000,
+ "chars": 1336282,
+ "probe": {},
+ "results": [
+  {
+   "tier": "ON",
+   "ctx": 524288,
+   "facts": [
+    {
+     "label": "d10",
+     "hit": true,
+     "answer": "Mimsy",
+     "ttft": 32.354219913482666,
+     "decode_tps": 54.45195509336373,
+     "prompt_tokens": 398949,
+     "cache_n": 0,
+     "completion_tokens": 4
+    },
+    {
+     "label": "d25",
+     "hit": true,
+     "answer": "Vanora Trelawney",
+     "ttft": 2.318150281906128,
+     "decode_tps": 73.33043056569902,
+     "prompt_tokens": 398949,
+     "cache_n": 393216,
+     "completion_tokens": 7
+    },
+    {
+     "label": "d50",
+     "hit": true,
+     "answer": "5562",
+     "ttft": 3.432126045227051,
+     "decode_tps": 67.92746933061174,
+     "prompt_tokens": 398951,
+     "cache_n": 393216,
+     "completion_tokens": 5
+    },
+    {
+     "label": "d75",
+     "hit": true,
+     "answer": "Kestrel-November-49",
+     "ttft": 3.462824821472168,
+     "decode_tps": 130.13758420136668,
+     "prompt_tokens": 398953,
+     "cache_n": 393216,
+     "completion_tokens": 9
+    },
+    {
+     "label": "tail",
+     "hit": true,
+     "answer": "90210",
+     "ttft": 2.748626232147217,
+     "decode_tps": 150.1487824285084,
+     "prompt_tokens": 398947,
+     "cache_n": 393216,
+     "completion_tokens": 6
+    }
+   ],
+   "error": null,
+   "ratio": 0.29927272727272725,
+   "probes": [
+    [
+     4297,
+     1252
+    ],
+    [
+     48297,
+     14420
+    ]
+   ],
+   "chars": 1336282,
+   "prompt_tokens": 398953,
+   "early_hits": 4,
+   "mid_hit": null,
+   "tail_hit": true,
+   "ttft": 32.354219913482666,
+   "ttft_warm": 2.990431845188141,
+   "decode_tps": 95.19924432390992,
+   "log_path": "/home/jojomondag/Work/pickle-engine-i29-w4/bench/../results/longqa-on-ctx524288.log",
+   "prefill_tps": 12378.188023580517,
+   "prefill_s": 32.23
+  },
+  {
+   "tier": "OFF",
+   "ctx": 524288,
+   "facts": [
+    {
+     "label": "d10",
+     "hit": true,
+     "answer": "Mimsy",
+     "ttft": 18.387208700180054,
+     "decode_tps": 88.1450213014564,
+     "prompt_tokens": 398949,
+     "cache_n": 0,
+     "completion_tokens": 4
+    },
+    {
+     "label": "d25",
+     "hit": true,
+     "answer": "Vanora Trelawney",
+     "ttft": 1.2611219882965088,
+     "decode_tps": 92.38025364687877,
+     "prompt_tokens": 398949,
+     "cache_n": 393216,
+     "completion_tokens": 7
+    },
+    {
+     "label": "d50",
+     "hit": true,
+     "answer": "5562",
+     "ttft": 1.493422508239746,
+     "decode_tps": 89.33904650579801,
+     "prompt_tokens": 398951,
+     "cache_n": 393216,
+     "completion_tokens": 5
+    },
+    {
+     "label": "d75",
+     "hit": true,
+     "answer": "Kestrel-November-49",
+     "ttft": 1.4071786403656006,
+     "decode_tps": 144.14614804975386,
+     "prompt_tokens": 398953,
+     "cache_n": 393216,
+     "completion_tokens": 9
+    },
+    {
+     "label": "tail",
+     "hit": true,
+     "answer": "90210",
+     "ttft": 0.637103796005249,
+     "decode_tps": 249.26465887030514,
+     "prompt_tokens": 398947,
+     "cache_n": 393216,
+     "completion_tokens": 6
+    }
+   ],
+   "error": null,
+   "prompt_tokens": 398953,
+   "early_hits": 4,
+   "mid_hit": null,
+   "tail_hit": true,
+   "ttft": 18.387208700180054,
+   "ttft_warm": 1.1997067332267761,
+   "decode_tps": 132.65502567483844,
+   "log_path": "/home/jojomondag/Work/pickle-engine-i29-w4/bench/../results/longqa-off-ctx524288.log",
+   "prefill_tps": 21767.186817983413,
+   "prefill_s": 18.328
+  }
+ ]
+}

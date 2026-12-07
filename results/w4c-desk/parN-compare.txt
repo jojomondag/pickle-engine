@@ -1,0 +1,7 @@
+A results/w4c-desk/parN-off.sel 560 recs
+B results/w4c-desk/parN-on.sel 560 recs
+compared 560 differing 0 first_diff_rec -1
+diff by pass (0=prefill,1=decode,2=verify): {}
+texts equal: True (3 vs 3 answers)
+sel bytes 1158080 1158080 IDENTICAL FILES
+JOBDONE

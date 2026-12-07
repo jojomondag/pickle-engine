@@ -1,0 +1,6 @@
+A results/w4b/par-main.sel 190 recs
+B results/w4b/par-fix.sel 200 recs
+compared 190 differing 180 first_diff_rec 10
+diff by pass (0=prefill,1=decode,2=verify): {2: 180}
+texts equal: True (3 vs 3 answers)
+sel bytes 1976040 2037840 files differ

@@ -1,0 +1,6 @@
+A results/w4c-desk/par-off.sel 180 recs
+B results/w4c-desk/par-on.sel 180 recs
+compared 180 differing 10 first_diff_rec 100
+diff by pass (0=prefill,1=decode,2=verify): {2: 10}
+texts equal: True (3 vs 3 answers)
+sel bytes 1893680 1852560 files differ
