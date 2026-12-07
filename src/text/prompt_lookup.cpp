@@ -34,13 +34,16 @@ double cal_env(const char* name, double fallback) {
 const double kCalPrior = cal_env("PICKLE_LOOKUP_CAL_PRIOR", 8.0);
 const double kCalDecay = cal_env("PICKLE_LOOKUP_CAL_DECAY", 0.995);
 
-bool lookup_cal_enabled() {
-    static const bool on = [] {
+// PICKLE_LOOKUP_CAL: 1 = per-match-length counts (below); 2 = the per-window estimates as they
+// are, but no longer reset when a new request re-indexes the context.
+int lookup_cal_mode() {
+    static const int mode = [] {
         const char* v = std::getenv("PICKLE_LOOKUP_CAL");
-        return v != nullptr && v[0] == '1';
+        return v != nullptr ? std::atoi(v) : 0;
     }();
-    return on;
+    return mode;
 }
+bool lookup_cal_enabled() { return lookup_cal_mode() == 1; }
 
 std::uint64_t window_hash(const TokenId* tokens, std::uint32_t length) {
     std::uint64_t hash = 0x9e3779b97f4a7c15ULL ^ length;
@@ -117,7 +120,7 @@ std::uint32_t PromptLookup::propose(std::span<const TokenId> context, std::span<
     const std::size_t length = context.size();
     if (indexed_ > length || (indexed_ != 0 && context[indexed_ - 1] != indexed_last_)) {
         for (WindowTable& table : tables_) { table.clear(); }
-        estimates_ = {};
+        if (lookup_cal_mode() != 2) { estimates_ = {}; }
         indexed_   = 0;
     }
     // Windows ending before the anchor, so a match is an earlier occurrence of the suffix.
