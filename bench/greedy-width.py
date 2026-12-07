@@ -95,7 +95,7 @@ def main():
             env["PICKLE_GREEDY_PROBE"] = "1"
         logpath = os.path.join(args.out_dir, f"gw-{args.tag}.{name}.server.log")
         p, load_s = ab.start_server(args.serve, env, args.port, logpath, 300,
-                                    lambda s, port: bench.server_cmd(s, stem, port))
+                                    lambda s, port: bench.server_cmd(s, stem, port, agent=bool(os.environ.get("GW_DEPTHS"))))
         rows = {}
         t0 = time.time()
         try:
