@@ -2493,3 +2493,83 @@ a per-round trace of turns shaped like the user's real tool-call turns (class of
 verbatim copies, per-lever ceilings on the REAL shape), so lookup choice / splice / forced structure are judged on
 real numbers instead of the synthetic trace that overstated them. Running supervisor workers now: sup3 (lookup
 choice), sup5 (exact greedy head), sup2 (this one).)
+
+### Supervisor worker: round trace of real tool-call turns (branch sup-real-round-trace @ 262b467)
+Iteration 30 NEXT item 6. Desktop GPU, own port 8097/8095, under the GPU lock, :8090 untouched; load average 2.6-4.6
+during every run; each run 2-4 min. Tools (branch): `PICKLE_ROUND_TRACE=<file>` on main (sup-json-accept's switch, plus
+forced control tokens as source C), `bench/real_round_trace.py` (replays recorded Fast Friend turns in order at depth;
+prompts and traces stay in ~/scratch, private), `tools/round_class.py` (aggregates only; results/real-round-trace/).
+**First finding: real_agent is NOT derived from recorded turns** (it is a seeded synthetic history), and its output
+shape is far from the real one. MEASURED class mix of generated tokens:
+| workload | XML structure | names | copy from prompt (>=4-token span) | free argument text | thinking | end of turn |
+|---|---|---|---|---|---|---|
+| real replay, think variant (96 turns, 62-177K deep) | 14.2 % | 1.2 % | 61.2 % | 17.2 % | 4.7 % | 0.8 % |
+| synthetic real_agent (68 turns, 115/172K) | 71.8 % | 2.6 % | 21.7 % | 1.0 % | 0 | 2.9 % |
+That is why W5's forced-XML oracle (+9.4 % on synthetic, +25-30 % here on real_agent) measured +0.7 %: on real turns
+structure is a seventh of the tokens and DFlash already gets it right 87 % of the time.
+**Second finding: real turns no longer think.** MEASURED on the recordings: 96-100 % of turns thought until
+2026-12-06 ~15:00, then 0-12 % (3,776 turns since: 95 % bash calls, output median 113 tokens, 32 % identical to the
+previous turn = polling). Replays with no thinking field: 1 of 96 turns thought. The "39 % think" figure is history.
+Replay: 6 recorded sessions x 16 turns (r1: consecutive, 3 sessions, 62-120K; r2: spread over 92-177K, current era),
+sampling as pi sends it (T 0.7, top_p 0.8, top_k 20), think = no thinking field, nothink = thinking off. The model's
+own sampled path is the truth; the rebuilt prompts are ~65 % of the recorded size (history thinking is dropped).
+MEASURED, real pooled (think / nothink): 3905 / 3238 rounds, 3.943 / 4.069 tokens per round, 889 / 907 tok/s from round
+times; DFlash rounds acceptance 0.533 / 0.545, lookup rounds 0.781 / 0.794, lookup chosen in 31 % / 32 % of rounds.
+| class of the TRUE token at the first rejection | rounds (think / nothink) | decode time | cond. acceptance at that class |
+|---|---|---|---|
+| no rejection (all drafts accepted) | 43.3 / 43.4 % | 45.3 / 45.0 % | - |
+| free argument text (new command words, new strings) | 23.5 / 23.2 % | 22.1 / 21.4 % | 0.615 / 0.603 |
+| copy from prompt (paths, identifiers, earlier commands) | 19.9 / 25.3 % | 19.9 / 25.4 % | 0.907 / 0.894 |
+| XML structure (`<function=`, `<parameter=`, closing tags, newlines) | 6.5 / 6.4 % | 6.5 / 6.7 % | 0.872 / 0.889 |
+| thinking text | 5.5 / 0 % | 5.0 / 0 % | 0.665 |
+| end of turn | 0.6 / 0.7 % | 0.5 / 0.6 % | 0.756 / 0.733 |
+| parameter / function name | 0.2 / 0.1 % | 0.2 / 0.1 % | 0.966 / 0.976 |
+| prose outside calls | 0.6 / 1.0 % | 0.5 / 0.8 % | 0.763 / 0.508 |
+Copy at the rejection point (think pooled): a >= 4-token verbatim continuation existed earlier in context/output at
+840 of 2216 rejections (37.9 %; nothink 41.5 %). Why the anchor lookup did not deliver it: lookup matched but DFlash was
+chosen 288 (34 %), lookup proposal diverged before the rejection point 210 (25 %), no match at the anchor 177 (21 %),
+lookup chosen but its occurrence was wrong 165 (20 %). A lookup run AT the rejection point (a splice) would find it 374
+(45 %); key too short (< 2 tokens match before the copy) 286 (34 %); key picks a different occurrence 180 (21 %).
+ORACLES (ESTIMATED against the realized sampled path, measured round times; a matching lookup token counts as
+accepted, which overstates under sampling; wall = decode saved x 0.70):
+| lever (think / nothink) | tokens/round | decode | time-adjusted decode | turn wall |
+|---|---|---|---|---|
+| lookup-vs-DFlash choice, perfect | 4.474 / 4.633 | +13.4 / +13.9 % | +10.4 / +10.9 % | 6.6-8.5 % |
+| splice after the accepted DFlash prefix, oracle split | 4.440 / 4.591 | +12.6 / +12.8 % | +10.0 / +10.3 % | 6.4-8.0 % |
+| splice at today's confidence split (0.40) | 3.979 / 4.116 | +0.9 / +1.1 % | - | 0.6-0.8 % |
+| forced XML structure (every structure token right) | 4.120 / 4.243 | +4.5 / +4.3 % | - | 2.9-3.0 % |
+| better end-of-turn | 3.949 / 4.076 | +0.1 / +0.2 % | - | 0.1 % |
+| (not a lever: every copy token right) | 4.502 / 4.767 | +14.2 / +17.1 % | - | 8.7-10.2 % |
+| (drafter quality: every free-argument token right) | 4.522 / 4.607 | +14.7 / +13.2 % | - | 8.2-9.0 % |
+Choice and splice overlap (both fetch the same copies); do not add them. Synthetic real_agent ranks them differently
+(choice +26 %, forced XML +25-30 %): do not size copy/grammar levers on it.
+Caveat on wall: decode is 70 % of wall in the earlier replay; in these replays, server-side, decode was 58 % of warm
+consecutive turns (scale the wall column by 0.83).
+**Verdict.** The largest single real lever is the lookup-vs-DFlash choice (perfect-choice ceiling +10.4-10.9 % decode
+time-adjusted, ~6.6-7.6 % of turn wall at 70 % decode; 5.5-6.3 % at the measured 58 %). Only it and the oracle splice
+are above 5 % of wall, and only as perfect oracles. Forced XML (<= 3 %) and end-of-turn (0.1 %) are closed for real
+turns; thinking is no longer part of the real shape. NUMBERS sup3's choice rule (sup-lookup-choice) MUST BEAT on this
+replay (`bench/real_round_trace.py run` + `tools/round_class.py --pool`): baseline 3.943 tokens/round (think) / 4.069
+(nothink), 889 / 907 tok/s round time; perfect choice 4.474 / 4.633. To be worth 5 % of turn wall a rule needs
+>= +7.7 % decode (>= 4.25 / 4.38 tokens/round at equal round time), i.e. about 70 % of the oracle; half the oracle
+(+5-6 %) is ~3.5 % of wall. The largest leftover is free argument text (23 % of rounds, acceptance 0.61): a drafter
+item (calibration / adaptation on real bash calls), not lookup or grammar.
+
+(03:12, supervising session, verdict on sup-real-round-trace @ 262b467 (replay of 96 recorded turns at
+62-177K, desktop): USE THIS AS THE YARDSTICK for every draft lever. (1) The real_agent bench workload is not
+representative: 72 % XML structure tokens versus 14 % on real turns; that explains forced drafts' +9.4 % oracle
+versus +0.7 % measured. A workload fix is owed (queue candidate: rebuild real_agent from the real class mix).
+(2) First rejection by class on real turns: none 43 % of rounds, free argument text 23 % (acceptance 0.61), copied
+from the prompt 20-25 % (acceptance 0.90), XML structure 6.5 %, thinking 5.5 / 0 %, end of turn 0.6 %.
+(3) Ceilings on the real shape: perfect lookup-versus-DFlash choice +10.4-10.9 % decode = 6.6-7.6 % of wall
+(largest; only it and an oracle splice clear 5 %); forced XML at most 3 %; end of turn 0.1 %. Baseline 3.943 /
+4.069 tokens per round (think / nothink); 5 % of wall needs 4.25 / 4.38. sup3 (sup-lookup-choice) has been given
+these numbers. (4) CORRECTION to the earlier "39 % of turns think" finding: since 2026-12-06 ~15:00 only 0-12 %
+of real turns think (3,776 turns since); ~/.pi/agent/models.json was changed that day and now has reasoning: true.
+Most of that saving is already taken; optimise for the non-thinking turn.)
+
+(03:27, supervising session: aidator's GPU was idle on two checks in a row, so a new supervisor worker
+started there: worktree pickle-engine-sup2, branch sup-agent-workload: a synthetic bench workload real_agent2 /
+ab-real --workload agent2 that reproduces the REAL turn shape (class mix, copies from the prompt, tokens per
+round 3.94-4.07), validated against the round trace, with its noise floor. Until it lands, sizes measured on
+real_agent overstate structure levers.)
