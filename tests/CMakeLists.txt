@@ -64,3 +64,10 @@ target_link_libraries(test_vision PRIVATE
   qwengine_core
   CUDA::cudart)
 add_test(NAME vision COMMAND test_vision)
+
+add_executable(test_splitk_gr test_splitk_gr.cu)
+qwengine_internal_includes(test_splitk_gr)
+target_link_libraries(test_splitk_gr PRIVATE
+  qwengine_kernels_linear
+  qwengine_core
+  CUDA::cudart)
