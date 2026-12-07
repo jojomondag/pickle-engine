@@ -2795,3 +2795,77 @@ workers sup-sampling-exact and sup-agent-workload are on aidator in parallel and
 - W5 iter32-dadapt-real (r0, desktop GPU): re-score the draft head adaptation on dumps of REAL turns
   (held-out accepted drafts per block); build nothing unless >= +5 % relative on real turns.
 Desktop :8090 is stopped for the night's desktop jobs and comes back on the released build before 07:30.
+
+(05:36, supervising session, scheduling note for every worker: take the GPU lock PER RUN, not around a
+whole loop. On aidator one job held the lock for 25+ minutes (a 12-run bench loop under a single flock with
+PICKLE_LOCK_HELD=1) while four jobs waited up to 22 minutes; each run is short, but the lock hold is in effect one
+long test and starves the others. Put the flock inside the loop so the queue interleaves.)
+
+### Supervisor worker: representative agent workload real_agent2 (branch sup-agent-workload @ 70b1222)
+Goal: a synthetic, repo-resident workload with the shape of the user's real tool-call turns (real_agent writes 72 %
+XML structure and puts 32 % of first rejections on XML; real turns 6.5 %). Shape targets from AGGREGATES only
+(tools/real_shape.py on 3,904 recorded turns since 2026-12-06 14:00 + the real-turn round trace; no user text left
+the desktop): bash 94 % of calls, output median 113 tokens (p90 219), prompt median 148K (p10 94K, p90 200K), new
+delta median 103 tokens (p90 590), 30 % of calls identical to the previous one, think 4.8 %, 1 user message per 80 turns.
+**Design (what did and did not work, measured).** Scripted histories, however varied (6 template generations: polling,
+ad-hoc pipelines, echo-labelled sections, natural-language labels, a narration rule in the system prompt), make the
+model copy the script: free-argument tokens 0.3-1.4 % (real 17 %), 4.3-6.7 tokens/round. What works: histories WRITTEN
+BY THE MODEL ITSELF, closed loop, in a simulated repo (bench/agent2_gen.py: grep/sed/cat/ls/find/wc/jq/python on a frozen
+snapshot of this repo's source + generated result files and job logs, GPU/git answers), with a scripted user opening a
+NEW TOPIC every 8-20 turns (30 generic dev/ops tasks). Topic shifts are what make the model write new text; without
+them (v9) it copied itself (6.5 tokens/round). The 3 histories (60-180K tokens) are frozen in bench/agent2_sessions/
+(~300 KB) so both machines replay identical prompts; replay is open loop at depth (75K / 120K / 165K, 16 turns each),
+like the real replay; sampling as pi sends it (T 0.7, top_p 0.8, top_k 20).
+MEASURED round trace (desktop, own port, under the lock), first-rejection class share of rounds and conditional acceptance:
+| class | real think | real_agent2 think | real nothink | real_agent2 nothink | old real_agent nothink |
+|---|---|---|---|---|---|
+| none (all accepted) | 43.3 % | 42.3 % | 43.4 % | 42.6 % | 41.7 % |
+| free argument text | 23.5 % (acc 0.615) | 12.1 % (0.711) | 23.2 % (0.603) | 12.8 % (0.694) | 2.5 % (0.0) |
+| copy from prompt | 19.9 % (0.907) | 26.7 % (0.878) | 25.3 % (0.894) | 26.6 % (0.884) | 19.7 % (0.692) |
+| XML structure | 6.5 % (0.872) | 15.9 % (0.832) | 6.4 % (0.889) | 15.6 % (0.839) | 32.8 % (0.856) |
+| thinking | 5.5 % | 0 | 0 | 0 | 0 |
+| eot / name / prose | 0.6 / 0.2 / 0.6 % | 0.5 / 0.5 / 2.0 % | 0.7 / 0.1 / 1.0 % | 0.9 / 0.4 / 1.1 % | 1.6 / 1.6 / 0 % |
+| tokens per round | 3.943 | 4.159 (+5.5 %) | 4.069 | 4.283 (+5.3 %) | 3.535 (-13.1 %) |
+Generated-token mix (nothink): xml 25 %, copy 60 %, arg 11 %, prose 1 %, eot 1 % (real 13-19 / 61-69 / 8-22 / 1 / 1).
+**Residual mismatch, honestly: target NOT met.** none, copy (nothink), eot, name, prose are within 5 pp; free argument
+is 10-11 pp LOW and XML 9 pp HIGH (outputs are shorter than real: median 91 vs 103-160 tokens, so structure is denser);
+tokens/round is 5.3-5.5 % high (just outside 5 %); the think variant has no thinking rounds (real: one thinking turn =
+5.5 % of rounds). Still far closer than real_agent (worst class gap 10-11 pp vs 26 pp). Practical reading: levers on
+copy / lookup choice are sized about right; levers on free-argument text are UNDER-sized here (about half the real
+exposure), forced-XML levers are over-sized (~2.4x, versus 5x on real_agent). A v11 with topic shifts every 4-10 turns
+was worse (arg 11 %, 4.5 tokens/round): more shifts make shorter exploratory calls, not more free text.
+Turn split (bench, desktop, think / nothink): turn wall median 0.226 / 0.207 s = prefill 38 ms (delta ~130-500
+tokens) + decode 109 / 107 ms + fixed 74 / 69 ms; decode 48 % of wall (real replay: 58 %); 0 cache misses; first
+prefills 3.3 / 5.2 / 7.2 s at 75 / 120 / 165K.
+NOISE (desktop, 3 fresh servers, PICKLE_DET_WARMUP=1): decode 848.4 / 848.6 / 849.5 tok/s (think), 881.6 / 881.0 /
+882.3 (nothink): spread 0.13-0.15 %; tokens, drafts and accepted counts identical in all 48 turns of all 3 runs, so
+tokens per round has zero spread (deterministic path). A/A floor, ab-real.py --workload agent2 --seeds 8 --rounds 4
+(--agent-turns 12, 412 s): tokens-weighted B/A -0.05 % [-0.14, +0.04], per-pair sd 0.20 %, resolves |delta| > ~0.1 %.
+How to run: `PICKLE_REAL_AGENT2=1 python3 bench/bench.py <serve> <tag>` (keys real_agent2, real_agent2_nothink,
+*_wall_med, *_summary, per session *_s0..s2); `python3 bench/ab-real.py --workload agent2 --seeds 8 --rounds 4 --a X
+--b Y` (seed s replays history (s-1)%3; outer flock + --no-lock); round trace: `python3 bench/agent2.py export DIR &&
+python3 bench/real_round_trace.py run DIR TAG --serve <serve>` then `tools/round_class.py` and `tools/round_compare.py
+<json> --ref results/real-round-trace/final-real-nothink.json`. Regenerate histories (GPU, ~2 min each):
+`bench/agent2_gen.py --seed N --depth 178000 --out bench/agent2_sessions/sN.json.gz` against a running server.
+real_agent is unchanged. Not run on aidator in the end: its queue held 4 jobs (coordinator moved this work to the
+desktop); one on-aidator sync was refused by the permission system and not retried.
+**Ready to merge: yes** (additive and deterministic; use it instead of real_agent to size draft levers, keeping the
+free-argument / XML residual above in mind). **Not yet a 5-pp match**; next step to close it: longer, writing-heavy
+turns (subtasks that ask for scripts / notes) or weighting the measured windows toward the first turns after a shift.
+
+(06:01, supervising session, verdict on sup-agent-workload @ 70b1222: READY TO MERGE AS TOOLING, with a
+stated residual. real_agent2 (bench.py) / --workload agent2 (ab-real.py): frozen sessions the model wrote itself in
+a simulated repo (bench/agent2_sessions; synthetic, no user data). First-rejection classes, real vs real_agent2, %
+of rounds: none 43/42, copy 25/27, free argument 23/12 (too low), XML structure 6.5/16 (too high), tokens per round
++5.3-5.5 % above real. Worst class gap 11 pp against 26 pp for the old real_agent. Noise: 3 fresh servers 0.15 %
+spread on identical token paths; A/A -0.05 % [-0.14, +0.04]. HOW TO USE: agent2 replaces real_agent for draft
+levers on both machines; it still overstates structure levers (~2.5x) and understates free-argument levers (~2x),
+so the FINAL verdict on a draft lever stays the real-turn replay on the desktop (baseline 3.943 / 4.069). Measured
+on the desktop only: one sync to aidator was refused by the permission system and was not retried, so the aidator
+numbers are owed (the loop's own bench path can produce them).)
+
+(06:07, supervising session: both GPU queues were down to one job and only one supervisor worker was
+running, so a new one started: worktree pickle-engine-sup2, branch sup-lookup-key: why copies from the prompt are
+missed by the lookup on the user's real turns (no key match / wrong occurrence / lost to DFlash / too short), then
+a better key behind a switch, judged on the real-turn replay against 3.943 / 4.069 tokens per round. Deadline
+07:30. Running supervisor workers: sup3 (sampling exactness), sup2 (this one).)
