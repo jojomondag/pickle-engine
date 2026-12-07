@@ -2387,3 +2387,8 @@ measured; ESTIMATED at ~300-333 us per extra row, W=16 loses on svg/codegen/real
 nothink (-4 %, agrees with the -6 % measured on sup-json-accept) and gains only on thinking agent turns (~+2.5 %
 of wall, upper bound, needs a block-16 drafter). Parked behind the lookup/splice work, which extends rows on
 exactly those predictable turns without a new drafter.)
+(03:10 release: first `tools/pickle-release` FALSELY rejected main dede1ba: the server could not start (CUDA out of
+memory, another job held the desktop GPU), so the answer check got empty replies from both builds. Removed the
+false line from results/release-rejected.txt, retried with the GPU free: released, answer check passed, :8090
+serves dede1ba. TODO: pickle-release should wait on $HOME/.pickle-gpu.lock and treat "startup failed" as
+not-a-verdict instead of rejecting the commit.)
