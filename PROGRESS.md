@@ -2554,3 +2554,16 @@ replay (`bench/real_round_trace.py run` + `tools/round_class.py --pool`): baseli
 >= +7.7 % decode (>= 4.25 / 4.38 tokens/round at equal round time), i.e. about 70 % of the oracle; half the oracle
 (+5-6 %) is ~3.5 % of wall. The largest leftover is free argument text (23 % of rounds, acceptance 0.61): a drafter
 item (calibration / adaptation on real bash calls), not lookup or grammar.
+
+(03:12, supervising session, verdict on sup-real-round-trace @ 262b467 (replay of 96 recorded turns at
+62-177K, desktop): USE THIS AS THE YARDSTICK for every draft lever. (1) The real_agent bench workload is not
+representative: 72 % XML structure tokens versus 14 % on real turns; that explains forced drafts' +9.4 % oracle
+versus +0.7 % measured. A workload fix is owed (queue candidate: rebuild real_agent from the real class mix).
+(2) First rejection by class on real turns: none 43 % of rounds, free argument text 23 % (acceptance 0.61), copied
+from the prompt 20-25 % (acceptance 0.90), XML structure 6.5 %, thinking 5.5 / 0 %, end of turn 0.6 %.
+(3) Ceilings on the real shape: perfect lookup-versus-DFlash choice +10.4-10.9 % decode = 6.6-7.6 % of wall
+(largest; only it and an oracle splice clear 5 %); forced XML at most 3 %; end of turn 0.1 %. Baseline 3.943 /
+4.069 tokens per round (think / nothink); 5 % of wall needs 4.25 / 4.38. sup3 (sup-lookup-choice) has been given
+these numbers. (4) CORRECTION to the earlier "39 % of turns think" finding: since 2026-12-06 ~15:00 only 0-12 %
+of real turns think (3,776 turns since); ~/.pi/agent/models.json was changed that day and now has reasoning: true.
+Most of that saving is already taken; optimise for the non-thinking turn.)
