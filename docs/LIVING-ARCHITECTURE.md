@@ -49,7 +49,7 @@ Ralph loop, so we take the *concepts*, not RSInfer's Python microkernel literall
 
 | Paper concept | PickleEngine realization |
 |---|---|
-| Frozen reference + KL/argmax/PPL gate | `tools/pickle-gate` (exists, §6): frozen per-machine top-32 reference, KL/argmax/top-5/PPL per item; not yet called by `bench/pickle-bench` |
+| Frozen reference + KL/argmax/PPL gate | `tools/pickle-gate` (exists, §6): frozen per-machine top-32 reference, KL/argmax/top-5/PPL per item; called by `bench/pickle-bench` and `tools/pickle-release` (§6.2) |
 | Termination probe | `tools/pickle-gate`: 16 greedy requests through a real server, EOS state + length + text vs the reference |
 | Downstream gate | our QA 20/20 + code 5/5 *are* the downstream gate — formalize as a keep-rule |
 | Reward-hacking audit | a documented inspection step: vocab/output-head coverage, EOS kept |
@@ -176,11 +176,26 @@ Two distinct bars, do not conflate them:
 - **Keep-rule floor** (existing loop rule): QA >= 19/20, code >= 4/5, real-settings decode
   improves beyond noise, no greedy metric > 3 % below best, exact levers bit-identical.
 
-### 6.2 Not yet integrated into `bench/pickle-bench`
+### 6.2 Wired into `bench/pickle-bench` and `tools/pickle-release` (iteration 33)
 
-Planned: pickle-bench calls `tools/pickle-gate check` after the bench (it takes ~30 s) and
-appends the `results/gate/gate-<tag>.json` verdict to the result json. Until then run it by hand
-(or on aidator with `bench/on-aidator`) for every numeric/exact lever before a keep decision.
+`bench/pickle-bench [--env K=V]... <tag>` runs `tools/pickle-gate check --tag bench-<tag>` after the
+build + ctest and before the bench, with the same env as the bench (`--env` exports it for both), prints
+the `gate:` lines and stores `"gate": {result PASS|FAIL|NO-REFERENCE|ERROR, argmax, top5, kl_mean,
+kl_max, ppl_ratio, bit_identical, texts_identical, fails, ref_identity}` in `results/bench-<tag>.json`.
+`PICKLE_GATE=0` skips it, `PICKLE_GATE_EXACT=1` makes it `--exact`. A gate FAIL never raises a best
+value. `tools/pickle-release` stops :8090 after the new build compiles, runs the new commit's gate and
+starts the new build only on PASS (FAIL: refused, exit 1, old build serving again; override
+`PICKLE_RELEASE_GATE_OVERRIDE=1`). Gate exit codes: 0 PASS, 1 FAIL, 3 NO-REFERENCE (cannot judge),
+4 ERROR (the candidate crashed in the gate run); the last `GATE ` line always names the outcome.
+
+**Reference vs identity, the re-baseline flow.** `check` compares against the ONE reference listed for
+this host in `tests/gate/REFERENCE.json`, whatever the candidate's identity (it prints both identities;
+they differ after any src/knob change, which is normal). So after a deliberate numeric change is
+promoted (merged with a numeric PASS, or with the user's consent to changed greedy texts), re-run
+`tools/pickle-gate ref` on the promoted main ON EACH MACHINE (`bench/on-aidator 'tools/pickle-gate ref'`
+for aidator, the desktop at night) and commit `tests/gate/ref/ref-<identity>.bin{,.term.json}` +
+`REFERENCE.json`; otherwise the next exact lever is judged against the old numerics and fails.
+NO-REFERENCE (missing host entry / file / sha, or a changed `spec.txt`) is reported, never a silent pass.
 
 ## 7. State identity
 

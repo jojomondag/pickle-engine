@@ -206,5 +206,63 @@ check "commit rejected earlier -> exit 1, nothing touched" 1 "$old" 1 1
 setup right right 1; run --dry-run
 check "--dry-run -> nothing touched" 0 "$old" 0 1
 
+echo "== numeric gate (fake gate: behaviour per release checkout in \$T/gate.<sha>)"
+cat > "$T/fake-gate" <<SH
+#!/usr/bin/env bash
+sha=\$(git rev-parse HEAD); b=\$(cat $T/gate.\$sha 2>/dev/null || echo pass)
+echo "gate \$sha" >> $T/gate-calls
+curl -fs -m 1 http://127.0.0.1:$port/v1/models >/dev/null 2>&1 && echo "SERVER-UP-DURING-GATE" >> $T/gate-calls
+echo "  argmax 8010/8010 = 1.0000, top-5 overlap 1.0000"
+case \$b in
+  pass)  echo "GATE PASS (numeric)"; exit 0 ;;
+  fail)  echo "GATE FAIL (numeric): argmax 0.9180 < 0.99"; exit 1 ;;
+  noref) echo "GATE NO-REFERENCE: no frozen reference for host x"; exit 3 ;;
+  error) echo "GATE ERROR: gate dump failed"; exit 4 ;;
+esac
+SH
+chmod +x "$T/fake-gate"
+export PICKLE_RELEASE_GATE_CMD="$T/fake-gate"
+gsetup() { setup "$1" "$2" "$3"; echo "$4" > "$T/gate.$new"; : > "$T/gate-calls"; }
+gate_ran_on_new() { grep -q "gate $new" "$T/gate-calls" && ! grep -q SERVER-UP-DURING-GATE "$T/gate-calls"; }
+
+gsetup right right 1 pass; run
+check "gate PASS -> released" 0 "$new" 0 1
+gate_ran_on_new || bad "  (gate did not run on the new build with :8090 stopped)"
+
+gsetup right right 1 fail; run
+check "gate FAIL -> REFUSED (exit 1), old serving, not in rejected file" 1 "$old" 0 1
+grep -q "start $new" "$T/serve-calls" && bad "  (the new build was started although the gate failed)"
+grep -q "pickle-gate ref" <<<"$out" || bad "  (no re-baseline hint)"
+
+gsetup right right 0 fail; run
+check "night: gate FAIL -> REFUSED, server left down" 1 "$old" 0 0
+
+gsetup right right 1 fail; PICKLE_RELEASE_GATE_OVERRIDE=1 run
+check "gate FAIL + PICKLE_RELEASE_GATE_OVERRIDE=1 -> released" 0 "$new" 0 1
+grep -q OVERRIDDEN <<<"$out" || bad "  (override not reported)"
+
+gsetup right right 1 noref; run
+check "gate cannot run (no reference) -> warned, released on the answer check" 0 "$new" 0 1
+grep -q "GATE COULD NOT RUN" <<<"$out" || bad "  (no-reference not reported clearly)"
+
+gsetup right right 1 noref; PICKLE_RELEASE_GATE_REQUIRED=1 run
+check "no reference + PICKLE_RELEASE_GATE_REQUIRED=1 -> no verdict, old serving" 75 "$old" 0 1
+
+gsetup right right 1 error; run
+check "gate ERROR on the new build -> no verdict, old serving" 75 "$old" 0 1
+
+gsetup right wrong 1 pass; run
+check "gate PASS but wrong answers -> still REJECTED by the answer check" 1 "$old" 1 1
+
+gsetup right right 1 fail; PICKLE_RELEASE_GATE=0 run
+check "PICKLE_RELEASE_GATE=0 -> gate skipped, released" 0 "$new" 0 1
+[[ -s $T/gate-calls ]] && bad "  (gate ran although disabled)"
+
+gsetup right right 1 fail; run --dry-run
+check "--dry-run with a failing gate -> nothing touched, gate not run" 0 "$old" 0 1
+[[ -s $T/gate-calls ]] && bad "  (gate ran in dry-run)"
+grep -q "numeric gate" <<<"$out" || bad "  (dry-run does not mention the gate)"
+unset PICKLE_RELEASE_GATE_CMD
+
 echo "== $passes passed, $fails failed"
 [[ $fails == 0 ]]
