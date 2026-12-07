@@ -558,8 +558,10 @@ def main(argv=None):
     ap.add_argument("--seed-base", type=int, default=1, help="first seed (default 1 = bench.py's seeds 1-4 first)")
     ap.add_argument("--prompts", default=",".join(bench.REAL), help="comma list of bench.REAL keys")
     ap.add_argument("--max-tokens", type=int, default=0, help="override bench's max tokens (0 = bench's, 1500)")
-    ap.add_argument("--workload", choices=["real", "agent"], default="real",
-                    help="real = bench.REAL prompts; agent = bench.py real_agent sessions (pairs = (turn, seed))")
+    ap.add_argument("--workload", choices=["real", "agent", "agent2"], default="real",
+                    help="real = bench.REAL prompts; agent = bench.py real_agent sessions (pairs = (turn, seed)); "
+                         "agent2 = real_agent2 (bench/agent2.py, the representative agent shape; seed s replays history "
+                         "(s-1)%%3 at its depth with sampling seed s; pairs = (turn, seed))")
     ap.add_argument("--agent-depth", type=int, default=150000, help="agent: stable prefix size in tokens")
     ap.add_argument("--agent-turns", type=int, default=12, help="agent: scored short turns per session")
     ap.add_argument("--agent-nothink", action="store_true",
@@ -628,7 +630,7 @@ def main(argv=None):
 
     bench.PORT = args.port               # bench.post() reads the module global at call time
     stem = args.pack
-    agent = args.workload == "agent"
+    agent = args.workload in ("agent", "agent2")
     if agent:
         args.prompts = [f"t{i}" for i in range(1, args.agent_turns + 1)]
         args.warmup = 0            # the session's first (full-prefix) turn is unscored and warms up
@@ -669,11 +671,18 @@ def main(argv=None):
                 run["gpu"] = gpu_state(not args.no_gpu_tools)
                 mine = []
                 if agent:
-                    for seed in args.seed_list:
+                    seeds = args.seed_list
+                    if args.workload == "agent2":   # group by history: one full prefill per history and run
+                        seeds = sorted(seeds, key=lambda s: ((s - 1) % 3, s))
+                    for seed in seeds:
                         try:
-                            first, recs = bench.agent_session(args.agent_depth, args.agent_turns, seed,
-                                                              timeout=args.request_timeout,
-                                                              nothink=args.agent_nothink)
+                            if args.workload == "agent2":
+                                first, recs = bench.agent2_session(seed - 1, args.agent_turns, seed,
+                                                                   timeout=args.request_timeout, nothink=args.agent_nothink)
+                            else:
+                                first, recs = bench.agent_session(args.agent_depth, args.agent_turns, seed,
+                                                                  timeout=args.request_timeout,
+                                                                  nothink=args.agent_nothink)
                         except Exception as e:
                             if p.poll() is not None:
                                 raise RuntimeError(f"server died during run {idx} (log {logpath})")

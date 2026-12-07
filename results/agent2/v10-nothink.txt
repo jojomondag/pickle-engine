@@ -1,0 +1,28 @@
+
+=== v10-nothink (all): 48 requests (0 think), ctx 75575-174357, 1084 rounds, 4643 tokens, 4.283 tok/round, 930 tok/s (round time)
+  sources: L: 311 rounds acc 0.717, M: 773 rounds acc 0.593
+  round us by width: T2=3314, T3=3589, T4=3866, T5=4295, T6=4549, T7=4876, T8=5176
+  generated tokens by class: xml 25.1%, name 2.3%, copy 59.6%, arg 10.8%, prose 0.9%, eot 1.3%
+  first-reject class  rounds  %rounds   %time  reached cond.acc
+  xml                    169    15.6%   15.6%     1051    0.839
+  name                     4     0.4%    0.3%      104    0.962
+  copy                   288    26.6%   27.4%     2492    0.884
+  arg                    139    12.8%   12.2%      454    0.694
+  prose                   12     1.1%    1.0%       34    0.647
+  eot                     10     0.9%    0.9%       46    0.783
+  none                   462    42.6%   42.5%        0      nan
+  rejections 622; a >=4-token verbatim copy (earlier in context/output) was available at 377 (60.6%)
+    by anchor lookup: lookup matched, DFlash chosen 136, lookup at anchor diverged before 112, lookup chosen, proposal wrong 67, no lookup match at anchor 62
+    by a lookup at the rejection point: splice key finds it 205, key matches a different occurrence 95, key too short (<2 tokens match before) 77
+  oracle (equal round time)  tok/round   decode  decode time saved  turn wall saved   [time-adjusted decode]
+  lookup-choice                  5.173   +20.8%              17.2%            12.0%   [+16.9%]
+  splice-oracle                  5.125   +19.6%              16.4%            11.5%   [+16.6%]
+  splice-conf                    4.339    +1.3%               1.3%             0.9%
+  fix-xml                        4.679    +9.2%               8.5%             5.9%
+  fix-name                       4.289    +0.1%               0.1%             0.1%
+  fix-copy                       5.023   +17.3%              14.7%            10.3%
+  fix-arg                        4.608    +7.6%               7.0%             4.9%
+  fix-prose                      4.310    +0.6%               0.6%             0.4%
+  fix-think                      4.283    +0.0%               0.0%             0.0%
+  fix-think_end                  4.283    +0.0%               0.0%             0.0%
+  fix-eot                        4.292    +0.2%               0.2%             0.2%

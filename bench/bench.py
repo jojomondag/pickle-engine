@@ -68,6 +68,7 @@ REAL_TOP_P = float(os.environ.get("PICKLE_REAL_TOP_P", "0.95"))
 REAL_SEEDS = [1, 2, 3, 4]
 REAL_ONLY = os.environ.get("PICKLE_REAL_ONLY", "0") == "1"  # fast A/B: the real workloads only
 AGENT_ONLY = os.environ.get("PICKLE_REAL_AGENT", "0") == "1"  # only the real_agent workload (see below)
+AGENT2_ONLY = os.environ.get("PICKLE_REAL_AGENT2", "0") == "1"  # only the real_agent2 workload (bench/agent2.py)
 REAL = {
     "real_chat": ("Explain, step by step and thinking it through carefully, why the sky is blue and why "
                   "sunsets are red, then say what would change if there were no atmosphere at all.", 1500),
@@ -283,11 +284,13 @@ def agent_history(depth_tokens, seed=7):
     return msgs, i
 
 
-def agent_turn(messages, seed, max_tokens=None, timeout=300, nothink=False):
+def agent_turn(messages, seed, max_tokens=None, timeout=300, nothink=False, tools=None, top_k=None):
     """One streamed agent turn. Returns the timing record and the assistant message to append."""
-    body = {"model": "qwen4-35b-a3b", "messages": messages, "tools": AGENT_TOOLS, "max_tokens": max_tokens or AGENT_MAX_TOKENS,
+    body = {"model": "qwen4-35b-a3b", "messages": messages, "tools": tools or AGENT_TOOLS, "max_tokens": max_tokens or AGENT_MAX_TOKENS,
             "temperature": AGENT_TEMP, "top_p": AGENT_TOP_P, "seed": seed,
             "stream": True, "stream_options": {"include_usage": True}}
+    if top_k:
+        body["top_k"] = top_k
     if nothink:
         body.update(enable_thinking=False, reasoning_effort="none")
     t0 = time.time(); first = None; usage = {}; tm = {}; h = hashlib.sha1()
@@ -368,6 +371,34 @@ def agent_session(depth, turns=None, seed=1, history_seed=7, timeout=300, nothin
     return first, out
 
 
+# ------------------------------------------------------------------------------------------- real_agent2
+# Representative agent workload (bench/agent2.py): frozen closed-loop histories written by the model itself in a
+# simulated repository, replayed open loop at depth like the real-turn replay (bench/real_round_trace.py). Per
+# session: turn 0 (the full prefill, reported apart) then N scored turns, each the history up to the model's next
+# reply. Sampling exactly as pi sends it (T 0.7, top_p 0.8, top_k 20); variants think (no thinking field) / nothink.
+def _agent2():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("agent2", os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent2.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def agent2_session(k, turns=None, seed=1, timeout=300, nothink=False):
+    """Session k of real_agent2 (history s<k%3+1> at depth DEPTHS[k%3]); seed sets the sampling seeds."""
+    A = _agent2()
+    ids = A.frozen_sessions()
+    n, depth = ids[k % len(ids)], A.DEPTHS[k % len(A.DEPTHS)]
+    reqs, tools = A.frozen_requests(n, depth, (turns or A.TURNS) + 1)
+    first, _ = agent_turn(reqs[0], seed * 1000, max_tokens=1024, timeout=timeout, nothink=nothink, tools=tools, top_k=20)
+    out = []
+    for t, m in enumerate(reqs[1:]):
+        rec, _ = agent_turn(m, seed * 1000 + t + 1, max_tokens=1024, timeout=timeout, nothink=nothink, tools=tools, top_k=20)
+        rec["turn"] = t + 1
+        out.append(rec)
+    return first, out
+
+
 def agent_summary(first, recs):
     med = lambda k: round(statistics.median(r[k] for r in recs), 4) if recs else 0
     dn = sum(r["draft_n"] for r in recs); da = sum(r["draft_acc"] for r in recs)
@@ -429,7 +460,7 @@ def warmup_seed_fixed(env):
 def bench(label, stem):
     env = server_env()
     log = open(OUT + ".server.log", "w")
-    p = subprocess.Popen(server_cmd(SERVE, stem, PORT, agent=AGENT_ONLY), stdout=log, stderr=log, env=env,
+    p = subprocess.Popen(server_cmd(SERVE, stem, PORT, agent=AGENT_ONLY or AGENT2_ONLY), stdout=log, stderr=log, env=env,
                          start_new_session=True)
     res = {"pack": stem, "warmup_seed_fixed": warmup_seed_fixed(env)}
     try:
@@ -439,6 +470,27 @@ def bench(label, stem):
         if shutil.which("lact"):   # memory overclock profile, only on the main desktop
             subprocess.run(["lact", "cli", "profile", "set", PROFILE], capture_output=True)
         time.sleep(2)
+        if AGENT2_ONLY:
+            # PICKLE_REAL_AGENT2=1: only the real_agent2 workload, 3 sessions (75K / 120K / 165K) per variant.
+            for variant in AGENT_VARIANTS:
+                nothink = variant == "nothink"
+                pre = "real_agent2" + ("_nothink" if nothink else "")
+                allrecs = []
+                for k in range(3):
+                    first, recs = agent2_session(k, seed=1, nothink=nothink)
+                    sm = agent_summary(first, recs)
+                    res[f"{pre}_s{k}"] = sm
+                    res[f"{pre}_s{k}_turns"] = [first] + recs
+                    allrecs += recs
+                    print(f"{pre}_s{k}: depth {sm['depth_tokens']} first prefill {sm['first_prefill_s']}s | turn wall med "
+                          f"{sm['wall_med_s']}s (prefill {sm['prompt_n_med']} tok in {sm['prompt_ms_med']} ms, decode "
+                          f"{sm['decode_ms_med']} ms, fixed {sm['fixed_ms_med']} ms) | decode tokw {sm['decode_tokw']} tok/s, "
+                          f"accept {sm['accept']}, tokens med {sm['tokens_med']}, think {sm['think_frac']}", flush=True)
+                tot = agent_summary(first, allrecs)
+                res[pre] = tot["decode_tokw"]
+                res[pre + "_wall_med"] = tot["wall_med_s"]
+                res[pre + "_summary"] = tot
+            return res
         if AGENT_ONLY:
             # PICKLE_REAL_AGENT=1: only the real_agent workload, one session per depth (headline per depth).
             for variant, depth in [(v, d) for v in AGENT_VARIANTS for d in AGENT_DEPTHS]:
@@ -521,6 +573,9 @@ if __name__ == "__main__":
       json.dump(results, open(OUT, "w"), indent=1)
       if "error" in r:
           print(f"{label:16s} ERROR {r['error']}", flush=True)
+      elif AGENT2_ONLY:
+          print(f"{label:16s} real_agent2 decode {r.get('real_agent2')} tok/s turn wall med {r.get('real_agent2_wall_med')} s, "
+                f"nothink {r.get('real_agent2_nothink')} tok/s {r.get('real_agent2_nothink_wall_med')} s", flush=True)
       elif AGENT_ONLY:
           print(f"{label:16s} real_agent turn wall median {r.get('real_agent_wall_med')} s, "
                 f"real_agent_nothink {r.get('real_agent_nothink_wall_med')} s", flush=True)

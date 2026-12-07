@@ -107,7 +107,7 @@ parts or let a deepseek_agent read them and report only what matters.
 
 Never write RALPH: DONE. The user stops the loop with `touch .ralph/stop`.
 
-## USER DECISION 2026-12-07 07:05: exactness outranks speed
+## USER DECISION 2026-12-07 ~07:01: exactness outranks speed
 
 The user decided, after reading the night's findings: "the two exactness errors must be fixed". This overrides the
 keep rule for these two items: a measured speed loss is accepted as the price, but keep it as small as it can be made.
@@ -122,3 +122,13 @@ keep rule for these two items: a measured speed loss is accepted as the price, b
    total variation). bench/sampling_exact.py is the acceptance test and becomes part of the gate.
 Until both are default-on in the released build, nothing describes the engine's output as exact. No other lever
 is released ahead of these two.
+
+### Correction by the user, 2026-12-07 ~07:03: exact AND as fast
+
+The user does NOT accept a speed loss as the price: "I want the speed gains but solve the problems". So the two
+exactness items above are done only when the output is exact AND the speed metrics are not below tonight's main
+(within the measured noise floor), on the greedy bench and on the real-turn measures. A fix that is exact but slower
+is an intermediate step, kept behind its switch, not a result: keep working on its cost (sound but tighter bounds so
+the rescore fires rarely, a width signal independent of the drawn tokens that keeps the adaptive width's yield,
+cheaper exact head kernels), and pay any remaining cost back with speed found elsewhere before the default flips.
+Report both numbers together every time: exactness evidence and speed against tonight's main.
