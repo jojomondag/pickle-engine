@@ -23,8 +23,8 @@ what is slow). The research watch finds what *could* be fast.
 
 | Advance | Source | Verdict | Lever / where |
 |---|---|---|---|
-| Numeric gates vs a frozen reference (KL/argmax/PPL + EOS-termination + vocab audit) | SEIS 2610.04646 | **designed, NOT implemented** (iter31 W4: no `PICKLE_GATE` code, no frozen reference, no KL/argmax/PPL/EOS tool; only `PICKLE_LOGIT_DUMP` first-token logits exist) | `LIVING-ARCHITECTURE.md` §6 |
-| Canonical state identity (6-part hash) | RSInfer 2612.05815 | **implemented** | `tools/pickle-identity`, every result |
+| Numeric gates vs a frozen reference (KL/argmax/PPL + EOS-termination + vocab audit) | SEIS 2610.04646 | **implemented on branch `iter32-gate` (iter32 W3), not yet in pickle-bench**: `tools/pickle-gate` + `qwengine-profile --gate`; 8010 teacher-forced rows (7370 prefill: chat/code/SVG/prose/tool-JSON/100K-depth; 640 decode-path T=1), per-machine frozen top-32 reference, termination via a real server, ~30 s per check. Floor: run-to-run bit-identical; chunk shift argmax 0.998, mean KL 6.9e-4. Wrong checkpoint FAILs (argmax 0.918), `PICKLE_SMALL_PREFILL=1` FAILs (argmax 0.959). Vocab audit still manual | `LIVING-ARCHITECTURE.md` §6 |
+| Canonical state identity (6-part hash) | RSInfer 2612.05815 | **implemented; fixed iter32 W3** (now hashes engine sources only + a source-derived knob whitelist; docs/PROGRESS commits and PICKLE_BENCH/HOST no longer change it) | `tools/pickle-identity`, every result |
 | Action ladder r0–r6 + binding modes | RSInfer | **implemented** | commit convention, `LIVING-ARCHITECTURE.md` §8 |
 | Token-yield-by-bucket speculative policy | SEIS | **implemented** | `SpeculationController`'s YieldTable, `PICKLE_SPEC_YIELD` (default on) |
 | Branching topology + sync | SEIS | **implemented** | Track A (aidator) + Track B (desktop) + merge to main |

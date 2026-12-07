@@ -3,56 +3,93 @@
 #
 #   Identity(I) = SHA256[:16]( Fsrc, Ccfg, Dlock, Ttopo, Aweights, Phw )
 #
-#   Fsrc    source tree   — git tree hash (+ working-tree diff when dirty)
-#   Ccfg    config        — model config.json + the canonical PICKLE_* knobs
-#   Dlock   dep locks     — build type
-#   Ttopo   topology      — GPU devices + bus ids
-#   Aweights weights      — safetensors index + file sizes (a manifest, not the bytes)
-#   Phw     hardware      — driver, max SM clock, memory
+#   Fsrc    engine sources — content hash of the files that build the binary: src/, apps/,
+#           include/, cmake/, third_party/, CMakeLists.txt, CMakePresets.json (tracked +
+#           untracked-not-ignored, working-tree content, so a dirty tree is covered).
+#           NOT hashed: docs/, PROGRESS.md, RALPH.md, results/, bench/, tests/, tools/, scripts/.
+#   Ccfg    config — model config.json + draft (DFlash) config.json + the behaviour-changing
+#           engine knobs with their values. The knob whitelist is DERIVED from the sources (every
+#           "PICKLE_*"/"QW_*"/"QWENGINE_*"/"WEZGINE_*" name the engine reads), minus diagnostics (dumps, traces,
+#           profilers, stats, debug, verify checks; DIAG below). Variables the engine never
+#           reads (PICKLE_BENCH, PICKLE_HOST, PICKLE_REMOTE_DIR, PICKLE_IDENTITY, PICKLE_GATE_*)
+#           can therefore never enter. Unset or empty = engine default; a knob set explicitly to
+#           its default value still counts as set (conservative: never merges two builds).
+#   Dlock   dep lock — build type + CUDA arch + nvcc/c++ versions (from <build>/CMakeCache.txt
+#           when present, else CMAKE_BUILD_TYPE / Release).
+#   Ttopo   topology — GPU devices + bus ids
+#   Aweights weights — model + draft checkpoint manifests: their *.json + per-file sizes (a
+#           manifest, not the bytes)
+#   Phw     hardware — driver, max SM clock, memory
 #
 # Every trial and revert is pinned to an exact identity; revert = restore identity.
 # NOTE: Phw is machine-scoped — aidator and desktop get different identities for the
 # same code. That is correct (RSInfer includes hardware); cross-machine comparison
-# uses metrics, not identity.
+# uses metrics, not identity. Server CLI flags (--ctx, --prefill-chunk, --kv, --spec) are not
+# part of it: the bench and the live server fix them in their command lines.
 #
-# Usage: tools/pickle-identity [repo-dir]
-#   env: PICKLE_MODEL_DIR (default the NVFP4 checkpoint)
+# Usage: tools/pickle-identity [repo-dir]        (prints the identity; the 6 parts on stderr)
+#   env: PICKLE_MODEL_DIR (default the NVFP4 checkpoint), PICKLE_DFLASH_DIR (default Dflash2),
+#        PICKLE_IDENTITY_BUILD (build dir, default <repo>/build)
 set -euo pipefail
 repo="${1:-$PWD}"
-MODEL="${PICKLE_MODEL_DIR:-$HOME/Work/basalt-test/ckpt/Qwen4-35B-A3B-OpenUncensored-NVFP4-qe}"
+CKPT="$HOME/Work/basalt-test/ckpt"
+MODEL="${PICKLE_MODEL_DIR:-$CKPT/Qwen4-35B-A3B-OpenUncensored-NVFP4-qe}"
+DRAFT="${PICKLE_DFLASH_DIR:-$CKPT/Qwen4-35B-A3B-Dflash2}"
 cd "$repo"
+BUILD="${PICKLE_IDENTITY_BUILD:-$PWD/build}"
 
 h() { sha256sum | cut -c1-16; }
+SRC_PATHS=(src apps include cmake third_party CMakeLists.txt CMakePresets.json)
 
 # --- Fsrc -------------------------------------------------------------------
-if git rev-parse HEAD >/dev/null 2>&1; then
-  fsrc="tree:$(git rev-parse 'HEAD^{tree}')"
-  diff="$(git status --porcelain 2>/dev/null)"
-  [ -n "$diff" ] && fsrc="$fsrc+dirty:$(printf '%s' "$diff" | h)"
-else
-  fsrc="tree:nogit:$(find src apps bench tests -type f -exec sha256sum {} + 2>/dev/null | sort | h)"
-fi
+src_files() {
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git ls-files -z --cached --others --exclude-standard -- "${SRC_PATHS[@]}" 2>/dev/null
+  else
+    find "${SRC_PATHS[@]}" -type f -print0 2>/dev/null
+  fi
+}
+# deleted-but-tracked files are skipped (only existing content counts)
+fsrc="src:$(src_files | sort -z | while IFS= read -r -d '' f; do [ -f "$f" ] && printf '%s  %s\n' "$(sha256sum < "$f" | cut -c1-64)" "$f"; done | h)"
 
 # --- Ccfg -------------------------------------------------------------------
+# diagnostics only: they print, dump, time or check, but never change a generated token
+DIAG='^(QW_SEL_(DBG|PROF|DUMP|DUMP_ALL)|PICKLE_(TIER_DEBUG|MOE_DEBUG|PREFILL_TIMING|PREFILL_PROFILE|TURN_PROF|PROF_TOKENS|TRACE_STEPS|WIDTH_STATS|SPEC_STATS|YIELD_DUMP|LOGIT_DUMP|LM_DUMP|DRAFT_DUMP|VERIFY_STATE|PREP_CHECK|KV_PERSIST_VERIFY|KV_PERSIST_PATH))$'
+knob_names="$(grep -rhoE '"(PICKLE|QW|QWENGINE|WEZGINE)_[A-Z0-9_]+"' src apps include 2>/dev/null | tr -d '"' | sort -u | grep -vE "$DIAG" || true)"
+knobs=""
+for k in $knob_names; do
+  v="${!k-}"
+  [ -n "$v" ] && knobs="$knobs$k=$v"$'\n'
+done
 ccfg="cfg:"
 [ -f "$MODEL/config.json" ] && ccfg="$ccfg$(h < "$MODEL/config.json")" || ccfg="$ccfg:none"
-knobs="$(env | grep -E '^PICKLE_' | sort || true)"
+[ -f "$DRAFT/config.json" ] && ccfg="$ccfg+draft:$(h < "$DRAFT/config.json")" || ccfg="$ccfg+draft:none"
 ccfg="$ccfg+knobs:$(printf '%s' "$knobs" | h)"
 
 # --- Dlock ------------------------------------------------------------------
-dlock="lock:${CMAKE_BUILD_TYPE:-Release}"
+if [ -f "$BUILD/CMakeCache.txt" ]; then
+  bt="$(grep -E '^CMAKE_BUILD_TYPE:' "$BUILD/CMakeCache.txt" | cut -d= -f2 || true)"
+  arch="$(grep -E '^CMAKE_CUDA_ARCHITECTURES:' "$BUILD/CMakeCache.txt" | cut -d= -f2 || true)"
+  nvcc="$(grep -E '^CMAKE_CUDA_COMPILER:' "$BUILD/CMakeCache.txt" | cut -d= -f2 || true)"
+  cxx="$(grep -E '^CMAKE_CXX_COMPILER:' "$BUILD/CMakeCache.txt" | cut -d= -f2 || true)"
+  ver="$({ "${nvcc:-nvcc}" --version 2>/dev/null | tail -1; "${cxx:-c++}" --version 2>/dev/null | head -1; } | h)"
+  dlock="lock:${bt:-Release}+arch:${arch:-?}+tc:$ver"
+else
+  dlock="lock:${CMAKE_BUILD_TYPE:-Release}"
+fi
 
 # --- Ttopo ------------------------------------------------------------------
 ttopo="topo:$(nvidia-smi --query-gpu=name,pci.bus_id --format=csv,noheader 2>/dev/null | h)"
 
 # --- Aweights ---------------------------------------------------------------
-# A manifest: the index json(s) + the per-file sizes. Cheap, stable, content-ish.
-aweights="wts:"
-if ls "$MODEL"/*.safetensors >/dev/null 2>&1; then
-  aweights="$aweights$( { cat "$MODEL"/*.json 2>/dev/null; ls -l "$MODEL"/*.safetensors | awk '{print $5, $NF}'; } | h)"
-else
-  aweights="$aweights:none"
-fi
+manifest() {  # the index json(s) + the per-file sizes. Cheap, stable, content-ish.
+  if ls "$1"/*.safetensors >/dev/null 2>&1; then
+    { cat "$1"/*.json 2>/dev/null; ls -l "$1"/*.safetensors | awk '{print $5, $NF}' | sed "s|$1/||"; } | h
+  else
+    echo none
+  fi
+}
+aweights="wts:$(manifest "$MODEL")+draft:$(manifest "$DRAFT")"
 
 # --- Phw --------------------------------------------------------------------
 phw="hw:$(nvidia-smi --query-gpu=driver_version,clocks.max.sm,memory.total --format=csv,noheader 2>/dev/null | h)"
@@ -63,7 +100,7 @@ identity="$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$fsrc" "$ccfg" "$dlock" "$ttopo" 
 echo "$identity"
 {
   echo "Fsrc     $fsrc"
-  echo "Ccfg     $ccfg"
+  echo "Ccfg     $ccfg   [$(printf '%s' "$knobs" | tr '\n' ' ')]"
   echo "Dlock    $dlock"
   echo "Ttopo    $ttopo"
   echo "Aweights $aweights"

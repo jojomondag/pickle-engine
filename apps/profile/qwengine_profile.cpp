@@ -23,12 +23,15 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -479,6 +482,139 @@ void profile_draft_graph(ModelRuntime& rt, int iters) {
               << std::setw(8) << parts << " us\n";
 }
 
+// ---------------------------------------------------------------------------------------------
+// tools/pickle-gate engine side: teacher-forced next-token distributions on a fixed text set.
+// SPEC lines: `score <name> <text_file> <n>` (paths relative to SPEC): tokenize the file, prefill
+// all but the last n+1 tokens without logits, then the last n+1 with per-row logits; row t is the
+// distribution for token t+1. Every row is written as a fixed-size record (kGateK top logits by
+// value, the log-sum-exp of the full row, the logit of the real next token, and -- with
+// --gate-ref -- the logits at the reference row's top-k ids, so KL(ref || cand) is exact over the
+// reference's top-k). `decode <name> <file> <n>`: the same rows from the DECODE path instead --
+// prefill all but the last n+1 tokens, first_token, then n single-token steps (StepRunner::step,
+// CUDA graphs, T = 1) whose anchors are the real tokens; the full LM head runs (the runner is
+// built with logit diagnostics, which only turns off the screened greedy LM head, and without
+// MTP drafting, which would overwrite the logits buffer). Off unless
+// --gate is given; the engine itself is untouched.
+constexpr int32_t kGateK = 32;
+struct GateRow {
+    int32_t item, pos, target;
+    float lse, tgt;
+    int32_t ids[kGateK];
+    float vals[kGateK];
+    float gath[kGateK];
+};
+static_assert(sizeof(GateRow) == 4 * (5 + 3 * kGateK));
+
+int run_gate_dump(ModelRuntime& rt, const RuntimeOptions& opt, const std::string& spec,
+                  const std::string& out_path, const std::string& ref_path) {
+    if (out_path.empty()) throw std::invalid_argument("--gate needs --gate-out");
+    auto read = [](const std::filesystem::path& f) {
+        std::ifstream in(f, std::ios::binary);
+        if (!in) throw std::runtime_error("cannot read " + f.string());
+        std::stringstream ss;
+        ss << in.rdbuf();
+        return ss.str();
+    };
+    const std::filesystem::path tdir = std::filesystem::path(opt.model_dir) / "tokenizer-compat";
+    std::string gc;
+    try { gc = read(tdir / "generation_config.json"); } catch (...) {
+        gc = read(std::filesystem::path(opt.model_dir) / "generation_config.json");
+    }
+    const text::Tokenizer tok(text::TokenizerResources{read(tdir / "tokenizer.json"),
+                                                       read(tdir / "tokenizer_config.json"), gc});
+    std::vector<GateRow> ref;
+    if (!ref_path.empty()) {
+        const std::string b = read(ref_path);
+        ref.resize(b.size() / sizeof(GateRow));
+        std::memcpy(ref.data(), b.data(), ref.size() * sizeof(GateRow));
+    }
+    const std::filesystem::path base = std::filesystem::path(spec).parent_path();
+    std::istringstream lines(read(spec));
+    std::ofstream out(out_path, std::ios::binary);
+    std::vector<float> host(std::size_t(opt.logit_rows) * dims::kVocab);
+    std::vector<int32_t> idx(dims::kVocab);
+    std::size_t nrow = 0;
+    int32_t item = 0;
+    std::unique_ptr<StepRunner> diag;  // decode lines: the T = 1 step path with full logits
+    std::string line;
+    const auto t0 = std::chrono::steady_clock::now();
+    while (std::getline(lines, line)) {
+        std::istringstream ls(line);
+        std::string kind, name, file;
+        int64_t n = 0;
+        if (!(ls >> kind >> name >> file >> n) || kind[0] == '#') continue;
+        if (kind != "score" && kind != "decode") throw std::invalid_argument("gate spec: unknown line " + line);
+        const std::vector<int> ids = tok.encode(read(base / file));
+        const int64_t L = int64_t(ids.size());
+        n = std::min<int64_t>(n, kind == "decode" ? L - 2 : L - 1);  // decode needs a prefilled prefix
+        const int64_t start = L - 1 - n;  // rows for positions [start, L-1)
+        rt.reset_sequence();
+        if (start > 0) rt.prefill(std::span<const int32_t>(ids.data(), std::size_t(start)));
+        auto emit = [&](int32_t pos0, int32_t rows, const float* logits) {
+            CUDA_CHECK(cudaMemcpy(host.data(), logits, std::size_t(rows) * dims::kVocab * 4,
+                                  cudaMemcpyDeviceToHost));
+            for (int32_t r = 0; r < rows; ++r) {
+                const int32_t pos = pos0 + r;
+                if (pos >= L - 1) continue;  // the last token has no target
+                const float* x = host.data() + std::size_t(r) * dims::kVocab;
+                GateRow g{};
+                g.item = item;
+                g.pos = pos;
+                g.target = ids[std::size_t(pos) + 1];
+                float mx = x[0];
+                for (int32_t v = 1; v < dims::kVocab; ++v) mx = std::max(mx, x[v]);
+                double s = 0;
+                for (int32_t v = 0; v < dims::kVocab; ++v) s += std::exp(double(x[v]) - mx);
+                g.lse = float(double(mx) + std::log(s));
+                g.tgt = x[g.target];
+                std::iota(idx.begin(), idx.end(), 0);
+                auto better = [x](int32_t a, int32_t b) { return x[a] > x[b] || (x[a] == x[b] && a < b); };
+                std::partial_sort(idx.begin(), idx.begin() + kGateK, idx.end(), better);
+                for (int32_t k = 0; k < kGateK; ++k) {
+                    g.ids[k] = idx[std::size_t(k)];
+                    g.vals[k] = x[g.ids[k]];
+                }
+                if (!ref.empty()) {
+                    if (nrow >= ref.size() || ref[nrow].item != g.item || ref[nrow].pos != g.pos ||
+                        ref[nrow].target != g.target)
+                        throw std::runtime_error("gate: row " + std::to_string(nrow) +
+                                                 " does not match the reference (text set changed?)");
+                    for (int32_t k = 0; k < kGateK; ++k) g.gath[k] = x[ref[nrow].ids[k]];
+                } else {
+                    std::copy(std::begin(g.vals), std::end(g.vals), std::begin(g.gath));
+                }
+                out.write(reinterpret_cast<const char*>(&g), sizeof g);
+                ++nrow;
+            }
+        };
+        if (kind == "decode") {
+            // mtp = false: the MTP draft head writes its logits into the same buffer after the
+            // target's LM head, so with MTP on ws().logits would hold the draft distribution.
+            if (!diag) diag = std::make_unique<StepRunner>(rt, /*use_graphs=*/true, /*mtp=*/false,
+                                                           /*logit_diagnostics=*/true, false);
+            const int32_t s0 = int32_t(start);  // ids[0, s0) are prefilled above
+            (void)diag->first_token(rt.position());
+            for (int32_t p = s0; p < int32_t(L) - 1; ++p) {
+                (void)diag->step(ids[std::size_t(p)], {});
+                emit(p, 1, rt.ws().logits);
+            }
+            std::cout << "gate item " << item << ' ' << name << " (decode) tokens " << L << " rows "
+                      << (L - 1 - start) << '\n' << std::flush;
+            ++item;
+            continue;
+        }
+        PrefillHooks hooks;
+        hooks.on_logits = emit;
+        rt.prefill(std::span<const int32_t>(ids.data() + start, std::size_t(L - start)), &hooks);
+        std::cout << "gate item " << item << ' ' << name << " tokens " << L << " rows " << (L - 1 - start)
+                  << '\n' << std::flush;
+        ++item;
+    }
+    const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    std::cout << "gate rows " << nrow << " seconds " << sec << '\n';
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -497,6 +633,7 @@ int main(int argc, char** argv) {
         bool rounds_only = false;
         std::vector<int32_t> delta_sweep;  // --delta-sweep 8,16,...: small-delta TTFT at depth
         std::string text_file, logit_dump;  // --text F --logit-dump OUT: exactness dump of deltas
+        std::string gate_spec, gate_out, gate_ref;  // --gate SPEC --gate-out OUT [--gate-ref REF]
         for (int i = 1; i < argc; ++i) {
             std::string_view a = argv[i];
             if (a == "--model-dir" && i + 1 < argc) opt.model_dir = argv[++i];
@@ -514,6 +651,9 @@ int main(int argc, char** argv) {
             else if (a == "--rounds-only") rounds_only = true;
             else if (a == "--text" && i + 1 < argc) text_file = argv[++i];
             else if (a == "--logit-dump" && i + 1 < argc) logit_dump = argv[++i];
+            else if (a == "--gate" && i + 1 < argc) gate_spec = argv[++i];
+            else if (a == "--gate-out" && i + 1 < argc) gate_out = argv[++i];
+            else if (a == "--gate-ref" && i + 1 < argc) gate_ref = argv[++i];
             else if (a == "--delta-sweep" && i + 1 < argc) {
                 std::string_view list = argv[++i];
                 while (!list.empty()) {
@@ -527,6 +667,7 @@ int main(int argc, char** argv) {
         }
 
         ModelRuntime rt(opt);
+        if (!gate_spec.empty()) return run_gate_dump(rt, opt, gate_spec, gate_out, gate_ref);
         StepRunner runner(rt, /*use_graphs=*/true, rt.options().mtp, false, rt.has_dflash());
 
         if (!logit_dump.empty()) {

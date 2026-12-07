@@ -1,0 +1,83 @@
+<|im_start|>system
+# Tools
+
+You may call one or more functions to assist with the user query.
+
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+{"type": "function", "function": {"name": "get_weather", "description": "Get the current weather for a city.", "parameters": {"type": "object", "properties": {"city": {"type": "string", "description": "City name"}, "unit": {"type": "string", "enum": ["celsius", "fahrenheit"]}}, "required": ["city"]}}}
+{"type": "function", "function": {"name": "search_flights", "description": "Search one-way flights between two airports on a date.", "parameters": {"type": "object", "properties": {"origin": {"type": "string"}, "destination": {"type": "string"}, "date": {"type": "string", "description": "YYYY-MM-DD"}, "max_price": {"type": "number"}}, "required": ["origin", "destination", "date"]}}}
+{"type": "function", "function": {"name": "read_file", "description": "Read a text file from the workspace.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}}
+</tools>
+
+For each function call, return it inside <tool_call></tool_call> tags.<|im_end|>
+<|im_start|>user
+What's the weather in Lisbon right now, and can you find me a flight from Amsterdam to Lisbon on 2027-03-14 under 150 euros?<|im_end|>
+<|im_start|>assistant
+<think></think>I'll check the weather and search for flights at the same time.
+<tool_call>
+<function=get_weather>
+<parameter=city>
+Lisbon
+</parameter>
+<parameter=unit>
+celsius
+</parameter>
+</function>
+</tool_call>
+<tool_call>
+<function=search_flights>
+<parameter=origin>
+AMS
+</parameter>
+<parameter=destination>
+LIS
+</parameter>
+<parameter=date>
+2027-03-14
+</parameter>
+<parameter=max_price>
+150
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>tool
+{"city": "Lisbon", "temperature": 17, "unit": "celsius", "condition": "partly cloudy", "humidity": 64, "wind_kph": 14}
+<|im_end|>
+<|im_start|>tool
+{"results": [{"flight": "TP 669", "depart": "2027-03-14T06:15", "arrive": "2027-03-14T08:30", "price": 89.0, "currency": "EUR", "stops": 0}, {"flight": "KL 1691", "depart": "2027-03-14T09:40", "arrive": "2027-03-14T12:05", "price": 132.5, "currency": "EUR", "stops": 0}, {"flight": "U2 7601", "depart": "2027-03-14T17:20", "arrive": "2027-03-14T19:45", "price": 74.99, "currency": "EUR", "stops": 0}]}
+<|im_end|>
+<|im_start|>assistant
+<think></think>Right now it is **17 °C and partly cloudy** in Lisbon, with 64 % humidity and a light wind of 14 km/h.
+
+I found three direct flights from Amsterdam to Lisbon on 14 March 2027, all under 150 euros:
+
+| Flight | Departs | Arrives | Price |
+|---|---|---|---|
+| U2 7601 | 17:20 | 19:45 | €74.99 |
+| TP 669 | 06:15 | 08:30 | €89.00 |
+| KL 1691 | 09:40 | 12:05 | €132.50 |
+
+The cheapest is the evening flight U2 7601 at €74.99. If you want to arrive early and have the whole day in Lisbon, TP 669 is a good option for €89.<|im_end|>
+<|im_start|>user
+Great. Can you read my packing list from notes/packing.md and tell me what I'm missing for that weather?<|im_end|>
+<|im_start|>assistant
+<think></think><tool_call>
+<function=read_file>
+<parameter=path>
+notes/packing.md
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>tool
+{"path": "notes/packing.md", "content": "# Packing\n- passport\n- phone charger\n- 3 t-shirts\n- shorts\n- sandals\n- sunglasses\n"}
+<|im_end|>
+<|im_start|>assistant
+<think></think>Your list is set up for summer, but Lisbon in March is around 17 °C during the day and cooler in the evening. I would add:
+
+- **A light jacket or sweater** for the evenings and the wind near the river
+- **Long trousers** in addition to the shorts
+- **Comfortable closed shoes**: Lisbon is hilly and the stone pavements get slippery when wet
+- **A small umbrella or rain jacket**, since March can bring showers
+
+Everything else on the list (passport, charger, t-shirts, sunglasses) is good to keep.<|im_end|>
