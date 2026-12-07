@@ -15,6 +15,8 @@ for path in sys.argv[1:]:
         if i < 0:
             continue
         f = line[i:].split()
+        if f[1] == "first":
+            continue
         k = int(f[2][2:])
         a = int(f[3][4:])
         lic = next(x for x in f if x.startswith("l="))[2:]

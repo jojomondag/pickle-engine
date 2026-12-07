@@ -28,6 +28,8 @@ def main():
         if i < 0:
             continue
         parts = line[i:].split()
+        if parts[1] == "first":
+            continue
         r = int(parts[1])
         k = int(parts[2][2:])
         c = [f32(h) for h in parts[-1][2:].split(",") if h]
