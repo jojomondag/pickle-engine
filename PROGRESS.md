@@ -2319,3 +2319,61 @@ NEXT (ordered):
 4. Warm-turn nondeterminism (W1) and width-dependent greedy text (sup-greedy-width): same root, a correctness item.
 5. Hot-window ring: fuse memset+mark+gather (14 us/layer) to get under 2 %.
 6. A round trace of the user's REAL tool-call turns before re-judging forced drafts or lookup splice.
+
+### Supervisor worker: MoE bandwidth and T=8 ceiling (branch sup-moe-ceiling @ 76137f5)
+Queue items 9 and 10 of docs/RESEARCH-WATCH.md. Desktop GPU, under the GPU lock, :8090 untouched; load average 2.3-3.8 during
+every run. Data and scripts: results/moe-ceiling/ on the branch (hist.py, streak.py, bw.cu, server logs, profile output).
+Branch code: qwengine-profile gets `PICKLE_PROF_MOE_BW=1` (captures the 40 moe_up and the 40 moe_down_combine launches of one
+step into a CUDA graph each, PDL on, with each layer's real routing; bytes = unique experts x (codes + E4M3 scales)) and
+`PICKLE_PROF_TOKENS=varied` (distinct token ids per verify row). Engine unchanged.
+
+**Item 10: ceiling bin at T=8.** MEASURED with PICKLE_SPEC_STATS=1/2 (per request: rounds per width, accepted drafts per round).
+bench.py greedy+real run (QA 20/20, code 5/5) and `PICKLE_REAL_AGENT=1` at 115K and 172K depth, 40 turns per depth and variant.
+| workload | T=8 rounds (share of rounds) | T=8 share of decode GPU time | all 7 drafts accepted (ceiling bin) | P(ceiling, previous round ceiling) |
+|---|---|---|---|---|
+| svg (greedy) | 768 (97 %) | 98 % | **46.1 %** | 0.62 |
+| codegen (greedy) | 712 (93 %) | 95 % | **33.7 %** | 0.51 |
+| real_chat/code/mixed (T 0.7) | 1573 (28 %) | 35 % | **35.3 %** (chat 15, code 29, mixed 48) | 0.35 |
+| real_agent think variant | 424 (63 %) | 69 % | **69.6 %** | 0.67 |
+| real_agent nothink | 318 (50 %) | 56 % | **42.8 %** | 0.31 |
+| real_agent both | 742 (57 %) | 63 % | **58.1 %** | 0.56 |
+(The real_agent turns are ~30-token tool calls; the "think" variant closes its think block after 1 token, so both are JSON.)
+The ceiling bin is large everywhere except chat/prose. Wider rows cannot be measured: kMaxStepTokens = 8 and the DFlash block is
+8 (kDflashBlockSize), so the engine has no T=12/16 and no drafts past 7. ESTIMATED (streak.py): past draft 7 acceptance goes
+on geometrically with the measured conditional acceptance of positions 6-7 (0.83-0.98); step cost past T=8 extrapolated
+linearly with the measured T=4->8 slope (300 us/token shallow, 333 us/token at 115-172K depth). Gain on T=8 rounds:
+| workload | always W=12 | always W=16 | widen only after a ceiling round, W=12 / W=16 |
+|---|---|---|---|
+| svg | -3.5 % | -12.1 % | +1.5 % / -2.3 % |
+| codegen | -5.3 % | -14.1 % | +1.1 % / -1.5 % |
+| real_* | -6.6 % | -17.0 % | -2.7 % / -7.7 % |
+| real_agent think | +12.5 % | +18.3 % | +8.4 % / +12.8 % |
+| real_agent nothink | +1.1 % | -4.0 % | -2.1 % / -5.9 % |
+| real_agent both | +8.1 % | +9.2 % | +4.5 % / +5.3 % |
+This agrees with sup3's cap 16 = -6 % on synthetic tool-call turns wherever acceptance past 7 is below ~0.9 (svg, codegen,
+real_*, agent nothink). Each extra row costs ~6.5 % of a T=8 step, so it pays only when the next position is accepted more than
+~90 % of the time. Only the very predictable agent JSON gets there (p 0.95-0.98). Whole agent decode: +9 % x 63 % = up to
+~+5.8 % decode, about 2.5 % of turn wall (decode is ~45 % of a 107 ms turn). That is an upper bound: it assumes a drafter
+that keeps its quality past 7, i.e. a DFlash drafter post-trained to block 16 (2608.30427).
+**Verdict item 10: lever exists, small and not at inference time.** Ceiling bin 34-58 % (svg 46 %, codegen 34 %, real_agent 58 %),
+but a wider verify row with today's drafter is impossible (block 8) and loses on svg/codegen/real_*. A block-16 drafter used only
+on tool-call/JSON turns would be worth at most ~+5 % agent decode (~2-3 % wall, ESTIMATED). Effort is high (retraining).
+
+**Item 9: MoE expert-kernel bandwidth.** MEASURED (qwengine-profile --pos 1500, PICKLE_PROF_MOE_BW=1, median of 25 graph replays):
+reference read on this card (bw.cu, 16-byte streaming loads): one 4 GiB read 1763 GB/s; 40 graph-chained kernels, each reading
+its own slice, reach 1298 / 1507 / 1643 / 1714 GB/s at 4.7 / 9.4 / 20 / 45 MB per kernel. Fit: 1780 GB/s + 0.98 us per kernel =
+"attainable" for a per-layer kernel of that size. Expert bytes: w13 1 MiB codes + 128 KiB scales, w2 512 KiB + 64 KiB per expert.
+| rows | unique experts / layer | moe_up 40 L | moe_down 40 L | % of attainable (up / down) | gap vs attainable |
+|---|---|---|---|---|---|
+| T=1 | 8.0 | 297 us, 1271 GB/s | 159 us, 1187 GB/s | 85 / 91 % | 59 us = 2.2 % of step (2735 us) |
+| T=4 dummy rows | 13.7 | 450 us, 1430 GB/s | 260 us, 1240 GB/s | 89 / 85 % | 89 us = 2.7 % |
+| T=8 dummy rows | 14.9 | 491 us, 1435 GB/s | 286 us, 1230 GB/s | 89 / 83 % | 105 us = 2.5 % |
+| T=4 varied rows | 22.1 | 675 us, 1546 GB/s | 390 us, 1339 GB/s | 93 / 85 % | 107 us = 3.2 % of a dummy-row step |
+| T=8 varied rows | 38.4 | 1104 us, 1640 GB/s | 626 us, 1445 GB/s | 96 / 88 % | 126 us = 3.0 % of a dummy-row step |
+Varied rows are an upper bound on routing spread. ESTIMATED from the real T=8 round (4.64 ms in the server vs 4.25 ms on dummy
+rows): real rows touch ~25 unique experts per layer. So the real gap is ~2.5 % of a T=8 round (126 us of a 4.6-5.3 ms step at
+most) and 2.2 % at T=1. MoE up+down is ~30-37 % of the step and runs at 83-96 % of what a plain read of the same size reaches.
+Most of what is left sits in moe_down (83-88 %).
+**Verdict item 9: closed.** No kernel shape can remove the bytes. A warp-decode/output-centric kernel could at best win back
+the ~2-3 % gap (realistically half of it), under the >3 % bar, so no kernel was written. If anyone returns to it: moe_down
+is the one that is furthest off.
