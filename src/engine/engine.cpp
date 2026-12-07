@@ -57,6 +57,10 @@ double seconds_between(Clock::time_point a, Clock::time_point b) {
     return std::chrono::duration<double>(b - a).count();
 }
 
+double ms_between(Clock::time_point a, Clock::time_point b) {
+    return std::chrono::duration<double, std::milli>(b - a).count();
+}
+
 std::uint64_t ns_between(Clock::time_point a, Clock::time_point b) {
     return static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count());
@@ -658,7 +662,9 @@ void Engine::Impl::process(RequestState& rq) {
         return std::chrono::duration<double, std::milli>(b - a).count();
     };
     Clock::time_point tp_reuse{}, tp_prefill{}, tp_snap{};
-
+    // The same switch also prints one "turnprof engine" line per request (after the end snapshot)
+    // with the host-side stage times (sup-turn-fixed-cost).
+    const auto t_lookup0 = Clock::now();
     // Session reuse.
     std::int32_t reused = 0;
     try {
@@ -690,7 +696,8 @@ void Engine::Impl::process(RequestState& rq) {
         sessions_->clear();
         throw;
     }
-    if (turn_prof) tp_reuse = Clock::now();
+    const auto t_lookup1 = Clock::now();
+    if (turn_prof) tp_reuse = t_lookup1;
     seq_.assign(prompt.begin(), prompt.end());
     last_prompt_len_            = prompt.size();
     result.reused_prompt_tokens = static_cast<std::uint32_t>(reused);
@@ -750,6 +757,8 @@ void Engine::Impl::process(RequestState& rq) {
     };
 
     text::OutputDecision decision;
+    double t_snap_ms = 0.0;
+    Clock::time_point t_dec_end{};
     try {
         // Prefill.
         const auto t_prefill = Clock::now();
@@ -790,6 +799,7 @@ void Engine::Impl::process(RequestState& rq) {
         // pass only reads the sequence state, and the snapshot waits until the first token is
         // on its way to the client.
         const bool snapshot_before_first_token = rt_->options().mtp;
+        const auto t_prefill_end = Clock::now();
         if (snapshot_before_first_token) sessions_->take(*rt_);
         std::vector<unsigned char> state_before;  // PICKLE_VERIFY_STATE only
         if (!snapshot_before_first_token && engine::verify_state()) {
@@ -840,6 +850,7 @@ void Engine::Impl::process(RequestState& rq) {
             }
             sessions_->take(*rt_);
         }
+        t_snap_ms = ms_between(t_prefill_end, Clock::now()) - ms_between(t_prefill_end, t_first);
         if (turn_prof) {
             tp_snap = Clock::now();
             spdlog::info("turnprof n={} reused={} delta={} prep={:.2f}ms queue={:.2f}ms "
@@ -1226,6 +1237,7 @@ void Engine::Impl::process(RequestState& rq) {
             spdlog::info("width stats{}", line);
         }
         const auto t_end                       = Clock::now();
+        t_dec_end                              = t_end;
         result.timings.decode_seconds          = seconds_between(t_decode, t_end);
         result.timings.generation_wall_seconds = seconds_between(t_first, t_end);
         local_.decode_seconds += result.timings.decode_seconds;
@@ -1245,6 +1257,8 @@ void Engine::Impl::process(RequestState& rq) {
     result.timings.total_seconds =
         rq.preparation.seconds + seconds_between(rq.submitted, Clock::now());
     publish_stats();
+    const auto t_fin = Clock::now();
+    const double total_ms = ms_between(t_begin, t_fin);
     rq.finish(std::move(result));
 
     // Generation-end snapshot, after the client has its answer: the next request cannot start
@@ -1255,6 +1269,15 @@ void Engine::Impl::process(RequestState& rq) {
         spdlog::warn("generation-end snapshot failed: {}", error.what());
         seq_.clear();
         sessions_->clear();
+    }
+    if (turn_prof) {
+        spdlog::info("turnprof engine n={} reused={} queue={:.2f} pre_lookup={:.2f} lookup={:.2f} "
+                     "prefill+first={:.2f} first_snap={:.2f} decode={:.2f} post={:.2f} run_total={:.2f} "
+                     "end_snap={:.2f} ms",
+                     n, reused, ms_between(rq.submitted, t_begin), ms_between(t_begin, t_lookup0),
+                     ms_between(t_lookup0, t_lookup1), ms_between(t_lookup1, t_first), t_snap_ms,
+                     ms_between(t_first, t_dec_end), ms_between(t_dec_end, t_fin), total_ms,
+                     ms_between(t_fin, Clock::now()));
     }
 }
 
@@ -1446,6 +1469,8 @@ RuntimeStats Engine::runtime_stats() const {
     RuntimeStats stats     = impl_->stats;
     stats.waiting_requests = static_cast<std::uint32_t>(impl_->queue.size());
     stats.active_request   = impl_->active;
+    stats.prep_cache_hits  = impl_->frontend.incremental_prepare_hits();
+    stats.prep_cache_bytes = impl_->frontend.incremental_prepare_cache_bytes();
     return stats;
 }
 

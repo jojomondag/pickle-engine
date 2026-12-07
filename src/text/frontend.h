@@ -62,6 +62,8 @@ struct PreparedText {
     [[nodiscard]] bool has_vision() const noexcept { return !images.empty(); }
 };
 
+struct PrepEntry;  // a cached conversation prefix (frontend.cpp)
+
 class Frontend {
 public:
     // Loads tokenizer.json, tokenizer_config.json, generation_config.json and
@@ -104,8 +106,21 @@ public:
     [[nodiscard]] const Tokenizer& tokenizer() const noexcept;
     [[nodiscard]] std::shared_ptr<const Tokenizer> shared_tokenizer() const noexcept;
     [[nodiscard]] std::span<const TokenId> thinking_control_tokens() const noexcept;
+    // Prompts served by the incremental (cached-prefix) preparation path so far.
+    [[nodiscard]] std::uint64_t incremental_prepare_hits() const noexcept;
+    // Whether that path is on (template, tokenizer and PICKLE_PREP_INCREMENTAL allow it).
+    [[nodiscard]] bool incremental_prepare_enabled() const noexcept;
+    // Approximate heap held by its prefix cache (capped at 64 MiB).
+    [[nodiscard]] std::size_t incremental_prepare_cache_bytes() const;
 
 private:
+    [[nodiscard]] PreparedText prepare_full(const PromptInput& input,
+                                            const PreparationControl& control) const;
+    // Fills `out` from a cached conversation prefix; false = take the full path.
+    // `next` receives the cache entry for this prompt; the caller publishes it.
+    bool prepare_incremental(const PromptInput& input, const PreparationControl& control,
+                             PreparedText& out, std::shared_ptr<PrepEntry>& next) const;
+    void remember_prepared(const PromptInput& input, const PreparedText& full) const;
     class Impl;
     explicit Frontend(std::shared_ptr<const Impl> impl) noexcept;
     std::shared_ptr<const Impl> impl_;

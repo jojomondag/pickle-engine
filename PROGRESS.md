@@ -2493,3 +2493,305 @@ a per-round trace of turns shaped like the user's real tool-call turns (class of
 verbatim copies, per-lever ceilings on the REAL shape), so lookup choice / splice / forced structure are judged on
 real numbers instead of the synthetic trace that overstated them. Running supervisor workers now: sup3 (lookup
 choice), sup5 (exact greedy head), sup2 (this one).)
+
+### Supervisor worker: round trace of real tool-call turns (branch sup-real-round-trace @ 262b467)
+Iteration 30 NEXT item 6. Desktop GPU, own port 8097/8095, under the GPU lock, :8090 untouched; load average 2.6-4.6
+during every run; each run 2-4 min. Tools (branch): `PICKLE_ROUND_TRACE=<file>` on main (sup-json-accept's switch, plus
+forced control tokens as source C), `bench/real_round_trace.py` (replays recorded Fast Friend turns in order at depth;
+prompts and traces stay in ~/scratch, private), `tools/round_class.py` (aggregates only; results/real-round-trace/).
+**First finding: real_agent is NOT derived from recorded turns** (it is a seeded synthetic history), and its output
+shape is far from the real one. MEASURED class mix of generated tokens:
+| workload | XML structure | names | copy from prompt (>=4-token span) | free argument text | thinking | end of turn |
+|---|---|---|---|---|---|---|
+| real replay, think variant (96 turns, 62-177K deep) | 14.2 % | 1.2 % | 61.2 % | 17.2 % | 4.7 % | 0.8 % |
+| synthetic real_agent (68 turns, 115/172K) | 71.8 % | 2.6 % | 21.7 % | 1.0 % | 0 | 2.9 % |
+That is why W5's forced-XML oracle (+9.4 % on synthetic, +25-30 % here on real_agent) measured +0.7 %: on real turns
+structure is a seventh of the tokens and DFlash already gets it right 87 % of the time.
+**Second finding: real turns no longer think.** MEASURED on the recordings: 96-100 % of turns thought until
+2026-12-06 ~15:00, then 0-12 % (3,776 turns since: 95 % bash calls, output median 113 tokens, 32 % identical to the
+previous turn = polling). Replays with no thinking field: 1 of 96 turns thought. The "39 % think" figure is history.
+Replay: 6 recorded sessions x 16 turns (r1: consecutive, 3 sessions, 62-120K; r2: spread over 92-177K, current era),
+sampling as pi sends it (T 0.7, top_p 0.8, top_k 20), think = no thinking field, nothink = thinking off. The model's
+own sampled path is the truth; the rebuilt prompts are ~65 % of the recorded size (history thinking is dropped).
+MEASURED, real pooled (think / nothink): 3905 / 3238 rounds, 3.943 / 4.069 tokens per round, 889 / 907 tok/s from round
+times; DFlash rounds acceptance 0.533 / 0.545, lookup rounds 0.781 / 0.794, lookup chosen in 31 % / 32 % of rounds.
+| class of the TRUE token at the first rejection | rounds (think / nothink) | decode time | cond. acceptance at that class |
+|---|---|---|---|
+| no rejection (all drafts accepted) | 43.3 / 43.4 % | 45.3 / 45.0 % | - |
+| free argument text (new command words, new strings) | 23.5 / 23.2 % | 22.1 / 21.4 % | 0.615 / 0.603 |
+| copy from prompt (paths, identifiers, earlier commands) | 19.9 / 25.3 % | 19.9 / 25.4 % | 0.907 / 0.894 |
+| XML structure (`<function=`, `<parameter=`, closing tags, newlines) | 6.5 / 6.4 % | 6.5 / 6.7 % | 0.872 / 0.889 |
+| thinking text | 5.5 / 0 % | 5.0 / 0 % | 0.665 |
+| end of turn | 0.6 / 0.7 % | 0.5 / 0.6 % | 0.756 / 0.733 |
+| parameter / function name | 0.2 / 0.1 % | 0.2 / 0.1 % | 0.966 / 0.976 |
+| prose outside calls | 0.6 / 1.0 % | 0.5 / 0.8 % | 0.763 / 0.508 |
+Copy at the rejection point (think pooled): a >= 4-token verbatim continuation existed earlier in context/output at
+840 of 2216 rejections (37.9 %; nothink 41.5 %). Why the anchor lookup did not deliver it: lookup matched but DFlash was
+chosen 288 (34 %), lookup proposal diverged before the rejection point 210 (25 %), no match at the anchor 177 (21 %),
+lookup chosen but its occurrence was wrong 165 (20 %). A lookup run AT the rejection point (a splice) would find it 374
+(45 %); key too short (< 2 tokens match before the copy) 286 (34 %); key picks a different occurrence 180 (21 %).
+ORACLES (ESTIMATED against the realized sampled path, measured round times; a matching lookup token counts as
+accepted, which overstates under sampling; wall = decode saved x 0.70):
+| lever (think / nothink) | tokens/round | decode | time-adjusted decode | turn wall |
+|---|---|---|---|---|
+| lookup-vs-DFlash choice, perfect | 4.474 / 4.633 | +13.4 / +13.9 % | +10.4 / +10.9 % | 6.6-8.5 % |
+| splice after the accepted DFlash prefix, oracle split | 4.440 / 4.591 | +12.6 / +12.8 % | +10.0 / +10.3 % | 6.4-8.0 % |
+| splice at today's confidence split (0.40) | 3.979 / 4.116 | +0.9 / +1.1 % | - | 0.6-0.8 % |
+| forced XML structure (every structure token right) | 4.120 / 4.243 | +4.5 / +4.3 % | - | 2.9-3.0 % |
+| better end-of-turn | 3.949 / 4.076 | +0.1 / +0.2 % | - | 0.1 % |
+| (not a lever: every copy token right) | 4.502 / 4.767 | +14.2 / +17.1 % | - | 8.7-10.2 % |
+| (drafter quality: every free-argument token right) | 4.522 / 4.607 | +14.7 / +13.2 % | - | 8.2-9.0 % |
+Choice and splice overlap (both fetch the same copies); do not add them. Synthetic real_agent ranks them differently
+(choice +26 %, forced XML +25-30 %): do not size copy/grammar levers on it.
+Caveat on wall: decode is 70 % of wall in the earlier replay; in these replays, server-side, decode was 58 % of warm
+consecutive turns (scale the wall column by 0.83).
+**Verdict.** The largest single real lever is the lookup-vs-DFlash choice (perfect-choice ceiling +10.4-10.9 % decode
+time-adjusted, ~6.6-7.6 % of turn wall at 70 % decode; 5.5-6.3 % at the measured 58 %). Only it and the oracle splice
+are above 5 % of wall, and only as perfect oracles. Forced XML (<= 3 %) and end-of-turn (0.1 %) are closed for real
+turns; thinking is no longer part of the real shape. NUMBERS sup3's choice rule (sup-lookup-choice) MUST BEAT on this
+replay (`bench/real_round_trace.py run` + `tools/round_class.py --pool`): baseline 3.943 tokens/round (think) / 4.069
+(nothink), 889 / 907 tok/s round time; perfect choice 4.474 / 4.633. To be worth 5 % of turn wall a rule needs
+>= +7.7 % decode (>= 4.25 / 4.38 tokens/round at equal round time), i.e. about 70 % of the oracle; half the oracle
+(+5-6 %) is ~3.5 % of wall. The largest leftover is free argument text (23 % of rounds, acceptance 0.61): a drafter
+item (calibration / adaptation on real bash calls), not lookup or grammar.
+
+(03:12, supervising session, verdict on sup-real-round-trace @ 262b467 (replay of 96 recorded turns at
+62-177K, desktop): USE THIS AS THE YARDSTICK for every draft lever. (1) The real_agent bench workload is not
+representative: 72 % XML structure tokens versus 14 % on real turns; that explains forced drafts' +9.4 % oracle
+versus +0.7 % measured. A workload fix is owed (queue candidate: rebuild real_agent from the real class mix).
+(2) First rejection by class on real turns: none 43 % of rounds, free argument text 23 % (acceptance 0.61), copied
+from the prompt 20-25 % (acceptance 0.90), XML structure 6.5 %, thinking 5.5 / 0 %, end of turn 0.6 %.
+(3) Ceilings on the real shape: perfect lookup-versus-DFlash choice +10.4-10.9 % decode = 6.6-7.6 % of wall
+(largest; only it and an oracle splice clear 5 %); forced XML at most 3 %; end of turn 0.1 %. Baseline 3.943 /
+4.069 tokens per round (think / nothink); 5 % of wall needs 4.25 / 4.38. sup3 (sup-lookup-choice) has been given
+these numbers. (4) CORRECTION to the earlier "39 % of turns think" finding: since 2026-12-06 ~15:00 only 0-12 %
+of real turns think (3,776 turns since); ~/.pi/agent/models.json was changed that day and now has reasoning: true.
+Most of that saving is already taken; optimise for the non-thinking turn.)
+
+(03:27, supervising session: aidator's GPU was idle on two checks in a row, so a new supervisor worker
+started there: worktree pickle-engine-sup2, branch sup-agent-workload: a synthetic bench workload real_agent2 /
+ab-real --workload agent2 that reproduces the REAL turn shape (class mix, copies from the prompt, tokens per
+round 3.94-4.07), validated against the round trace, with its noise floor. Until it lands, sizes measured on
+real_agent overstate structure levers.)
+
+## Iteration 31: results and verdict (orchestrator, 03:50)
+Five foreground workers (worktrees pickle-engine-i31-w1..w5); all numbers MEASURED unless marked.
+| lever (rung) | result | verdict |
+|---|---|---|
+| W1 incremental prepare (r1), iter31-turnfix 7761eac (= sup-turn-fixed-cost + main) | Desktop, 172K, 36 pairs: fixed cost per turn 53.0 -> 17.6 ms (7.8-9.1 ms from turn 10), turn wall ratio 0.723 [0.667, 0.779] (aidator 0.682). Prompt ids identical: 840 unit turns, 36/36 live cross-checks. Greedy within 0.3 % of main. | KEPT |
+| W1 PICKLE_KV_PERSIST desktop confirmation | First turn after restart: 0.055 s vs 4.08 s at 98K, 0.067 s vs 6.83 s at 153K; answer token-identical to the warm server 4/4; save 0.7-1.1 s at stop, load 0.8-1.2 s at start, file 1.6-2.5 GiB, mode 0600. Works with the incremental prepare (first turn full prepare 14-16 ms, KV hit). | ENABLED in ~/.local/bin/basalt-serve (PICKLE_KV_PERSIST default 1 there; backup basalt-serve.bak.20261207-*) |
+| W3 small deltas (r1), iter31-window-delta 5c96895 | Queue 11 as written LOSES: verify windows beat prefill only below T~16 (T=64: 38 ms vs 21 ms); real deltas are >= 60 tokens. Real cause of the "20 ms fixed": a cliff at T>16 where launches switch to grids sized for 4K chunks (GR down GEMM +4.6 ms, others +3.5 ms). Fix PICKLE_SMALL_PREFILL=1 (split-K GEMM, QSA key splits): -4..-6 ms per warm turn at every delta size, server prompt_ms ratio 0.80 [0.73, 0.88]. NOT bit-exact (FP32 summation order; argmax 905/944 rows, same size as today's chunk-boundary noise 901/944). | MERGED DEFAULT OFF; default-on needs the gate (below) |
+| W4 pickle-release (tooling), iter31-release-gate dcf3fbe | Waits on the GPU lock (exit 75 = no verdict), rejects only when the new server was up and wrong while the old one was right, never stops :8090 within 2 min of a request, restores the old checkout on build failure; 33/33 fake-server tests. | KEPT |
+| W4 owed gate/identity | The KL/argmax/PPL/EOS gate (PICKLE_GATE) DOES NOT EXIST in code, only the design (LIVING-ARCHITECTURE §6); ledger corrected. pickle-identity is unusable for comparing builds: it hashes the whole git tree (a PROGRESS commit changes it) and every PICKLE_* variable incl. PICKLE_BENCH/HOST. | FINDING; both owed as real work |
+| W2 draft temperature (r1), iter31-draft-cal 9c1d8c9 | Offline, exact importance-weighted estimator, held-out: global t=0.2 +3.7 % tokens/round [+3.4, +4.0] (real +4.4 %, agent +0.6 %); per-position adds 0.17. In the engine (exact, q' used for both draw and accept): ab-real 32 seeds -0.42 % [-2.3, +1.4] at t=0.2, +0.26 % at 0.4. Cause: with a sharper q the width controller widens (mean T 4.52 -> 4.91) and accept/draft falls .542 -> .497. | DROPPED as is (branch kept; needs the controller re-tuned jointly) |
+| W5 draft adaptation feasibility (r0), iter31-draft-adapt fcd6ee3 | Head-only fine-tune (selector W_g + a new term, ~2 MB), gated to inside tool calls: held-out teacher-forced accepted drafts/block +164..+186 % on synthetic agent turns; chat/code 0 (and -14..-26 % ungated). Under the auto policy lookup carries 61 % of agent rounds, so ESTIMATED +5.7-7 % tokens/round on the synthetic workload. | PASSES the +5 % bar on SYNTHETIC turns only; see caveat |
+CAVEAT on W5 (supervisor's real round trace, 03:12): the synthetic real_agent workload is 72 % XML structure tokens,
+real turns 14 %; forced-XML ceiling on real turns is <= 3 % of wall. W5's gain is mostly structure tokens, so on real
+turns expect <= 3 % from structure plus an unknown share of "free argument text" (23 % of rounds, acceptance 0.61,
+the largest leftover). The adaptation must be re-measured on dumps of REAL turns (PICKLE_DADAPT_DUMP on
+bench/real_round_trace.py) before any integration is built.
+
+COMBINED CANDIDATE iter31-merge cdc0899 (main + W1 + W4 + W3 default off), n=1 per machine:
+- aidator: QA 20/20, code 5/5, svg 1296, codegen 1073, longcode 1072, chat 637, prose 608, prefill 26463, real 857.3
+  (same-night main: 1297 / 1073 / 637 / 608 / 26473 / 857.1): nothing moved, as expected (host-side lever).
+- desktop: QA 20/20, code 5/5, svg 1258, codegen 1040, chat 621, prose 595, prefill 25557, real 850.9 (best; main's
+  run 1260 / 1044 / 621 / 596 / 25661 / 802.8; real is 4 seeds, path luck, not claimed as a gain).
+Verdict: MERGED to main, bests updated per metric, released. HONEST SIZE: the real-turn win is host-side: ~35 ms less
+fixed cost per warm turn at 172K (turn wall -28 % desktop on ~40-token agent turns), and restarts no longer cost a
+4-7 s re-prefill. Decode under sampling did not move this iteration.
+
+NEXT (ordered):
+1. Pinned-pool pre-allocation (W1 finding): ConversationCache::reserve() runs cudaMallocHost (~17 ms each) on the
+   engine thread after every request for the first ~10 turns; that is the 19 ms vs 8.5 ms early-turn cost, and it
+   slows decode on those turns (682 vs 731 tok/s). Allocate once at start or off the engine thread.
+2. Host prep 11.5 ms on the full path / tokenise 13-14 ms after a restart; and PICKLE_SMALL_PREFILL default-on
+   decision: needs an aidator guardrail (5 runs each side; desktop n=1 showed prose -3.2 %, svg +7.9 % = text luck)
+   and a stated tolerance, since it is chunk-boundary-sized numeric noise, not bit-exact.
+3. Build the real gate (KL/argmax/PPL/EOS vs a frozen reference; PICKLE_LOGIT_DUMP + W3's bench/logit_compare.py and
+   qwengine-profile --logit-dump are the pieces) and fix pickle-identity (hash engine sources only; whitelist knobs).
+4. Draft levers are judged on the supervisor's real round trace only (baseline 3.943 / 4.069 tokens/round): (a)
+   lookup-vs-DFlash choice (sup3), (b) W5 head adaptation re-trained and re-scored on real-turn dumps, (c) W2's
+   sharper q together with a controller re-fit (the trace + importance estimator can score every width offline).
+5. Rebuild the real_agent bench workload from the real class mix (14 % structure, 23 % free args, 20-25 % copy).
+6. Small bugs seen: bench/pickle-bench with PICKLE_REMOTE_DIR rsync --delete wipes remote results/; it restarts the
+   server holding fd 9 on the GPU lock (`basalt-serve start 9>&-`); tests silently skip without
+   QWENGINE_TEST_TOKENIZER_DIR on the desktop; stale comment in dflash_parallel_sel().
+
+### Supervisor worker: lookup-vs-DFlash choice (branch sup-lookup-choice @ fb6c935)
+What I built (all default OFF, behind env switches; sup-json-accept and sup-real-round-trace merged in):
+- Diagnosis (MEASURED offline on the 70K synthetic trace): PromptLookup's per-token probability is far too low at depth.
+  By match length (<4 / <8 / <16 / >=16 tokens), measured acceptance was 0.66 / 0.72 / 0.87 / 0.85 while the engine said 0.30 / 0.40 / 0.63 / 0.84.
+  Cause: `propose()` resets the per-window estimates to the 0.25 prior (1 hit / 3 misses) every time a new request re-indexes
+  the context. A ~50-token tool-call turn (~20 rounds) never leaves the prior unless the match is long.
+- `PICKLE_LOOKUP_CAL=1`: per-match-length counts, kept across requests (priors from the measurement; `_PRIOR`/`_DECAY` env).
+  `PICKLE_LOOKUP_CAL=2`: the old per-window estimator unchanged, just not reset per request (the minimal fix).
+- `PICKLE_SPLICE_SAMPLED=1`: the DFlash+lookup splice also under sampling, with `PromptLookup::propose_tail`. It fixes three bugs
+  in the old greedy-only splice probe: it matched only a 16-token window, duplicated the anchor, and re-indexed the whole
+  context on the next round, overwriting the round's proposal before `observe()`.
+  Exactness under sampling: the accept rule is speculative sampling (Leviathan): accept draft x with u*q(x) < p(x), and on a
+  rejection draw from the residual. A spliced round differs from the DFlash block, so StepRunner verifies every position
+  one-hot (draft_kind 0, q=1). That is exact for any draft fixed before the verify's random numbers, whatever chose it.
+  RISK FOUND ON MAIN (not mine, not fixed): under sampling the DFlash width k is chosen from the round's confidences, and
+  conf_i = q_i(x_i), the probability of the very token that gets verified. The coupled rule (q_i = the DFlash distribution)
+  is then applied to drafts selected by their own q, which is a selection bias, strictly not exact. The one-hot rule is immune.
+  It should be quantified (token-frequency test against plain sampling).
+
+MEASURED, synthetic agent turns (70.8K deep, 48 requests, aidator, round-time tok/s from the trace):
+| switch | tokens/round | tok/s | note |
+|---|---|---|---|
+| CAL=0 | 2.872 / 2.872 / 2.953 | 650 / 684 / 669 | three runs |
+| CAL=1 | 3.344 / 3.418 | 760 / 755 | +13.6% |
+| CAL=2 | 3.302 | 735 | +9.8% |
+| CAL=1 + SPLICE_SAMPLED | 3.505 / 3.505 | 768 / 761 | splice fired in 31 of ~711 rounds: neutral |
+| greedy CAL=0 / CAL=1 / CAL=2 | 2.935 / 3.477 / 3.291 | 667 / 755 / 737 | |
+Greedy output, switch on vs off: 23 of 24 identical, the same one request each time. At the divergence the round is identical
+(same drafts, width 6, 4 accepted) and only the correction token differs (`' ||'` vs `';'`). Earlier rounds with different
+widths left a different state. Main does the same with ONLY the verify width changed: PICKLE_SPEC_K=0/3/7 gives "limit" 70/170/170
+and the default gives 60. This is the known width-dependent near-tie (sup-greedy-width), not a bug in this path.
+real_agent (ab-real --workload agent, aidator): CAL=1 100K +9.7% [+5.4, +14.7] but 150K -10.1% [-18.0, -1.5] (acceptance
+0.591 -> 0.491; there the default lookup is already right: lp ~0.8 vs measured 0.9). CAL=2: 100K +7.1% [+1.5, +13.4], 150K +2.4% [-3.9, +9.0].
+Standard bench (aidator, merged build, 3 runs each; QA 20/20 and code 5/5 in all): CAL=0 svg 1296/1296/1296, codegen 1073/1072/1071,
+chat 637/637/636, prose 608 x3, real 857.1/857.4/857.3. CAL=2 svg 1293 x3, codegen 1071/1071/1073, chat 640/636/637, prose 613/608/608,
+real 845.9/843.0/843.0 (-1.6%: real_chat -2%, real_mixed -3.3%, real_code +0.9%; the runs repeat to 0.3%, so this is real).
+CAL=1 (old build, 1 run): svg 1204 vs 1286 (-6.4%), DROPPED.
+**MEASURED on the user's real turns** (sup-real-round-trace's replay, desktop, :8090 down, 96 turns at 62-177K; my build at CAL=0
+reproduces the baseline exactly, 3.943 / 4.069 tokens per round, think / nothink):
+| switch | think tok/round | nothink tok/round | r1 / r2 split (think) |
+|---|---|---|---|
+| CAL=0 (baseline) | 3.943 | 4.069 | 3.985 / 3.899 |
+| CAL=2 | 4.117 (+4.4%) | 4.149 (+2.0%) | 3.966 / 4.406 |
+| SPLICE_SAMPLED | 4.117 (+4.4%) | 4.033 (-0.9%) | 4.181 / 4.018 |
+| CAL=2 + SPLICE_SAMPLED | 3.973 (+0.8%) | 4.129 (+1.5%) | 4.067 / 3.851 |
+None reaches the 4.25 / 4.38 needed for 5% of wall. The halves swing in opposite directions (sampled paths change output length:
+r2 has 7310 tokens at CAL=0 and 5252 at CAL=2), so on 96 turns the differences are within about +-4% path noise. The oracle gap of
+the choice shrank (lookup-choice oracle +11.9% -> +7.5% at CAL=2 on r1), but realized tokens per round did not follow.
+VERDICT: the lookup reset is a real defect and fixing it pays on synthetic copy-heavy turns (+10-14%). On the user's real turns
+it is not a measurable win (+0.8 to +4.4%, noise-level), and CAL=2 costs depth-0 real_* 1.6%. Do not merge. CAL=1 is dropped (SVG -6.4%).
+The real-turn ceiling (+10.4% perfect choice) is not reachable by recalibration alone: the remaining misses are proposals that
+diverge or pick the wrong occurrence (round_class: "diverged before" / "different occurrence" / "key too short", 55-65% of
+copy rejections), which need a better lookup KEY (multi-candidate occurrences, longer keys from the output so far), not a
+better probability.
+Next if pursued: multi-occurrence lookup (verify the candidate whose following tokens DFlash agrees with), judged on the
+real-turn replay with >= 3 seeds per side to beat the path noise.
+
+(03:43, supervising session, verdict on sup-lookup-choice @ fb6c935: NOT A WIN on real turns, do not merge
+(switches default off). Real-turn replay, baseline 3.943 / 4.069 tokens per round (reproduced exactly): lookup
+probability no longer reset per request (PICKLE_LOOKUP_CAL=2) 4.117 / 4.149; splice under sampling 4.117 / 4.033;
+both 3.973 / 4.129; target was 4.25 / 4.38 and the two halves of the replay swing in opposite directions = path
+noise. On synthetic turns +10-14 % and on real_agent +7.1 % (100K) / +2.4 % (150K): the synthetic workloads
+overstate it again. Standard bench with CAL=2: QA/code/greedy hold, real_* -1.6 %. Useful finding: the lookup
+probability resets to a 0.25 prior on every request and reads 0.30-0.63 where measured acceptance is 0.66-0.87.
+QUEUE CANDIDATE: a better lookup KEY (several candidate occurrences, pick by longer context), not a better
+probability. CORRECTNESS RISK ON MAIN, being tested now by the same worker (branch sup-sampling-exact, aidator):
+under sampling the DFlash verify width is chosen from q(x) of the drawn drafts that are then verified with the
+coupled rule; that selection is strictly not exact. Token-frequency test against K=1, then an exact variant.)
+
+### Supervisor worker: greedy output versus verify width, follow-up: the exact argmax (branch sup-greedy-width @ 2c236da)
+
+ANSWER: the greedy head's misses are all SCREENING misses (the true top token was not in the candidate set; 0 precision
+misses). An exact fallback is built behind a switch: PICKLE_GREEDY_EXACT=1, with PICKLE_QSA_FIXED_SPLITS=1 for cause 2.
+With both switches on, greedy text is identical to a full-vocabulary reference at every width, on fresh servers, and
+on repeated requests, with the drafts injected (NO_INJECT not needed). Its measured kernel cost is +0.75 % per T=8 step
+on identical text, and more on prose, so the <0.5 % aim is missed. Ready to merge as default: no (default off).
+1. The miss, MEASURED (desktop, gx1, K=1, 31 greedy bench requests + 1 real_agent-shaped request at 12K depth, thinking
+   on; the reference is the full FP8 lm_head, fwd.lm_head with FP32 accumulation; the checkpoint has no FP32/BF16 head):
+   - Top-2 screen (default): 48 of 6555 positions (0.73 %; 37 distinct, the rest are repeated requests).
+     All are screening misses.
+   - The true top was rank 2-4 of its stage-1 CTA in 44 of 48 (rank 6 and 12 otherwise), and global proxy rank 2-14.
+   - The true token beat the chosen one by 0.012-4.69 logits, median about 0.4.
+   - Proxy error (full - proxy) over tokens within 4 logits of the top: p50 -1.07, p99 2.37, p99.9 3.80, max 6.63.
+   - The digit/punctuation CTA (ids 11-24) is systematically over-estimated by 7-10 logits, which hides its 3rd/4th
+     token.
+   - PICKLE_SCREEN_TOP4: 7 of 6588 misses (0.11 %), all screening; proxy error max 5.94. Results:
+     results/gx1-screen-report.txt and results/gx1t4-screen-report.txt (bench/greedy-screen-report.py).
+2. The fallback (src/model/screened_lm_head.cu):
+   - Stage 1 also writes, per row and CTA, a bound on the proxy score of every token it dropped. The bound is the best
+     unkept reduction entry; a lane only drops tokens below its own 2nd best, so it is a true bound on the proxy.
+   - Stage 2 stores each row's winner. greedy_fallback_kernel then rescores exactly every token of each CTA range
+     (about 1461 tokens) whose bound + DELTA reaches the winner, for the rows that can still decide the step.
+   - It uses the same FP8 dot arithmetic (fp8_row_dot), so a token scores bit-identically on both paths. It takes the
+     max with the winner and then does the accept bookkeeping.
+   - PICKLE_GREEDY_EXACT_DELTA defaults to 10 logits, 1.5 x the largest proxy error observed. PICKLE_GREEDY_FULL=1
+     rescores every range: that is the full-vocabulary reference.
+   - Guarantee: the output is the exact FP8-head argmax WHENEVER the proxy under-estimates no possible winner by more
+     than DELTA. That is empirical (max seen 6.63), not proven. A rigorous Cauchy-Schwarz bound would fire on every
+     step (ESTIMATED, not built).
+   - Rescore rate, MEASURED (31 requests, adaptive), as steps with a rescore and ranges per step:
+     | screen | DELTA 4 | DELTA 6 | DELTA 8 | DELTA 10 | DELTA 12 |
+     |---|---|---|---|---|---|
+     | top-2 | 43 %, 0.9 | 58 %, 2.2 | - | 80 %, 18.3 | - |
+     | top-4 | - | - | 52 %, 2.7 | 67 %, 9.2 | 79 %, 27 |
+     Prose rescores the most (49 ranges per step with top-2 and DELTA 10).
+3. Identity, MEASURED (aidator, gxp; fresh servers with random warmup; PICKLE_QSA_FIXED_SPLITS=1 + PICKLE_GREEDY_EXACT=1,
+   drafts injected):
+   - Compared with the full-vocabulary reference (K=1), these give identical text on 32/32 requests: K=0/2/3/4/6/7
+     (T=1/3/4/5/7/8), two adaptive servers, and adaptive with NO_INJECT. The agent request needed the server's random
+     tool-call ids removed; greedy-width now strips them.
+   - chat 1st == 5th and svg 2nd == last on every server.
+   - The reference is also identical between top-2 and top-4 screens (31/31), and DELTA 4..12 all matched it on the
+     31 requests (gx2-gx4).
+   - The 12K agent request covers more than 2048 keys (sparse block selection).
+4. Speed:
+   - Kernel cost on identical text (aidator, PICKLE_SPEC_STATS, codegen text identical across fs/ex/et):
+     | T | FIXED_SPLITS | + EXACT | + EXACT + TOP4 |
+     |---|---|---|---|
+     | T=8 | 4518 us | 4552 (+0.75 %) | 4548 (+0.66 %) |
+     | T=4 | 3334 us | 3322 | 3358 |
+     | T=3 | 3107 us | 3076 | 3122 |
+     The T=4 and T=3 rows are noise. ESTIMATED: prose pays more (49 ranges per step): T=8 +144 us (+3.4 %) on changed
+     text.
+   - FIXED_SPLITS alone, on identical chat text: T=8 4318 -> 4322 us (+0.1 %). T<=5 is unchanged by construction (same
+     33 splits).
+   - Desktop, 5 pickle-bench runs per side (results/bench-xoff/xfs/xex/xet 1-5). The runs within a side repeat to
+     <0.5 % because the greedy text is deterministic, so differences between sides are mostly the text changing:
+     | metric | off | FIXED_SPLITS | FIXED+EXACT | FIXED+EXACT+TOP4 |
+     |---|---|---|---|---|
+     | qa / code | 20 / 5 | 20 / 5 | 20 / 5 | 20 / 5 |
+     | svg | 1249.4 | 1196.2 (-4.3 %) | 1272.8 (+1.9 %) | 1274.6 (+2.0 %) |
+     | codegen | 1034.0 | 1051.2 (+1.7 %) | 1044.6 (+1.0 %) | 1046.0 (+1.2 %) |
+     | longcode | 1035.8 | 1027.8 | 1019.6 (-1.6 %) | 1019.8 (-1.5 %) |
+     | chat | 615.6 | 615.4 | 606.6 (-1.5 %) | 609.8 (-0.9 %) |
+     | prose | 590.2 | 598.8 (+1.5 %) | 572.6 (-3.0 %) | 577.8 (-2.1 %) |
+     | prefill | 25072 | 25060 | 25056 | 25058 |
+   - real_*: the sampled path changes too, because FIXED_SPLITS touches sampled decode; judge with ab-real, not here.
+   - Codegen: its change is text, not kernel cost. FIXED_SPLITS changes the codegen text, and its tokens and rounds
+     then stay equal across fs/ex/et; on that same text EXACT costs +0.75 % per T=8 step.
+   - On aidator (first section) the codegen -2.0 % of NO_INJECT+TOP4 was also on changed text.
+Verdict:
+- PICKLE_QSA_FIXED_SPLITS costs about 0.1 % (T=8 only). It fixes cause 2 by construction and can be a default.
+- PICKLE_GREEDY_EXACT gives the true FP8 argmax at every width, but costs 0.7 % per T=8 step on codegen and more on
+  prose, and prose drops 3.0 % on the desktop. That is not under 0.5 %, so ready to merge as default: no.
+- The switches are safe to merge default-off.
+- To get under 0.5 %, calibrate the proxy per CTA, or store a per-token error bound. The digit CTA's systematic
+  over-estimate is what makes most ranges fire, so a lower bound there needs a smaller DELTA. Then TOP4 + EXACT with
+  DELTA 6-8 is the candidate.
+
+(03:48, supervising session, verdict on sup-greedy-width @ 2c236da (follow-up): the greedy head's miss is a
+SCREENING miss: 48 of 6555 positions (0.73 %) where the true top token was not in the candidate set, by 0.01-4.7
+logits. PICKLE_GREEDY_EXACT=1 (rescore only the screen ranges whose bound comes within 10 logits of the winner) +
+PICKLE_QSA_FIXED_SPLITS=1 give 32/32 texts identical to a full-vocabulary reference at T=1/3/4/5/7/8, adaptive,
+fresh servers, 1st vs 5th request, with drafts still injected. Cost: +0.75 % per T=8 step on identical text
+(target was < 0.5 %); the 10-logit bound is empirical (observed max 6.6), not proven. FOR THE LOOP: (a)
+PICKLE_QSA_FIXED_SPLITS=1 costs +0.1 % and removes one source of width dependence: candidate for default after
+your 5-run guardrail; (b) PICKLE_GREEDY_EXACT stays default OFF: whether true-argmax greedy is worth 0.75 % (and
+re-baselining every greedy metric, since the texts change) is the user's decision, raised in the morning summary;
+(c) the greedy bench numbers are, strictly, for a head that is wrong at 0.7 % of positions: say so wherever
+"exact" is claimed. This only concerns greedy; check and state whether the sampling path uses the full head.)
+(04:1x release: tools/pickle-release (the new one) waited ~10 min on the GPU lock, then released ff66d69; :8090 is up on it with PICKLE_KV_PERSIST=1.)
+
+## Iteration 32 (in progress, started 03:55)
+Plan (orchestrator; five foreground opus-workers, worktrees pickle-engine-i32-w1..w5; the supervising session's
+workers sup-sampling-exact and sup-agent-workload are on aidator in parallel and are NOT duplicated here):
+- W1 iter32-pinned-pool (r1, desktop GPU): pre-allocate the ConversationCache pinned pool (the 17 ms cudaMallocHost per
+  request in the first ~10 turns) and cut host prep / tokenise after restart. Keep: early-turn fixed cost down to the
+  steady 8-9 ms, prompt ids identical, greedy unchanged.
+- W2 iter32-defaults (r1, aidator GPU): merge sup-greedy-width default off; 5-run guardrail each for
+  PICKLE_QSA_FIXED_SPLITS=1 and PICKLE_SMALL_PREFILL=1 plus ab-real; default-on only if no greedy metric < -3 %
+  and real not worse.
+- W3 iter32-gate (tooling): build the real numeric gate (KL/argmax/PPL/EOS vs a frozen reference) and fix
+  pickle-identity (engine sources + whitelisted knobs only).
+- W4 iter32-lookup-key (r1, desktop GPU): multi-occurrence lookup key, offline oracle first, then judged on the
+  real-turn replay with >= 3 seeds per side (baseline 3.943 / 4.069 tokens per round; bar 4.25 / 4.38).
+- W5 iter32-dadapt-real (r0, desktop GPU): re-score the draft head adaptation on dumps of REAL turns
+  (held-out accepted drafts per block); build nothing unless >= +5 % relative on real turns.
+Desktop :8090 is stopped for the night's desktop jobs and comes back on the released build before 07:30.

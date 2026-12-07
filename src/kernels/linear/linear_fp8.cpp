@@ -116,6 +116,8 @@ void linear_fp8(const __nv_bfloat16* x, std::int32_t tokens, const Fp8RowWeight&
     }
 
     detail::Fp8Call call{x, tokens, weight.codes, weight.scales, &epilogue, {}, stream};
+    call.workspace       = workspace;
+    call.workspace_bytes = workspace_bytes;
     if (use_a8) {
         call.a8 = detail::fp8_a8_workspace(workspace, workspace_bytes, tokens, weight.k);
         shape.a8(call);

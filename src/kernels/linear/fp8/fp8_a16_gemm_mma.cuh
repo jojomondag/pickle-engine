@@ -67,13 +67,17 @@ struct Fp8A16GemmSchedule {
     static_assert(kSharedBytes <= 99 * 1024);
 };
 
+// KSplit > 1 (PickleEngine, small prefill chunks of narrow-N long-K shapes): grid.z splits K into
+// KSplit equal ranges; each CTA stores its unscaled FP32 partial tile to
+// partial[z][token][Geometry::kOutputRows] and fp8_a16_splitk_reduce_kernel sums the KSplit
+// partials in z order, applies the row scale and the epilogue.
 template <class Geometry, class Schedule, bool FullTokens, class Output,
-          class RowPolicy = Fp8GemvIdentityRows, bool PairRows = false>
+          class RowPolicy = Fp8GemvIdentityRows, bool PairRows = false, int KSplit = 1>
 __global__
 __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_a16_gemm_mma_kernel(
     const __nv_bfloat16* __restrict__ x, const std::uint8_t* __restrict__ weight_codes,
     const __nv_bfloat16* __restrict__ row_scales, Output output, std::int32_t tokens,
-    RowPolicy row_policy = {}) {
+    RowPolicy row_policy = {}, float* __restrict__ partial = nullptr) {
     constexpr int K       = Geometry::kInputRows;
     constexpr int BM      = Schedule::kBlockRows;
     constexpr int BN      = Schedule::kBlockTokens;
@@ -171,14 +175,20 @@ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_a16_ge
         }
     };
 
-    stage_activation(0, 0);
-    stage_codes(0);
+    static_assert(KSplit >= 1 && ((K / BK) % KSplit) == 0);
+    static_assert(KSplit == 1 || !PairRows);
+    constexpr int kTiles     = K / BK;
+    constexpr int kTilesPerZ = kTiles / KSplit;
+    const int tile_begin     = KSplit > 1 ? static_cast<int>(blockIdx.z) * kTilesPerZ : 0;
+    const int tile_end       = tile_begin + kTilesPerZ;
+
+    stage_activation(0, tile_begin);
+    stage_codes(tile_begin);
     cp_commit();
 
-    constexpr int kTiles = K / BK;
 #pragma unroll 1
-    for (int k_tile = 0; k_tile < kTiles; ++k_tile) {
-        const int stage = k_tile % Schedule::kActivationStages;
+    for (int k_tile = tile_begin; k_tile < tile_end; ++k_tile) {
+        const int stage = (k_tile - tile_begin) % Schedule::kActivationStages;
         cp_wait<0>();
         __syncthreads();
 
@@ -186,8 +196,10 @@ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_a16_ge
         __syncthreads();
 
         const int next = k_tile + 1;
-        if (next < kTiles) {
-            if constexpr (Schedule::kActivationStages == 2) { stage_activation(next & 1, next); }
+        if (next < tile_end) {
+            if constexpr (Schedule::kActivationStages == 2) {
+                stage_activation((next - tile_begin) & 1, next);
+            }
             stage_codes(next);
             cp_commit();
         }
@@ -233,12 +245,35 @@ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_a16_ge
         }
 
         if constexpr (Schedule::kActivationStages == 1) {
-            if (next < kTiles) {
+            if (next < tile_end) {
                 __syncthreads();
                 stage_activation(0, next);
                 cp_commit();
             }
         }
+    }
+
+    if constexpr (KSplit > 1) {
+        constexpr int kRows = Geometry::kOutputRows;
+        float* dst = partial + static_cast<std::int64_t>(blockIdx.z) * tokens * kRows;
+#pragma unroll
+        for (int mma_row = 0; mma_row < MT; ++mma_row) {
+            const int row0 = row_begin + wm * WM + mma_row * 16 + gid;
+#pragma unroll
+            for (int mma_token = 0; mma_token < NT; ++mma_token) {
+                const int t0       = token_begin + wn * WN + mma_token * 8 + 2 * lid;
+                const float* v     = accumulators[mma_row][mma_token];
+                if (FullTokens || t0 < tokens) {
+                    dst[static_cast<std::int64_t>(t0) * kRows + row0]     = v[0];
+                    dst[static_cast<std::int64_t>(t0) * kRows + row0 + 8] = v[2];
+                }
+                if (FullTokens || t0 + 1 < tokens) {
+                    dst[static_cast<std::int64_t>(t0 + 1) * kRows + row0]     = v[1];
+                    dst[static_cast<std::int64_t>(t0 + 1) * kRows + row0 + 8] = v[3];
+                }
+            }
+        }
+        return;
     }
 
     // Stage the scaled FP32 tile ([token][local row]) over the operand buffers.
@@ -287,6 +322,32 @@ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_a16_ge
         }
         emit_rows8<PairRows>(output, row_begin + row_vector * 8, token, values, paired);
     }
+}
+
+// Sums the KSplit partial tiles of fp8_a16_gemm_mma_kernel<..., KSplit> in z order, applies the
+// BF16 row scale to the complete dot product and emits 8 rows per thread.
+template <int Rows, int KSplit, class Output>
+__global__ void fp8_a16_splitk_reduce_kernel(const float* __restrict__ partial,
+                                             const __nv_bfloat16* __restrict__ row_scales,
+                                             Output output, std::int32_t tokens) {
+    constexpr int kVectors = Rows / 8;
+    const int task         = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+    if (task >= tokens * kVectors) return;
+    const int token = task / kVectors;
+    const int row   = (task - token * kVectors) * 8;
+    float values[8] = {};
+    float paired[8] = {};
+#pragma unroll 1
+    for (int z = 0; z < KSplit; ++z) {
+        const float* src = partial + (static_cast<std::int64_t>(z) * tokens + token) * Rows + row;
+        const float4 a = load_vec<float4>(src);
+        const float4 b = load_vec<float4>(src + 4);
+        values[0] += a.x, values[1] += a.y, values[2] += a.z, values[3] += a.w;
+        values[4] += b.x, values[5] += b.y, values[6] += b.z, values[7] += b.w;
+    }
+#pragma unroll
+    for (int i = 0; i < 8; ++i) values[i] *= __bfloat162float(row_scales[row + i]);
+    emit_rows8<false>(output, row, token, values, paired);
 }
 
 } // namespace qwengine::kernels::detail

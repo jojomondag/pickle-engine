@@ -9,11 +9,218 @@
 # Idempotent: a no-op when the release is already at main. Safe to call any time.
 #   tools/pickle-release            # update to main
 #   tools/pickle-release --dry-run  # show what would happen
+#   tools/pickle-release --no-lock  # the caller already holds $HOME/.pickle-gpu.lock (a parent
+#                                   # `flock ~/.pickle-gpu.lock tools/pickle-release` is auto-detected)
+#
+# Exit codes: 0 released (or nothing to do), 1 REJECTED by the answer check, or the build failed,
+#             75 aborted WITHOUT a verdict (GPU busy, :8090 in use, server failed to start, OOM,
+#             timeout, the old build failing too): try again later; nothing goes to release-rejected.txt.
+#
+# What counts as a verdict (iteration 31, after the false rejection of dede1ba on 2026-12-07 03:10,
+# when an OOM on a busy GPU made both builds reply empty): a commit is rejected ONLY when the new
+# server demonstrably ran (up before and after the check), the new build answered wrongly, and the
+# old build answered the same questions correctly on a server that was demonstrably up.
+# Everything else is "no verdict": abort, put the old build back, keep it serving.
+#
+# Daytime: a release restart is the one allowed daytime restart (RALPH.md), but never while :8090
+# is in use: it waits until no request reached it for 2 minutes (6 tries, 30 s apart), else aborts.
+#
+# Test hooks (tools/test-pickle-release.sh drives the whole flow with a fake server, no GPU):
+#   PICKLE_RELEASE_REPO / _REL / _SERVE / _URL / _LOCK / _SERVE_LOG / _BUILD_CMD,
+#   PICKLE_RELEASE_LOCK_TIMEOUT (s, 1800), _LOCK_POLL (s, 10), _START_TIMEOUT (s, 180),
+#   _ASK_TIMEOUT (s, 120), _QUIET_SECS (s, 120), _QUIET_TRIES (6), _QUIET_WAIT (s, 30),
+#   _LIB=1 when sourced (define the functions only).
 set -euo pipefail
-repo="$HOME/Work/pickle-engine"
-rel="$HOME/Work/pickle-engine-release"
+repo="${PICKLE_RELEASE_REPO:-$HOME/Work/pickle-engine}"
+rel="${PICKLE_RELEASE_REL:-$HOME/Work/pickle-engine-release}"
+serve="${PICKLE_RELEASE_SERVE:-$HOME/.local/bin/basalt-serve}"
+url="${PICKLE_RELEASE_URL:-http://127.0.0.1:8090}"
+lock="${PICKLE_RELEASE_LOCK:-$HOME/.pickle-gpu.lock}"
+serve_log="${PICKLE_RELEASE_SERVE_LOG:-$HOME/.cache/basalt-serve.log}"
+build_cmd="${PICKLE_RELEASE_BUILD_CMD:-cmake --build build -j 16}"
+lock_timeout="${PICKLE_RELEASE_LOCK_TIMEOUT:-1800}"
+start_timeout="${PICKLE_RELEASE_START_TIMEOUT:-180}"
+ask_timeout="${PICKLE_RELEASE_ASK_TIMEOUT:-120}"
+quiet_secs="${PICKLE_RELEASE_QUIET_SECS:-120}"
+quiet_tries="${PICKLE_RELEASE_QUIET_TRIES:-6}"
+quiet_wait="${PICKLE_RELEASE_QUIET_WAIT:-30}"
 log="$repo/results/release-build.log"
-dry=0; [[ "${1:-}" == "--dry-run" ]] && dry=1
+bad_file="$repo/results/release-rejected.txt"
+EX_NOVERDICT=75
+export PICKLE_BENCH=1   # basalt-serve: a release may stop the loop's server (and starts it again)
+
+# ------------------------------------------------------------------ pure decision
+# decide OLD_OK NEW_UP NEW_ANS NEW_UP_AFTER OLD_UP   -> prints release | reject | noverdict:<reason>
+#   OLD_OK       yes|no|unknown  the old build passed the answer check
+#   NEW_UP       yes|no          the new server answered /v1/models within the start timeout
+#   NEW_ANS      ok|wrong|empty  the new build's answer check (wrong = non-empty wrong text;
+#                                empty = no reply / HTTP error / timeout on at least one question)
+#   NEW_UP_AFTER yes|no          the new server still answers /v1/models after the check
+#   OLD_UP       yes|no          the old server was up when its answers were checked
+decide() {
+  local old_ok=$1 new_up=$2 new_ans=$3 new_up_after=$4 old_up=$5
+  [[ $new_up == yes ]] || { echo "noverdict:new-server-did-not-start"; return; }
+  [[ $new_ans == ok ]] && { echo release; return; }
+  [[ $new_up_after == yes ]] || { echo "noverdict:new-server-died-during-check"; return; }
+  [[ $old_up == yes ]] || { echo "noverdict:old-server-not-up"; return; }
+  case $old_ok in
+    yes) echo reject ;;
+    no)  echo "noverdict:old-build-fails-too" ;;
+    *)   echo "noverdict:old-build-unchecked" ;;
+  esac
+}
+
+# ------------------------------------------------------------------ helpers
+up() { curl -fs -m 2 "$url/v1/models" >/dev/null 2>&1; }
+wait_up() { local i; for ((i = 0; i < $1; i++)); do up && return 0; sleep 1; done; return 1; }
+
+# answer_check -> prints ok|wrong|empty. Three small questions, thinking on, real sampling:
+# all three must hold their answer (2026-12-06: a merged speed lever made every reply garbage
+# while /health and the speed numbers were fine).
+answer_check() {
+  local q want out res=ok
+  while IFS='|' read -r q want; do
+    out=$(curl -s -m "$ask_timeout" "$url/v1/chat/completions" -H 'Content-Type: application/json' \
+      -d "{\"model\":\"qwen4-35b-a3b\",\"max_tokens\":1500,\"messages\":[{\"role\":\"user\",\"content\":\"$q\"}]}" \
+      | python3 -c 'import sys,json; print(json.load(sys.stdin)["choices"][0]["message"].get("content") or "")' 2>/dev/null || true)
+    if [[ -z "${out//[[:space:]]/}" ]]; then
+      echo "  answer check: '$q' -> EMPTY reply" >&2; res=empty
+    elif [[ "$out" != *"$want"* ]]; then
+      echo "  answer check: '$q' -> WRONG '${out:0:80}'" >&2; [[ $res == ok ]] && res=wrong
+    fi
+  done <<'QS'
+What is 17*23? Reply with only the number.|391
+What is the capital of France? One word.|Paris
+Write a Python function add(a, b) that returns their sum. Code only.|return a + b
+QS
+  echo "$res"
+}
+
+# start the server WITHOUT any fd on the lock file (ours on 9, or one inherited from a `flock LOCK
+# cmd` wrapper): a server that inherits it holds the GPU lock for as long as it runs.
+lock_fd_closers() {
+  local want fd s=""; want=$(realpath "$lock" 2>/dev/null) || return 0
+  for fd in /proc/$BASHPID/fd/*; do
+    [[ "$(readlink "$fd" 2>/dev/null)" == "$want" ]] && s="$s ${fd##*/}>&-"
+  done
+  echo "$s"
+}
+serve_start() { eval '"$serve" start' "$(lock_fd_closers)" '>/dev/null 2>&1' || true; }
+serve_stop()  { eval '"$serve" stop'  "$(lock_fd_closers)" '>/dev/null 2>&1' || true; }
+
+# why the server did not start (OOM is the usual one on a shared GPU)
+start_failure_reason() {
+  if grep -qiE "out of memory|cudaErrorMemoryAllocation|CUDA_ERROR_OUT_OF_MEMORY" "$serve_log" 2>/dev/null; then
+    echo "CUDA out of memory"
+  else
+    echo "no /v1/models within ${start_timeout}s (last log line: $(tail -1 "$serve_log" 2>/dev/null | cut -c1-120))"
+  fi
+}
+
+# seconds since the last request line in the server log (999999 if none / no log)
+last_request_age() {
+  local line ts now
+  line=$(grep -E '\] request [0-9]+ (start|done)' "$serve_log" 2>/dev/null | tail -1 || true)
+  [[ -z $line ]] && { echo 999999; return; }
+  ts=$(date -d "$(cut -c1-19 <<<"$line")" +%s 2>/dev/null) || { echo 999999; return; }
+  now=${PICKLE_RELEASE_NOW:-$(date +%s)}
+  echo $(( now - ts ))
+}
+
+# pids holding an active (not waiting) flock on $lock, matched by inode (/proc/locks shows the
+# btrfs superblock device, not st_dev; see bench/ab-real.py lock_holder_ancestor)
+lock_holders() {
+  local ino; ino=$(stat -c %i "$lock" 2>/dev/null) || return 0
+  awk -v ino="$ino" '$2=="FLOCK" && $5 ~ /^[0-9]+$/ { n=split($6,a,":"); if (a[n]==ino) print $5 }' /proc/locks | sort -u
+}
+# pids (other than this script) with the lock file open. /proc/locks names the pid that TOOK the
+# lock, which may be long gone when a child (a server) inherited the fd, so look at open fds too.
+lock_openers() {
+  local want p q; want=$(realpath "$lock" 2>/dev/null) || return 0
+  for p in $(find /proc/[0-9]*/fd -maxdepth 1 -lname "$want" 2>/dev/null | cut -d/ -f3 | sort -u); do
+    q=$p   # skip this script and its own short-lived children (they inherit fd 9); skip the dead
+    while [[ -n $q && $q -gt 1 && $q != "$$" ]]; do q=$(awk '{print $4}' "/proc/$q/stat" 2>/dev/null); done
+    [[ -n $q && $q != "$$" ]] && echo "$p"
+  done
+  return 0
+}
+# an ancestor with the lock file open (proven holder or not)
+ancestor_opener() {
+  local want pid fd; want=$(realpath "$lock" 2>/dev/null) || return 1
+  pid=$PPID
+  while [[ -n $pid && $pid -gt 1 ]]; do
+    for fd in /proc/$pid/fd/*; do [[ "$(readlink "$fd" 2>/dev/null)" == "$want" ]] && { echo "$pid"; return 0; }; done
+    pid=$(awk '{print $4}' "/proc/$pid/stat" 2>/dev/null) || return 1
+  done
+  return 1
+}
+# is an ancestor of this script (a `flock LOCK cmd` wrapper) the proven holder of the lock?
+parent_holds_lock() {
+  local want holders pid fd
+  want=$(realpath "$lock" 2>/dev/null) || return 1
+  holders=" $(lock_holders | tr '\n' ' ') "
+  pid=$PPID
+  while [[ -n $pid && $pid -gt 1 ]]; do
+    for fd in /proc/$pid/fd/*; do
+      [[ "$(readlink "$fd" 2>/dev/null)" == "$want" && $holders == *" $pid "* ]] && return 0
+    done
+    pid=$(awk '{print $4}' "/proc/$pid/stat" 2>/dev/null) || return 1
+  done
+  return 1
+}
+# pids of the live server (listening on the url's port) and their children
+server_pids() {
+  local port=${url##*:} p; port=${port%%/*}
+  for p in $(ss -Hltnp "sport = :$port" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do
+    echo "$p"; pgrep -P "$p" 2>/dev/null || true
+  done
+}
+
+# take the GPU lock on fd 9, waiting up to lock_timeout. A holder that is only the live server (it
+# inherited a lock fd from whoever started it) does not count: we stop that server anyway, and
+# flocking before stopping it would deadlock (see bench/pickle-bench).   0 = holding it, 1 = busy
+take_gpu_lock() {
+  exec 9>>"$lock"
+  local deadline=$(( $(date +%s) + lock_timeout )) holders others sp h
+  while :; do
+    flock -n 9 && return 0
+    holders=$(lock_openers); sp=" $(server_pids | tr '\n' ' ') "; others=
+    for h in $holders; do [[ $sp == *" $h "* ]] || others="$others $h"; done
+    if [[ -n $holders && -z $others ]]; then
+      echo "  the GPU lock is held only by the live server (inherited fd): stopping it to free the lock"
+      serve_stop; stopped_old=1
+      flock -w 60 9 && return 0
+    fi
+    [[ $(date +%s) -ge $deadline ]] && return 1
+    echo "  GPU lock busy (held by pid${others:- ?}), waiting... ($(( deadline - $(date +%s) ))s left)"
+    sleep "${PICKLE_RELEASE_LOCK_POLL:-10}"
+  done
+}
+
+checkout_build() {  # checkout_build <sha>
+  git -C "$rel" checkout -q "$1" && (cd "$rel" && eval "$build_cmd" >> "$log" 2>&1)
+}
+
+# put the old build back (checkout + rebuild) and serve it again if it served before (or `force`)
+restore_old() {
+  if [[ "$cur" != none && "$(git -C "$rel" rev-parse HEAD 2>/dev/null)" != "$cur" ]]; then
+    checkout_build "$cur" || echo "  rollback build failed; see $log"
+  fi
+  if [[ $had_ff == 1 || $stopped_old == 1 || ${1:-} == force ]]; then
+    up || { serve_start; wait_up "$start_timeout" || echo "  WARNING: the old build $cur did not come back on $url — look at once"; }
+  fi
+}
+
+noverdict() {
+  echo "  NO VERDICT ($1): main $main is NOT rejected; keeping $cur. Try again later."
+  exit $EX_NOVERDICT
+}
+
+if [[ ${PICKLE_RELEASE_LIB:-} == 1 ]]; then return 0 2>/dev/null || exit 0; fi
+
+# ------------------------------------------------------------------ main
+dry=0; nolock=0
+for a in "$@"; do case $a in --dry-run) dry=1 ;; --no-lock) nolock=1 ;; *) echo "unknown arg $a"; exit 2 ;; esac; done
 
 cd "$repo"
 main="$(git rev-parse main)"
@@ -25,74 +232,93 @@ if [[ "$main" == "$cur" ]]; then
 fi
 
 # A main commit that already failed the answer check below is not tried again.
-bad_file="$repo/results/release-rejected.txt"
 if grep -qsx "$main" "$bad_file"; then
   echo "main $main was REJECTED by the answer check before (see $bad_file) — keeping $cur."
   echo "Fix main (the engine wrote garbage with it), then release again."
   exit 1
 fi
 
-# The running engine must still ANSWER, not only start. On 2026-12-06 a merged speed lever made every
-# reply garbage while /health and the speed numbers were fine. Three small questions, thinking on, real
-# sampling: all three must hold their answer.
-answers_ok() {
-  local q want out
-  while IFS='|' read -r q want; do
-    out=$(curl -s -m 120 http://127.0.0.1:8090/v1/chat/completions -H 'Content-Type: application/json' \
-      -d "{\"model\":\"qwen4-35b-a3b\",\"max_tokens\":1500,\"messages\":[{\"role\":\"user\",\"content\":\"$q\"}]}" \
-      | python3 -c 'import sys,json; print(json.load(sys.stdin)["choices"][0]["message"].get("content") or "")' 2>/dev/null || true)
-    [[ "$out" == *"$want"* ]] || { echo "  answer check FAILED: '$q' -> '${out:0:80}'"; return 1; }
-  done <<'QS'
-What is 17*23? Reply with only the number.|391
-What is the capital of France? One word.|Paris
-Write a Python function add(a, b) that returns their sum. Code only.|return a + b
-QS
-}
-restart_engine() {
-  "$HOME/.local/bin/basalt-serve" stop  >/dev/null 2>&1 || true
-  "$HOME/.local/bin/basalt-serve" start >/dev/null 2>&1 || true
-  for _ in $(seq 90); do
-    curl -fs -m 2 http://127.0.0.1:8090/v1/models >/dev/null 2>&1 && break
-    sleep 1
-  done
-}
-
 echo "release $cur -> main $main"
 if [[ $dry == 1 ]]; then
-  echo "  (dry-run) would: checkout $main in $rel, rebuild, restart :8090"
+  echo "  (dry-run) would: wait for the GPU lock, check the old build's answers, checkout $main in $rel,"
+  echo "  rebuild, restart :8090, check the new build's answers"
   exit 0
 fi
 
-# 1. check out main's commit (detached — the main repo holds the `main` branch)
-git -C "$rel" checkout -q "$main"
+had_ff=0; up && had_ff=1
+stopped_old=0
 
-# 2. rebuild the release engine (log to results/release-build.log)
-if ! (cd "$rel" && cmake --build build -j 16 >> "$log" 2>&1); then
-  echo "  BUILD FAILED — keeping the old engine running; see $log"
+# 1. never cut a live conversation: wait until no request reached :8090 for quiet_secs
+if [[ $had_ff == 1 ]]; then
+  for ((i = 1; i <= quiet_tries; i++)); do
+    age=$(last_request_age)
+    [[ $age -ge $quiet_secs ]] && break
+    if [[ $i -eq $quiet_tries ]]; then
+      echo "  :8090 is in use (last request ${age}s ago) — not restarting it. No verdict."; exit $EX_NOVERDICT
+    fi
+    echo "  :8090 had a request ${age}s ago; waiting ${quiet_wait}s ($i/$quiet_tries)"
+    sleep "$quiet_wait"
+  done
+fi
+
+# 2. the GPU lock (under a parent `flock` wrapper or --no-lock: run under the caller's lock)
+if [[ $nolock == 1 ]] || parent_holds_lock; then
+  echo "  running under the caller's GPU lock"
+elif anc=$(ancestor_opener); then
+  # waiting would be waiting on our own caller; running unlocked might share the GPU (as bench/ab-real.py)
+  echo "  ancestor $anc has $lock open but is not the proven holder; if it holds the lock, pass --no-lock. No verdict."
+  exit $EX_NOVERDICT
+elif ! take_gpu_lock; then
+  [[ $stopped_old == 1 ]] && restore_old
+  echo "  GPU busy (lock $lock still held after ${lock_timeout}s) — try later. No verdict."
+  exit $EX_NOVERDICT
+fi
+
+# 3. the old build's answers while it still serves: the reference a verdict needs
+old_ok=unknown; old_up=no
+if up; then
+  old_up=yes; [[ $(answer_check) == ok ]] && old_ok=yes || old_ok=no
+fi
+[[ $old_ok == no ]] && noverdict "the OLD build $cur already fails the answer check, so checking main would mean nothing"
+
+# 4. check out main's commit (detached — the main repo holds the `main` branch) and rebuild
+if ! checkout_build "$main"; then
+  echo "  BUILD FAILED — keeping the old engine; see $log"
   tail -5 "$log"
+  restore_old
   exit 1
 fi
 
-# 3. restart :8090 so Fast Friend runs the new engine
-restart_engine
-
-# 4. the new engine must answer; if not, put the old one back and remember the commit
-if ! answers_ok; then
-  echo "$main" >> "$bad_file"
-  echo "  main $main writes wrong answers — ROLLING BACK to $cur"
-  if [[ "$cur" != none ]]; then
-    git -C "$rel" checkout -q "$cur"
-    (cd "$rel" && cmake --build build -j 16 >> "$log" 2>&1) || echo "  rollback build failed; see $log"
-    restart_engine
-    answers_ok && echo "  rolled back: :8090 serves $cur again" || echo "  the old engine fails the check too — look at once"
-  fi
-  exit 1
+# 5. restart :8090 on the new build
+serve_stop
+serve_start
+new_up=no; wait_up "$start_timeout" && new_up=yes
+if [[ $new_up == no ]]; then
+  reason=$(start_failure_reason)
+  echo "  the new server did not start: $reason"
+  serve_stop; restore_old
+  noverdict "server failed to start: $reason"
 fi
 
-new="$(git -C "$rel" rev-parse --short HEAD)"
-if curl -fs -m 3 http://127.0.0.1:8090/v1/models >/dev/null 2>&1; then
-  echo "released: :8090 now serving $new (was $cur)"
-else
-  echo "released build $new but :8090 did not come back — check $log"
-  exit 1
+# 6. the new build must answer
+new_ans=$(answer_check)
+new_up_after=no; up && new_up_after=yes
+if [[ $new_ans != ok && $new_up_after == yes && $old_ok == unknown ]]; then
+  # the old build was not serving before: check it now on the same GPU with the same questions
+  serve_stop; restore_old force
+  if up; then old_up=yes; [[ $(answer_check) == ok ]] && old_ok=yes || old_ok=no; fi
+  [[ $had_ff == 0 && $stopped_old == 0 ]] && serve_stop   # it was down before: leave it as found
 fi
+verdict=$(decide "$old_ok" "$new_up" "$new_ans" "$new_up_after" "$old_up")
+case $verdict in
+  release)
+    echo "released: :8090 now serving $(git -C "$rel" rev-parse --short HEAD) (was $cur)"; exit 0 ;;
+  reject)
+    echo "$main" >> "$bad_file"
+    echo "  main $main writes wrong answers ($new_ans) while $cur answers right — REJECTED, rolled back to $cur"
+    [[ "$(git -C "$rel" rev-parse HEAD)" == "$cur" ]] || { serve_stop; restore_old; }
+    exit 1 ;;
+  *)
+    [[ "$(git -C "$rel" rev-parse HEAD)" == "$cur" ]] || { serve_stop; restore_old; }
+    noverdict "${verdict#noverdict:} (new build answers: $new_ans)" ;;
+esac

@@ -20,6 +20,9 @@ struct Fp8Call {
     const LinearEpilogueParams* epilogue;
     Fp8A8Workspace a8;
     cudaStream_t stream;
+    // The linear workspace (also on A16 calls; split-K partials of small prefill chunks).
+    void* workspace             = nullptr;
+    std::size_t workspace_bytes = 0;
 };
 
 using Fp8LaunchFn = void (*)(const Fp8Call&);

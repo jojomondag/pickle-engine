@@ -1,0 +1,125 @@
+2026-12-07 02:52:45.335 info [qwengine-serve] loaded Qwen4-35B-A3B in 3.46s: dense 2.20 GiB, experts 16.88 GiB, mtp 0.00 GiB, embed 0.95 GiB (vram)
+2026-12-07 02:52:45.815 info [qwengine-serve] Vision encoder loaded (333 tensors, 851.8 MiB BF16) in 0.47 s
+2026-12-07 02:52:45.986 info [qwengine-serve] loaded DFlash2 (Qwen4-35B-A3B-Dflash2) in 0.14s: 498.9 MiB VRAM (fp8 255.2 + bf16 243.7), taps=[19,23,27,31,35], block=8, window=2048, causal=true
+2026-12-07 02:52:45.995 info [qwengine-serve] Draft head: 32768 draft-vocabulary rows (64.0 MiB) + 512-token per-sequence supplement
+2026-12-07 02:52:46.041 info [qwengine-serve] runtime ready in 4.5 s: dense 2.27 GiB, NVFP4 experts 16.88 GiB, state 2.76 GiB, workspace 1.51 GiB, PLE mmap 19.07 GiB, ctx 262144, chunk 4096, kv k8v8, dense fp8, mtp off, dflash2 0.49 GiB, vision 0.83 GiB
+2026-12-07 02:52:46.556 info [qwengine-serve] PLE table: 19.07 GiB mapped in 0.6 s (row reads no longer page-fault)
+2026-12-07 02:52:46.607 info [qwengine-serve] engine ready: Qwen4-35B-A3B (5.1 s), VRAM 19.63 GiB weights + 4.27 GiB state/ws
+2026-12-07 02:52:46.837 info [qwengine-serve] warmup 0.23 s
+2026-12-07 02:52:46.837 info [qwengine-serve] serving qwen4-35b-a3b on http://127.0.0.1:8121/v1
+2026-12-07 02:52:49.051 info [qwengine-serve] request 1 start chat stream=true messages=338 tools=6 prompt_tokens=172471 max_tokens=1500
+2026-12-07 02:52:56.560 info [qwengine-serve] request 1 done prompt=172471 reused=0 completion=30 reasoning=1 tool_calls=1 ttft=7.469s prefill=7.423s decode=339.4 tok/s spec=16/56 total=7.509s
+2026-12-07 02:52:56.837 info [qwengine-serve] stats prefill 34493.0 tok/s decode 5.8 tok/s ple-lookups 2761056 waiting 0
+2026-12-07 02:52:56.975 info [qwengine-serve] request 2 start chat stream=true messages=340 tools=6 prompt_tokens=172609 max_tokens=1500
+2026-12-07 02:52:56.976 info [qwengine-serve] reused 172500 tokens
+2026-12-07 02:52:57.131 info [qwengine-serve] request 2 done prompt=172609 reused=172500 completion=64 reasoning=1 tool_calls=1 ttft=0.429s prefill=0.029s decode=499.2 tok/s spec=39/117 total=0.156s
+2026-12-07 02:52:57.301 info [qwengine-serve] request 3 start chat stream=true messages=342 tools=6 prompt_tokens=172695 max_tokens=1500
+2026-12-07 02:52:57.301 info [qwengine-serve] reused 172673 tokens
+2026-12-07 02:52:57.368 info [qwengine-serve] request 3 done prompt=172695 reused=172673 completion=33 reasoning=1 tool_calls=1 ttft=0.175s prefill=0.019s decode=675.4 tok/s spec=26/37 total=0.067s
+2026-12-07 02:52:57.453 info [qwengine-serve] request 4 start chat stream=true messages=344 tools=6 prompt_tokens=172946 max_tokens=1500
+2026-12-07 02:52:57.454 info [qwengine-serve] reused 172728 tokens
+2026-12-07 02:52:57.562 info [qwengine-serve] request 4 done prompt=172946 reused=172728 completion=65 reasoning=1 tool_calls=1 ttft=0.108s prefill=0.037s decode=894.6 tok/s spec=51/86 total=0.109s
+2026-12-07 02:52:57.614 info [qwengine-serve] request 5 start chat stream=true messages=346 tools=6 prompt_tokens=173033 max_tokens=1500
+2026-12-07 02:52:57.615 info [qwengine-serve] reused 173011 tokens
+2026-12-07 02:52:57.666 info [qwengine-serve] request 5 done prompt=173033 reused=173011 completion=33 reasoning=1 tool_calls=1 ttft=0.067s prefill=0.020s decode=1019.8 tok/s spec=27/36 total=0.052s
+2026-12-07 02:52:57.718 info [qwengine-serve] request 6 start chat stream=true messages=348 tools=6 prompt_tokens=173293 max_tokens=1500
+2026-12-07 02:52:57.719 info [qwengine-serve] reused 173066 tokens
+2026-12-07 02:52:57.794 info [qwengine-serve] request 6 done prompt=173293 reused=173066 completion=31 reasoning=1 tool_calls=1 ttft=0.085s prefill=0.037s decode=783.4 tok/s spec=23/39 total=0.076s
+2026-12-07 02:52:57.846 info [qwengine-serve] request 7 start chat stream=true messages=350 tools=6 prompt_tokens=173490 max_tokens=1500
+2026-12-07 02:52:57.847 info [qwengine-serve] reused 173324 tokens
+2026-12-07 02:52:57.907 info [qwengine-serve] request 7 done prompt=173490 reused=173324 completion=33 reasoning=1 tool_calls=1 ttft=0.080s prefill=0.033s decode=1151.5 tok/s spec=28/33 total=0.061s
+2026-12-07 02:52:57.960 info [qwengine-serve] request 8 start chat stream=true messages=352 tools=6 prompt_tokens=173776 max_tokens=1500
+2026-12-07 02:52:57.961 info [qwengine-serve] reused 173523 tokens
+2026-12-07 02:52:58.034 info [qwengine-serve] request 8 done prompt=173776 reused=173523 completion=33 reasoning=1 tool_calls=1 ttft=0.086s prefill=0.038s decode=923.0 tok/s spec=26/39 total=0.074s
+2026-12-07 02:52:58.086 info [qwengine-serve] request 9 start chat stream=true messages=354 tools=6 prompt_tokens=173999 max_tokens=1500
+2026-12-07 02:52:58.087 info [qwengine-serve] reused 173809 tokens
+2026-12-07 02:52:58.198 info [qwengine-serve] request 9 done prompt=173999 reused=173809 completion=63 reasoning=1 tool_calls=1 ttft=0.084s prefill=0.036s decode=822.5 tok/s spec=48/89 total=0.112s
+2026-12-07 02:52:58.259 info [qwengine-serve] request 10 start chat stream=true messages=338 tools=6 prompt_tokens=172471 max_tokens=1500
+2026-12-07 02:52:58.308 info [qwengine-serve] conversation cache: parked 174062 tokens (2969 MiB) in 48.6 ms; 1 parked, held 2.900 GiB of 16.000 GiB
+2026-12-07 02:52:58.309 info [qwengine-serve] conversation cache: restored 131072 tokens of a parked conversation in 50.1 ms
+2026-12-07 02:52:58.310 info [qwengine-serve] reused 131072 tokens
+2026-12-07 02:53:00.220 info [qwengine-serve] request 10 done prompt=172471 reused=131072 completion=33 reasoning=1 tool_calls=1 ttft=1.944s prefill=1.848s decode=514.0 tok/s spec=21/59 total=1.961s
+2026-12-07 02:53:00.270 info [qwengine-serve] request 11 start chat stream=true messages=340 tools=6 prompt_tokens=172635 max_tokens=1500
+2026-12-07 02:53:00.273 info [qwengine-serve] reused 172504 tokens
+2026-12-07 02:53:00.365 info [qwengine-serve] request 11 done prompt=172635 reused=172504 completion=31 reasoning=1 tool_calls=1 ttft=0.080s prefill=0.032s decode=498.2 tok/s spec=17/65 total=0.095s
+2026-12-07 02:53:00.420 info [qwengine-serve] request 12 start chat stream=true messages=342 tools=6 prompt_tokens=172892 max_tokens=1500
+2026-12-07 02:53:00.424 info [qwengine-serve] reused 172665 tokens
+2026-12-07 02:53:00.498 info [qwengine-serve] request 12 done prompt=172892 reused=172665 completion=33 reasoning=1 tool_calls=1 ttft=0.090s prefill=0.037s decode=858.1 tok/s spec=25/37 total=0.078s
+2026-12-07 02:53:00.553 info [qwengine-serve] request 13 start chat stream=true messages=344 tools=6 prompt_tokens=173185 max_tokens=1500
+2026-12-07 02:53:00.556 info [qwengine-serve] reused 172925 tokens
+2026-12-07 02:53:00.697 info [qwengine-serve] request 13 done prompt=173185 reused=172925 completion=63 reasoning=1 tool_calls=1 ttft=0.099s prefill=0.046s decode=650.1 tok/s spec=42/108 total=0.144s
+2026-12-07 02:53:00.746 info [qwengine-serve] request 14 start chat stream=true messages=346 tools=6 prompt_tokens=173270 max_tokens=1500
+2026-12-07 02:53:00.750 info [qwengine-serve] reused 173247 tokens
+2026-12-07 02:53:00.827 info [qwengine-serve] request 14 done prompt=173270 reused=173247 completion=31 reasoning=1 tool_calls=1 ttft=0.068s prefill=0.020s decode=527.3 tok/s spec=17/51 total=0.080s
+2026-12-07 02:53:00.881 info [qwengine-serve] request 15 start chat stream=true messages=348 tools=6 prompt_tokens=173398 max_tokens=1500
+2026-12-07 02:53:00.885 info [qwengine-serve] reused 173300 tokens
+2026-12-07 02:53:00.950 info [qwengine-serve] request 15 done prompt=173398 reused=173300 completion=31 reasoning=1 tool_calls=1 ttft=0.081s prefill=0.028s decode=795.2 tok/s spec=23/39 total=0.069s
+2026-12-07 02:53:01.006 info [qwengine-serve] request 16 start chat stream=true messages=350 tools=6 prompt_tokens=173539 max_tokens=1500
+2026-12-07 02:53:01.016 info [qwengine-serve] reused 173429 tokens
+2026-12-07 02:53:01.076 info [qwengine-serve] request 16 done prompt=173539 reused=173429 completion=33 reasoning=1 tool_calls=1 ttft=0.089s prefill=0.029s decode=1017.9 tok/s spec=27/35 total=0.070s
+2026-12-07 02:53:01.130 info [qwengine-serve] request 17 start chat stream=true messages=352 tools=6 prompt_tokens=173768 max_tokens=1500
+2026-12-07 02:53:01.140 info [qwengine-serve] reused 173572 tokens
+2026-12-07 02:53:01.227 info [qwengine-serve] request 17 done prompt=173768 reused=173572 completion=31 reasoning=1 tool_calls=1 ttft=0.095s prefill=0.036s decode=590.8 tok/s spec=20/51 total=0.097s
+2026-12-07 02:53:01.281 info [qwengine-serve] request 18 start chat stream=true messages=354 tools=6 prompt_tokens=173970 max_tokens=1500
+2026-12-07 02:53:01.292 info [qwengine-serve] reused 173799 tokens
+2026-12-07 02:53:01.375 info [qwengine-serve] request 18 done prompt=173970 reused=173799 completion=31 reasoning=1 tool_calls=1 ttft=0.094s prefill=0.034s decode=608.6 tok/s spec=21/57 total=0.094s
+2026-12-07 02:53:01.442 info [qwengine-serve] request 19 start chat stream=true messages=338 tools=6 prompt_tokens=172471 max_tokens=1500
+2026-12-07 02:53:01.491 info [qwengine-serve] conversation cache: parked 174001 tokens (2969 MiB) in 48.6 ms; 2 parked, held 5.800 GiB of 16.000 GiB
+2026-12-07 02:53:01.492 info [qwengine-serve] conversation cache: restored 163840 tokens of a parked conversation in 50.2 ms
+2026-12-07 02:53:01.493 info [qwengine-serve] reused 163840 tokens
+2026-12-07 02:53:01.837 info [qwengine-serve] stats prefill 8764.1 tok/s decode 133.8 tok/s ple-lookups 3480864 waiting 0
+2026-12-07 02:53:01.962 info [qwengine-serve] request 19 done prompt=172471 reused=163840 completion=33 reasoning=1 tool_calls=1 ttft=0.516s prefill=0.414s decode=576.1 tok/s spec=22/48 total=0.521s
+2026-12-07 02:53:02.012 info [qwengine-serve] request 20 start chat stream=true messages=340 tools=6 prompt_tokens=172631 max_tokens=1500
+2026-12-07 02:53:02.015 info [qwengine-serve] reused 172504 tokens
+2026-12-07 02:53:02.096 info [qwengine-serve] request 20 done prompt=172631 reused=172504 completion=31 reasoning=1 tool_calls=1 ttft=0.078s prefill=0.030s decode=593.3 tok/s spec=20/50 total=0.084s
+2026-12-07 02:53:02.148 info [qwengine-serve] request 21 start chat stream=true messages=342 tools=6 prompt_tokens=172823 max_tokens=1500
+2026-12-07 02:53:02.154 info [qwengine-serve] reused 172662 tokens
+2026-12-07 02:53:02.237 info [qwengine-serve] request 21 done prompt=172823 reused=172662 completion=28 reasoning=1 tool_calls=1 ttft=0.087s prefill=0.033s decode=545.0 tok/s spec=16/48 total=0.089s
+2026-12-07 02:53:02.289 info [qwengine-serve] request 22 start chat stream=true messages=344 tools=6 prompt_tokens=172875 max_tokens=1500
+2026-12-07 02:53:02.289 info [qwengine-serve] reused 172850 tokens
+2026-12-07 02:53:02.354 info [qwengine-serve] request 22 done prompt=172875 reused=172850 completion=30 reasoning=1 tool_calls=1 ttft=0.068s prefill=0.020s decode=647.9 tok/s spec=20/41 total=0.065s
+2026-12-07 02:53:02.412 info [qwengine-serve] request 23 start chat stream=true messages=346 tools=6 prompt_tokens=173062 max_tokens=1500
+2026-12-07 02:53:02.418 info [qwengine-serve] reused 172905 tokens
+2026-12-07 02:53:02.480 info [qwengine-serve] request 23 done prompt=173062 reused=172905 completion=30 reasoning=1 tool_calls=1 ttft=0.090s prefill=0.033s decode=1004.6 tok/s spec=24/28 total=0.068s
+2026-12-07 02:53:02.537 info [qwengine-serve] request 24 start chat stream=true messages=348 tools=6 prompt_tokens=173197 max_tokens=1500
+2026-12-07 02:53:02.543 info [qwengine-serve] reused 173092 tokens
+2026-12-07 02:53:02.598 info [qwengine-serve] request 24 done prompt=173197 reused=173092 completion=27 reasoning=1 tool_calls=1 ttft=0.087s prefill=0.028s decode=979.2 tok/s spec=22/31 total=0.061s
+2026-12-07 02:53:02.663 info [qwengine-serve] request 25 start chat stream=true messages=350 tools=6 prompt_tokens=173247 max_tokens=1500
+2026-12-07 02:53:02.664 info [qwengine-serve] reused 173224 tokens
+2026-12-07 02:53:02.727 info [qwengine-serve] request 25 done prompt=173247 reused=173224 completion=31 reasoning=1 tool_calls=1 ttft=0.082s prefill=0.020s decode=701.4 tok/s spec=22/44 total=0.064s
+2026-12-07 02:53:02.790 info [qwengine-serve] request 26 start chat stream=true messages=352 tools=6 prompt_tokens=173478 max_tokens=1500
+2026-12-07 02:53:02.791 info [qwengine-serve] reused 173278 tokens
+2026-12-07 02:53:02.878 info [qwengine-serve] request 26 done prompt=173478 reused=173278 completion=28 reasoning=1 tool_calls=1 ttft=0.095s prefill=0.036s decode=531.2 tok/s spec=17/51 total=0.088s
+2026-12-07 02:53:02.941 info [qwengine-serve] request 27 start chat stream=true messages=354 tools=6 prompt_tokens=173530 max_tokens=1500
+2026-12-07 02:53:02.942 info [qwengine-serve] reused 173506 tokens
+2026-12-07 02:53:03.001 info [qwengine-serve] request 27 done prompt=173530 reused=173506 completion=31 reasoning=1 tool_calls=1 ttft=0.079s prefill=0.019s decode=764.9 tok/s spec=23/43 total=0.060s
+2026-12-07 02:53:03.060 info [qwengine-serve] request 28 start chat stream=true messages=338 tools=6 prompt_tokens=172471 max_tokens=1500
+2026-12-07 02:53:03.109 info [qwengine-serve] conversation cache: parked 173561 tokens (2969 MiB) in 48.5 ms; 3 parked, held 8.699 GiB of 16.000 GiB
+2026-12-07 02:53:03.143 info [qwengine-serve] conversation cache: restored 163840 tokens of a parked conversation in 82.4 ms
+2026-12-07 02:53:03.143 info [qwengine-serve] reused 163840 tokens
+2026-12-07 02:53:03.620 info [qwengine-serve] request 28 done prompt=172471 reused=163840 completion=33 reasoning=1 tool_calls=1 ttft=0.543s prefill=0.415s decode=518.2 tok/s spec=19/48 total=0.561s
+2026-12-07 02:53:03.663 info [qwengine-serve] request 29 start chat stream=true messages=340 tools=6 prompt_tokens=172613 max_tokens=1500
+2026-12-07 02:53:03.668 info [qwengine-serve] reused 172503 tokens
+2026-12-07 02:53:03.746 info [qwengine-serve] request 29 done prompt=172613 reused=172503 completion=30 reasoning=1 tool_calls=1 ttft=0.072s prefill=0.029s decode=589.9 tok/s spec=18/46 total=0.083s
+2026-12-07 02:53:03.794 info [qwengine-serve] request 30 start chat stream=true messages=342 tools=6 prompt_tokens=172803 max_tokens=1500
+2026-12-07 02:53:03.800 info [qwengine-serve] reused 172642 tokens
+2026-12-07 02:53:03.874 info [qwengine-serve] request 30 done prompt=172803 reused=172642 completion=31 reasoning=1 tool_calls=1 ttft=0.083s prefill=0.032s decode=721.6 tok/s spec=22/41 total=0.080s
+2026-12-07 02:53:03.915 info [qwengine-serve] request 31 start chat stream=true messages=344 tools=6 prompt_tokens=172944 max_tokens=1500
+2026-12-07 02:53:03.922 info [qwengine-serve] reused 172834 tokens
+2026-12-07 02:53:04.044 info [qwengine-serve] request 31 done prompt=172944 reused=172834 completion=57 reasoning=1 tool_calls=1 ttft=0.073s prefill=0.029s decode=604.9 tok/s spec=34/83 total=0.129s
+2026-12-07 02:53:04.085 info [qwengine-serve] request 32 start chat stream=true messages=346 tools=6 prompt_tokens=173156 max_tokens=1500
+2026-12-07 02:53:04.091 info [qwengine-serve] reused 173000 tokens
+2026-12-07 02:53:04.173 info [qwengine-serve] request 32 done prompt=173156 reused=173000 completion=57 reasoning=1 tool_calls=1 ttft=0.076s prefill=0.033s decode=1144.5 tok/s spec=47/55 total=0.089s
+2026-12-07 02:53:04.214 info [qwengine-serve] request 33 start chat stream=true messages=348 tools=6 prompt_tokens=173317 max_tokens=1500
+2026-12-07 02:53:04.217 info [qwengine-serve] reused 173213 tokens
+2026-12-07 02:53:04.292 info [qwengine-serve] request 33 done prompt=173317 reused=173213 completion=57 reasoning=1 tool_calls=1 ttft=0.069s prefill=0.029s decode=1223.7 tok/s spec=48/53 total=0.078s
+2026-12-07 02:53:04.333 info [qwengine-serve] request 34 start chat stream=true messages=350 tools=6 prompt_tokens=173596 max_tokens=1500
+2026-12-07 02:53:04.337 info [qwengine-serve] reused 173374 tokens
+2026-12-07 02:53:04.420 info [qwengine-serve] request 34 done prompt=173596 reused=173374 completion=57 reasoning=1 tool_calls=1 ttft=0.078s prefill=0.037s decode=1223.4 tok/s spec=48/53 total=0.087s
+2026-12-07 02:53:04.461 info [qwengine-serve] request 35 start chat stream=true messages=352 tools=6 prompt_tokens=173760 max_tokens=1500
+2026-12-07 02:53:04.464 info [qwengine-serve] reused 173653 tokens
+2026-12-07 02:53:04.542 info [qwengine-serve] request 35 done prompt=173760 reused=173653 completion=58 reasoning=1 tool_calls=1 ttft=0.068s prefill=0.029s decode=1155.3 tok/s spec=48/56 total=0.080s
+2026-12-07 02:53:04.583 info [qwengine-serve] request 36 start chat stream=true messages=354 tools=6 prompt_tokens=173923 max_tokens=1500
+2026-12-07 02:53:04.585 info [qwengine-serve] reused 173818 tokens
+2026-12-07 02:53:04.660 info [qwengine-serve] request 36 done prompt=173923 reused=173818 completion=58 reasoning=1 tool_calls=1 ttft=0.068s prefill=0.029s decode=1251.6 tok/s spec=49/53 total=0.077s
+2026-12-07 02:53:04.694 info [qwengine-serve] server stopped

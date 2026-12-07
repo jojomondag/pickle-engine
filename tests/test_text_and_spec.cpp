@@ -21,6 +21,8 @@
 #include <sys/resource.h>
 #include <csignal>
 #include <fstream>
+#include <random>
+#include <sstream>
 #include <unistd.h>
 #include <iostream>
 #include <stdexcept>
@@ -679,6 +681,230 @@ void test_history_thinking() {
     std::cout << "  history thinking ok\n";
 }
 
+// Incremental prompt preparation (PICKLE_PREP_INCREMENTAL): over many synthetic agent conversations
+// grown turn by turn, the cached-prefix path must give the same ids, text, answer end and reasoning
+// start as the full render + tokenize, and it must actually be taken.
+void test_incremental_prepare_if_present() {
+    const std::filesystem::path tok_dir = tokenizer_dir();
+    if (!std::filesystem::exists(tok_dir / "tokenizer.json")) {
+        std::cout << "  incremental prepare skipped (set QWENGINE_TEST_TOKENIZER_DIR)\n";
+        return;
+    }
+    setenv("PICKLE_PREP_INCREMENTAL", "0", 1);
+    auto full = text::Frontend::load(tok_dir, text::FrontendOptions{{}, 262144});
+    setenv("PICKLE_PREP_INCREMENTAL", "1", 1);
+    auto inc = text::Frontend::load(tok_dir, text::FrontendOptions{{}, 262144});
+    unsetenv("PICKLE_PREP_INCREMENTAL");
+    std::mt19937 rng(20261207);
+    const auto pick = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+    const std::vector<std::string> words = {"alpha", "beta", " gamma", "\n", "<|im_start|>", "</think>",
+                                            "<think>", "<tool_call>", "{\"a\": 1}", "  ", "über", "😀",
+                                            "<|im_end|>", "def f(x):\n    return x", "\t", "tool"};
+    const auto text_of = [&](int n) {
+        std::string t;
+        for (int i = 0; i < n; ++i) t += words[std::size_t(pick(int(words.size())))];
+        return t;
+    };
+    const std::vector<std::string> tools = {
+        R"({"type":"function","function":{"name":"read","description":"Read a file","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}})",
+        R"({"type":"function","function":{"name":"bash","description":"Run <|im_end|> a command","parameters":{"type":"object","properties":{"command":{"type":"string"}}}}})"};
+    int checked = 0, convs = 0;
+    for (int c = 0; c < 60; ++c) {
+        PromptInput in;
+        const int opt = c % 4;
+        if (opt == 1) in.options.reasoning_effort = ReasoningEffort::None;
+        if (opt == 2) in.options.enable_thinking = true;
+        if (c % 3 != 0) in.options.tool_jsons = tools;
+        if (c % 5 < 3) in.options.chat_template_kwargs_json = "{}"; // what the server sends
+        if (c % 2 == 0) in.messages.push_back({ChatRole::System, text_of(6)});
+        in.messages.push_back({ChatRole::User, text_of(5)});
+        int call_id = 0;
+        for (int turn = 0; turn < 14; ++turn) {
+            // the model's answer: assistant with 0-3 tool calls, maybe reasoning
+            ChatMessage a;
+            a.role    = ChatRole::Assistant;
+            a.content = pick(3) == 0 ? text_of(3) : "";
+            if (pick(2) == 0) a.reasoning_content = text_of(4);
+            const int calls = pick(4);
+            for (int k = 0; k < calls; ++k) {
+                a.tool_calls.push_back({"call_" + std::to_string(call_id + k), pick(2) ? "read" : "bash",
+                                        "{\"path\": \"src/" + std::to_string(pick(100)) + ".py\", \"n\": " +
+                                            std::to_string(pick(9)) + "}"});
+            }
+            in.messages.push_back(a);
+            // tool results in a random order (the template sorts them by call position)
+            std::vector<int> order(static_cast<std::size_t>(calls));
+            for (int k = 0; k < calls; ++k) order[std::size_t(k)] = k;
+            std::shuffle(order.begin(), order.end(), rng);
+            for (const int k : order) {
+                ChatMessage t;
+                t.role         = ChatRole::Tool;
+                t.content      = text_of(8);
+                t.tool_call_id = pick(10) == 0 ? "call_unknown" : "call_" + std::to_string(call_id + k);
+                in.messages.push_back(t);
+            }
+            call_id += calls;
+            if (calls == 0 || pick(4) == 0) in.messages.push_back({ChatRole::User, text_of(4)});
+            const auto f = full.prepare(in);
+            const auto g = inc.prepare(in);
+            require(f.token_ids == g.token_ids, "incremental prepare: token ids differ");
+            require(f.rendered == g.rendered, "incremental prepare: rendered text differs");
+            require(f.answer_end_token == g.answer_end_token, "incremental prepare: answer end differs");
+            require(f.starts_in_reasoning == g.starts_in_reasoning, "incremental prepare: reasoning start differs");
+            ++checked;
+        }
+        ++convs;
+    }
+    require(inc.incremental_prepare_hits() > std::uint64_t(checked) / 2,
+            "incremental prepare path must serve most growing turns");
+    const std::size_t bytes = inc.incremental_prepare_cache_bytes();
+    require(bytes > 0 && bytes <= (64ULL << 20), "prefix cache bytes are counted and capped");
+    std::cout << "  incremental prepare ok: " << checked << " turns in " << convs << " conversations, "
+              << inc.incremental_prepare_hits() << " served incrementally, all identical, cache "
+              << bytes / 1024 << " KiB\n";
+}
+
+std::string slurp(const std::filesystem::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+// A short agent-like conversation grown one exchange at a time.
+std::vector<PromptInput> growing_conversation(int turns, int tool_chars) {
+    std::vector<PromptInput> out;
+    PromptInput in;
+    in.options.chat_template_kwargs_json = "{}";
+    in.messages.push_back({ChatRole::System, "You are a coding agent."});
+    in.messages.push_back({ChatRole::User, "Fix the bug in src/a.py"});
+    out.push_back(in);
+    for (int t = 0; t < turns; ++t) {
+        ChatMessage a;
+        a.role = ChatRole::Assistant;
+        a.tool_calls.push_back({"call_" + std::to_string(t), "read", "{\"path\": \"src/a.py\"}"});
+        in.messages.push_back(a);
+        ChatMessage r;
+        r.role         = ChatRole::Tool;
+        r.tool_call_id = "call_" + std::to_string(t);
+        r.content      = std::string(static_cast<std::size_t>(tool_chars), 'x') + "\nline " + std::to_string(t);
+        in.messages.push_back(r);
+        out.push_back(in);
+    }
+    return out;
+}
+
+// Review points on the incremental path (2026-12-07): tokenizer gate, context-length rejection,
+// cross-check publishing, byte cap.
+void test_incremental_prepare_review_if_present() {
+    const std::filesystem::path tok_dir = tokenizer_dir();
+    if (!std::filesystem::exists(tok_dir / "tokenizer.json")) {
+        std::cout << "  incremental review checks skipped (set QWENGINE_TEST_TOKENIZER_DIR)\n";
+        return;
+    }
+    // 1. The cut before <|im_start|> must be safe for the loaded tokenizer.
+    {
+        auto inc = text::Frontend::load(tok_dir, text::FrontendOptions{{}, 262144});
+        require(inc.incremental_prepare_enabled(), "stock tokenizer allows the fast path");
+        require(inc.shared_tokenizer()->splits_before("<|im_start|>"), "<|im_start|> always splits");
+        require(!inc.shared_tokenizer()->splits_before("im_start"), "ordinary text does not split");
+        // A tokenizer with an added token running across the cut: "\n<|im_start|>system\n".
+        const std::filesystem::path bad =
+            std::filesystem::temp_directory_path() / ("pickle-bad-tok-" + std::to_string(getpid()));
+        std::filesystem::create_directories(bad);
+        std::string tj = slurp(tok_dir / "tokenizer.json");
+        std::string tc = slurp(tok_dir / "tokenizer_config.json");
+        const std::string extra_id = "248077";
+        const std::string tok = R"("content": "\n<|im_start|>system\n", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": false)";
+        const auto at = tj.find("\"added_tokens\": [");
+        require(at != std::string::npos, "tokenizer.json has added_tokens");
+        tj.insert(tj.find('[', at) + 1, "{\"id\": " + extra_id + ", " + tok + "},");
+        const auto dt = tc.find("\"added_tokens_decoder\": {");
+        require(dt != std::string::npos, "tokenizer_config.json has added_tokens_decoder");
+        tc.insert(tc.find('{', dt) + 1, "\"" + extra_id + "\": {" + tok + "},");
+        std::ofstream(bad / "tokenizer.json", std::ios::binary) << tj;
+        std::ofstream(bad / "tokenizer_config.json", std::ios::binary) << tc;
+        std::filesystem::copy_file(tok_dir / "chat_template.jinja", bad / "chat_template.jinja");
+        const auto gen = std::filesystem::exists(tok_dir / "generation_config.json")
+                             ? tok_dir / "generation_config.json"
+                             : tok_dir.parent_path() / "generation_config.json";
+        std::filesystem::copy_file(gen, bad / "generation_config.json");
+        auto risky = text::Frontend::load(bad, text::FrontendOptions{{}, 262144});
+        require(!risky.shared_tokenizer()->splits_before("<|im_start|>"),
+                "a token across the cut is detected");
+        require(!risky.incremental_prepare_enabled(), "fast path off for such a tokenizer");
+        // The defect is real: the full encoder joins the cached newline with the next header.
+        const auto ids = risky.tokenize_text("hi<|im_end|>\n<|im_start|>system\nyo");
+        require(std::find(ids.begin(), ids.end(), std::stoi(extra_id)) != ids.end(),
+                "the added token spans the cut in the full encoding");
+        for (const auto& in : growing_conversation(4, 50)) (void)risky.prepare(in);
+        require(risky.incremental_prepare_hits() == 0, "no incremental hits when disabled");
+        std::filesystem::remove_all(bad);
+    }
+    // 2 + 3. Over-long prompts: same rejection as the full path, also in check mode, and the cache
+    // keeps only verified, accepted prompts.
+    for (const char* check : {"0", "1"}) {
+        setenv("PICKLE_PREP_INCREMENTAL", "0", 1);
+        auto full = text::Frontend::load(tok_dir, text::FrontendOptions{{}, 2048});
+        setenv("PICKLE_PREP_INCREMENTAL", "1", 1);
+        setenv("PICKLE_PREP_CHECK", check, 1);
+        auto inc = text::Frontend::load(tok_dir, text::FrontendOptions{{}, 2048});
+        unsetenv("PICKLE_PREP_INCREMENTAL");
+        unsetenv("PICKLE_PREP_CHECK");
+        int rejected = 0;
+        for (const auto& in : growing_conversation(40, 300)) {
+            std::string ef, ei;
+            try { (void)full.prepare(in); } catch (const std::exception& e) { ef = e.what(); }
+            const std::size_t before = inc.incremental_prepare_cache_bytes();
+            try { (void)inc.prepare(in); } catch (const std::exception& e) { ei = e.what(); }
+            require(ef == ei, "incremental path rejects exactly like the full path");
+            if (!ef.empty()) {
+                ++rejected;
+                require(inc.incremental_prepare_cache_bytes() == before,
+                        "a rejected prompt leaves the prefix cache unchanged");
+            }
+        }
+        require(rejected > 0 && inc.incremental_prepare_hits() > 0, "both paths exercised");
+    }
+    // 3. Check mode publishes the new entry only after the comparison: cancel the request inside
+    // the full render (after the incremental part is done); the cache must not change.
+    {
+        setenv("PICKLE_PREP_INCREMENTAL", "1", 1);
+        auto plain = text::Frontend::load(tok_dir, text::FrontendOptions{{}, 262144});
+        setenv("PICKLE_PREP_CHECK", "1", 1);
+        auto checked = text::Frontend::load(tok_dir, text::FrontendOptions{{}, 262144});
+        unsetenv("PICKLE_PREP_INCREMENTAL");
+        unsetenv("PICKLE_PREP_CHECK");
+        const auto conv = growing_conversation(6, 200);
+        for (std::size_t i = 0; i + 1 < conv.size(); ++i) {
+            (void)plain.prepare(conv[i]);
+            (void)checked.prepare(conv[i]);
+        }
+        // How many control checks the incremental path alone makes for the last prompt.
+        int calls = 0;
+        PreparationControl counting;
+        counting.cancellation = CancellationView([&] { ++calls; return false; });
+        const std::uint64_t hits0 = plain.incremental_prepare_hits();
+        (void)plain.prepare(conv.back(), counting);
+        require(plain.incremental_prepare_hits() == hits0 + 1, "last prompt is served incrementally");
+        const int inc_calls = calls;
+        calls = 0;
+        PreparationControl cancel_in_full;
+        cancel_in_full.cancellation = CancellationView([&] { return ++calls > inc_calls; });
+        const std::size_t before = checked.incremental_prepare_cache_bytes();
+        const std::uint64_t hits1 = checked.incremental_prepare_hits();
+        bool cancelled = false;
+        try { (void)checked.prepare(conv.back(), cancel_in_full); } catch (const RequestError&) { cancelled = true; }
+        require(cancelled && checked.incremental_prepare_hits() == hits1 + 1,
+                "incremental part done, full part cancelled");
+        require(checked.incremental_prepare_cache_bytes() == before,
+                "an unverified entry is not published");
+        (void)checked.prepare(conv.back());
+        require(checked.incremental_prepare_cache_bytes() != before, "a verified entry is published");
+    }
+    std::cout << "  incremental review checks ok: tokenizer gate, rejection, check-mode publish\n";
+}
+
 void test_kv_persist_file() {
     namespace fs = std::filesystem;
     const fs::path dir  = fs::temp_directory_path() / ("kvp-test-" + std::to_string(::getpid()));
@@ -824,6 +1050,8 @@ int main() {
     test_kv_persist_file();
     test_loop_guard_session_if_present();
     test_qwen4_frontend_if_present();
+    test_incremental_prepare_if_present();
+    test_incremental_prepare_review_if_present();
     std::cout << "PASS\n";
     return 0;
 }

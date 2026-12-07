@@ -23,7 +23,7 @@ what is slow). The research watch finds what *could* be fast.
 
 | Advance | Source | Verdict | Lever / where |
 |---|---|---|---|
-| Numeric gates vs a frozen reference (KL/argmax/PPL + EOS-termination + vocab audit) | SEIS 2610.04646 | **implemented** | `LIVING-ARCHITECTURE.md` §6, `PICKLE_GATE` |
+| Numeric gates vs a frozen reference (KL/argmax/PPL + EOS-termination + vocab audit) | SEIS 2610.04646 | **designed, NOT implemented** (iter31 W4: no `PICKLE_GATE` code, no frozen reference, no KL/argmax/PPL/EOS tool; only `PICKLE_LOGIT_DUMP` first-token logits exist) | `LIVING-ARCHITECTURE.md` §6 |
 | Canonical state identity (6-part hash) | RSInfer 2612.05815 | **implemented** | `tools/pickle-identity`, every result |
 | Action ladder r0–r6 + binding modes | RSInfer | **implemented** | commit convention, `LIVING-ARCHITECTURE.md` §8 |
 | Token-yield-by-bucket speculative policy | SEIS | **implemented** | `SpeculationController`'s YieldTable, `PICKLE_SPEC_YIELD` (default on) |
@@ -139,7 +139,7 @@ agent turns: oracle best-of(DFlash, lookup) +31-37 % tokens, splice lookup after
    Effort medium (a small FSM for the tool-call wrapper + schema keys, no general grammar engine); risk low if
    verification stays (never use GaaD's accept-without-logits mode: not lossless). Sources: ToolSpec 2604.13519,
    Grammar-as-a-Drafter 2611.28349.
-8. **Draft adaptation to the served distribution (offline first, then online).** Distil the DFlash draft on the
+8. **(iter31: feasibility passed on synthetic tool-call turns, head-only, gated to tool calls, branch iter31-draft-adapt; must be re-scored on REAL-turn dumps before building; a global sharper draft temperature alone was measured and dropped, iter31-draft-cal.)** **Draft adaptation to the served distribution (offline first, then online).** Distil the DFlash draft on the
    target's own outputs for agent/tool-call turns (hidden states + target distribution; reverse-KL / acceptance-
    weighted loss), offline on locally recorded traffic (data never leaves the machine); online test-time updates
    (TTS) only if the offline step pays. Gain (est.): TTS reports +41 % mean acceptance length over DFlash; even
@@ -160,7 +160,7 @@ agent turns: oracle best-of(DFlash, lookup) +31-37 % tokens, splice lookup after
     median decode in 2608.30427), not a wider verify at inference (sup3: cap 16 = -6 %). Gain (est.): unknown until
     the histogram; likely <= 2 % of wall. Test (<20 min, no GPU): histogram from existing `PICKLE_ROUND_TRACE`
     traces. Effort low for the check, high for retraining. Source: arXiv 2608.30427.
-11. **Small deltas through the verify windows.** Basalt/Strata send fresh parts of <= 64 tokens through the
+11. ~~Small deltas through the verify windows~~ **closed iter31**: windows lose above T~16 (38 vs 21 ms at T=64); the real fix was the small-T launch grids (PICKLE_SMALL_PREFILL, merged default off). Was: **Small deltas through the verify windows.** Basalt/Strata send fresh parts of <= 64 tokens through the
     decode windows (graphed; Strata's comment cites ~16 ms/token in a window vs ~300 ms per batched run on its
     stack). Ours: ~400 new tokens at depth take ~55 ms of a 70 ms TTFT. Gain (est.): prefill 22 % + fixed 7 % of
     wall; only the short-delta turns (median uncached 119 tokens) benefit, ~0-5 % of wall. Test (<20 min): first

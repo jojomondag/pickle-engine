@@ -1,0 +1,12 @@
+slice512 delta-sweep pos 100020 reps 5
+slice512 delta T=16 prefill+first median 9.95 ms (min 9.44)  windows x2 median 9.85 ms (min 9.36)
+slice512 delta T=24 prefill+first median 14.65 ms (min 14.25)  windows x3 median 14.48 ms (min 14.07)
+slice512 delta T=32 prefill+first median 15.75 ms (min 15.37)  windows x4 median 19.28 ms (min 19.01)
+slice512 delta T=48 prefill+first median 18.09 ms (min 18.06)  windows x6 median 28.66 ms (min 28.61)
+slice512 delta T=64 prefill+first median 20.44 ms (min 20.40)  windows x8 median 38.39 ms (min 37.89)
+slice512 delta T=96 prefill+first median 26.15 ms (min 26.05)  windows x12 median 57.70 ms (min 57.43)
+slice512 delta T=128 prefill+first median 29.77 ms (min 29.67)  windows x16 median 77.64 ms (min 77.20)
+slice512 delta T=192 prefill+first median 40.47 ms (min 40.37)  windows x24 median 115.55 ms (min 114.72)
+slice512 delta T=256 prefill+first median 47.34 ms (min 47.19)  windows x32 median 153.99 ms (min 153.74)
+slice512 delta T=384 prefill+first median 68.07 ms (min 68.03)  windows x48 median 231.71 ms (min 230.43)
+slice512 delta T=512 prefill+first median 84.80 ms (min 84.57)  windows x64 median 308.08 ms (min 307.67)

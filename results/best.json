@@ -6,9 +6,9 @@
  "chat": 621,
  "prose": 596,
  "prefill": 25661,
- "real": 819.5,
- "real_chat": 709.4,
- "real_code": 811.4,
- "real_mixed": 987.0,
- "tag": "desktop-final (2026-12-06, wezgine+vision engine) + desktop-1206-2225 + i30-merge-desk"
+ "real": 850.9,
+ "real_chat": 723.5,
+ "real_code": 857.4,
+ "real_mixed": 993.3,
+ "tag": "desktop-final (2026-12-06, wezgine+vision engine) + desktop-1206-2225 + i30-merge-desk + i31-merge-desk"
 }
