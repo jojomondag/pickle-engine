@@ -81,6 +81,9 @@ struct PrefillHooks {
     std::function<void(int32_t pos0, int32_t rows, const float* logits)> on_logits;
     // Called after every completed chunk with the new position (e.g. to take session snapshots).
     std::function<void(int32_t position)> after_chunk;
+    // With after_chunk set, chunks are cut at multiples of this many positions so the callback
+    // sees every such boundary (the engine's snapshot interval).
+    int32_t chunk_boundary = 4096;
 };
 
 class ModelRuntime {
@@ -138,6 +141,9 @@ public:
 
     // Next nonzero step sequence number (used by draft RNG).
     uint32_t next_seq();
+    // Restart the step sequence numbers (PICKLE_LOCAL_DRAFT_RNG: per request, so a request's draft
+    // samples do not depend on how many passes earlier requests took).
+    void reset_seq() noexcept { seq_ = 0; }
 
     // Advance position/history after tokens were committed by a decode/verify step.
     void commit(std::span<const int32_t> tokens);

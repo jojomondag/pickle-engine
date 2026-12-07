@@ -50,6 +50,8 @@ Forward::Forward(const ForwardContext& ctx) : ctx_(ctx) {
     if (ctx_.bg_stream) {
         check(cudaEventCreateWithFlags(&bg_fork_, cudaEventDisableTiming), "bg fork event");
         check(cudaEventCreateWithFlags(&bg_join_, cudaEventDisableTiming), "bg join event");
+        check(cudaEventCreateWithFlags(&ctx_fork_, cudaEventDisableTiming), "ctx fork event");
+        check(cudaEventCreateWithFlags(&ctx_join_, cudaEventDisableTiming), "ctx join event");
     }
     if (ctx_.aux_stream && !ctx_.dense_bf16 && ctx_.fp8_path != k::Fp8LinearPath::A8) {
         check(cudaEventCreateWithFlags(&aux_fork_, cudaEventDisableTiming), "aux fork event");
@@ -62,6 +64,8 @@ Forward::~Forward() {
     if (bg_join_) cudaEventDestroy(bg_join_);
     if (aux_fork_) cudaEventDestroy(aux_fork_);
     if (aux_join_) cudaEventDestroy(aux_join_);
+    if (ctx_fork_) cudaEventDestroy(ctx_fork_);
+    if (ctx_join_) cudaEventDestroy(ctx_join_);
 }
 
 cudaStream_t Forward::fork_background(cudaStream_t s) {
@@ -764,9 +768,33 @@ void Forward::mtp_layer_prefill(const float* x_src, const StepIo& io, cudaStream
 void Forward::dflash_context_materialize(int32_t T, const int32_t* pos0_dev,
                                          const int32_t* valid_count_dev, int32_t pos0_host,
                                          cudaStream_t s) {
+    dflash_context_project(T, s);
+    dflash_context_write(T, pos0_dev, valid_count_dev, pos0_host, s);
+}
+
+void Forward::dflash_context_project(int32_t T, cudaStream_t s) {
     if (!ctx_.dflash || !ctx_.dflash->loaded()) {
-        throw std::logic_error("dflash_context_materialize: DFlash2 is not loaded");
+        throw std::logic_error("dflash_context_project: DFlash2 is not loaded");
     }
+    Workspace& ws            = *ctx_.ws;
+    const DFlashWeights& df  = *ctx_.dflash;
+    const DFlashConfig& cfg  = df.config();
+    const int32_t T_mat      = std::min(T, ws.dflash_max_ctx_rows);
+    if (T_mat <= 0) return;
+
+    dense(ws.dflash_feat, T_mat, df.fc(), k::linear_store_bf16(ws.dflash_ctx), s);
+    k::dflash_rmsnorm_bf16(ws.dflash_ctx, df.hidden_norm(), T_mat, cfg.rms_norm_eps, ws.dflash_ctx,
+                           s);
+    const std::size_t layer_stride = std::size_t(ws.dflash_max_ctx_rows) * 2 * k::kDflashKvDim;
+    for (int32_t l = 0; l < k::kDflashLayers; ++l) {
+        dense(ws.dflash_ctx, T_mat, df.layer(l).kv_proj,
+              k::linear_store_bf16(ws.dflash_ctx_kv + std::size_t(l) * layer_stride), s);
+    }
+}
+
+void Forward::dflash_context_write(int32_t T, const int32_t* pos0_dev,
+                                   const int32_t* valid_count_dev, int32_t pos0_host,
+                                   cudaStream_t s) {
     Workspace& ws            = *ctx_.ws;
     ModelState& st           = *ctx_.state;
     const DFlashWeights& df  = *ctx_.dflash;
@@ -774,17 +802,34 @@ void Forward::dflash_context_materialize(int32_t T, const int32_t* pos0_dev,
     const int32_t T_mat      = std::min(T, ws.dflash_max_ctx_rows);
     const int32_t pos_start  = pos0_host + (T - T_mat);
     if (T_mat <= 0) return;
-
-    dense(ws.dflash_feat, T_mat, df.fc(), k::linear_store_bf16(ws.dflash_ctx), s);
-    k::dflash_rmsnorm_bf16(ws.dflash_ctx, df.hidden_norm(), T_mat, cfg.rms_norm_eps, ws.dflash_ctx,
-                           s);
+    const std::size_t layer_stride = std::size_t(ws.dflash_max_ctx_rows) * 2 * k::kDflashKvDim;
     for (int32_t l = 0; l < k::kDflashLayers; ++l) {
-        const auto& L = df.layer(l);
-        dense(ws.dflash_ctx, T_mat, L.kv_proj, k::linear_store_bf16(ws.dflash_ctx_kv), s);
-        k::dflash_context_kv_write(ws.dflash_ctx_kv, L.k_norm, pos0_dev, valid_count_dev, T_mat,
+        k::dflash_context_kv_write(ws.dflash_ctx_kv + std::size_t(l) * layer_stride,
+                                   df.layer(l).k_norm, pos0_dev, valid_count_dev, T_mat,
                                    pos_start, k::kDflashRingCapacity, cfg.rms_norm_eps,
                                    st.dflash_k_ring(l), st.dflash_v_ring(l), s);
     }
+}
+
+bool Forward::dflash_context_project_async(int32_t T, cudaStream_t s) {
+    static const bool kOn = [] {
+        const char* v = std::getenv("PICKLE_DFLASH_CTX_OVERLAP");
+        return !(v && v[0] == '0');
+    }();
+    // Decode widths only: the A16 small-T GEMMs use no shared linear workspace.
+    if (!kOn || !ctx_fork_ || T > dims::kMaxStepTokens || ctx_.dense_bf16) return false;
+    check(cudaEventRecord(ctx_fork_, s), "ctx fork");
+    check(cudaStreamWaitEvent(ctx_.bg_stream, ctx_fork_, 0), "ctx fork wait");
+    dflash_context_project(T, ctx_.bg_stream);
+    check(cudaEventRecord(ctx_join_, ctx_.bg_stream), "ctx join");
+    ctx_pending_ = true;
+    return true;
+}
+
+void Forward::dflash_context_join(cudaStream_t s) {
+    if (!ctx_pending_) return;
+    check(cudaStreamWaitEvent(s, ctx_join_, 0), "ctx join wait");
+    ctx_pending_ = false;
 }
 
 void Forward::dflash_draft_block(const int32_t* anchor_dev, const int32_t* pos0_dev,
@@ -796,47 +841,10 @@ void Forward::dflash_draft_block(const int32_t* anchor_dev, const int32_t* pos0_
         throw std::logic_error("dflash_draft_block: DFlash2 is not loaded");
     }
     Workspace& ws           = *ctx_.ws;
-    ModelState& st          = *ctx_.state;
     const DFlashWeights& df = *ctx_.dflash;
-    const DFlashConfig& cfg = df.config();
-    constexpr int32_t B     = k::kDflashBlockSize;
     constexpr int32_t S     = k::kDflashDraftSlots;
 
-    k::dflash_embed_block(ctx_.weights->embedding().device, anchor_dev, cfg.mask_token_id,
-                          df.layer(0).input_layernorm, B, cfg.rms_norm_eps, ws.dflash_x,
-                          ws.dflash_n, pos0_dev, add_count_dev, ws.dflash_frontier, s);
-
-    for (int32_t l = 0; l < k::kDflashLayers; ++l) {
-        const auto& L = df.layer(l);
-        dense(ws.dflash_n, B, L.attention_conv.kernel_projection,
-              k::linear_store_bf16(ws.dflash_conv_proj), s);
-        k::dflash_conv_prepare(ws.dflash_n, ws.dflash_conv_proj, L.attention_conv.base_kernel, B,
-                               ws.dflash_conv_in, s);
-        dense(ws.dflash_conv_in, B, L.qkv_proj, k::linear_store_bf16(ws.dflash_qkv), s);
-        k::dflash_qk_norm_rope(ws.dflash_qkv, L.q_norm, L.k_norm, ws.dflash_frontier, B,
-                               cfg.rms_norm_eps, ws.dflash_q, ws.dflash_k, ws.dflash_v, s);
-        k::dflash_swa_attention(ws.dflash_q, ws.dflash_k, ws.dflash_v, st.dflash_k_ring(l),
-                                st.dflash_v_ring(l), ws.dflash_frontier, B, cfg.sliding_window,
-                                k::kDflashRingCapacity, cfg.is_causal, ws.dflash_attn_out,
-                                ws.dflash_attn_ws, s);
-        dense(ws.dflash_attn_out, B, L.o_proj, k::linear_store_bf16(ws.dflash_sub_out), s);
-        k::dflash_conv_finish_add_rmsnorm(ws.dflash_sub_out, ws.dflash_conv_proj,
-                                          L.attention_conv.base_kernel, ws.dflash_x,
-                                          L.post_attention_layernorm, B, 0, cfg.rms_norm_eps,
-                                          ws.dflash_n, s);
-
-        dense(ws.dflash_n, B, L.mlp_conv.kernel_projection,
-              k::linear_store_bf16(ws.dflash_conv_proj), s);
-        k::dflash_conv_prepare(ws.dflash_n, ws.dflash_conv_proj, L.mlp_conv.base_kernel, B,
-                               ws.dflash_conv_in, s);
-        dense(ws.dflash_conv_in, B, L.gate_up_proj, k::linear_swiglu(ws.dflash_mlp_h), s);
-        dense(ws.dflash_mlp_h, B, L.down_proj, k::linear_store_bf16(ws.dflash_sub_out), s);
-        const bool last_layer          = (l + 1 == k::kDflashLayers);
-        const __nv_bfloat16* next_norm = last_layer ? df.norm() : df.layer(l + 1).input_layernorm;
-        k::dflash_conv_finish_add_rmsnorm(ws.dflash_sub_out, ws.dflash_conv_proj,
-                                          L.mlp_conv.base_kernel, ws.dflash_x, next_norm, B,
-                                          last_layer ? 1 : 0, cfg.rms_norm_eps, ws.dflash_n, s);
-    }
+    dflash_draft_forward(anchor_dev, pos0_dev, add_count_dev, s);
 
     // ws.dflash_n[0..6] now holds the 7 final normalized mask hidden states.
     const bool use_short = use_draft_head && ctx_.weights->draft_head().codes != nullptr;
@@ -889,6 +897,54 @@ void Forward::dflash_draft_block(const int32_t* anchor_dev, const int32_t* pos0_
                                 df.selector().predecessor_codebook,
                                 df.selector().successor_codebook, anchor_dev, ws.dflash_frontier,
                                 seq_dev, sampling_cfg, S, drafts_out, dists_out, s, conf_out);
+}
+
+void Forward::dflash_draft_forward(const int32_t* anchor_dev, const int32_t* pos0_dev,
+                                   const int32_t* add_count_dev, cudaStream_t s) {
+    if (!ctx_.dflash || !ctx_.dflash->loaded()) {
+        throw std::logic_error("dflash_draft_forward: DFlash2 is not loaded");
+    }
+    Workspace& ws           = *ctx_.ws;
+    ModelState& st          = *ctx_.state;
+    const DFlashWeights& df = *ctx_.dflash;
+    const DFlashConfig& cfg = df.config();
+    constexpr int32_t B     = k::kDflashBlockSize;
+
+    k::dflash_embed_block(ctx_.weights->embedding().device, anchor_dev, cfg.mask_token_id,
+                          df.layer(0).input_layernorm, B, cfg.rms_norm_eps, ws.dflash_x,
+                          ws.dflash_n, pos0_dev, add_count_dev, ws.dflash_frontier, s);
+
+    for (int32_t l = 0; l < k::kDflashLayers; ++l) {
+        const auto& L = df.layer(l);
+        dense(ws.dflash_n, B, L.attention_conv.kernel_projection,
+              k::linear_store_bf16(ws.dflash_conv_proj), s);
+        k::dflash_conv_prepare(ws.dflash_n, ws.dflash_conv_proj, L.attention_conv.base_kernel, B,
+                               ws.dflash_conv_in, s);
+        dense(ws.dflash_conv_in, B, L.qkv_proj, k::linear_store_bf16(ws.dflash_qkv), s);
+        k::dflash_qk_norm_rope(ws.dflash_qkv, L.q_norm, L.k_norm, ws.dflash_frontier, B,
+                               cfg.rms_norm_eps, ws.dflash_q, ws.dflash_k, ws.dflash_v, s);
+        k::dflash_swa_attention(ws.dflash_q, ws.dflash_k, ws.dflash_v, st.dflash_k_ring(l),
+                                st.dflash_v_ring(l), ws.dflash_frontier, B, cfg.sliding_window,
+                                k::kDflashRingCapacity, cfg.is_causal, ws.dflash_attn_out,
+                                ws.dflash_attn_ws, s);
+        dense(ws.dflash_attn_out, B, L.o_proj, k::linear_store_bf16(ws.dflash_sub_out), s);
+        k::dflash_conv_finish_add_rmsnorm(ws.dflash_sub_out, ws.dflash_conv_proj,
+                                          L.attention_conv.base_kernel, ws.dflash_x,
+                                          L.post_attention_layernorm, B, 0, cfg.rms_norm_eps,
+                                          ws.dflash_n, s);
+
+        dense(ws.dflash_n, B, L.mlp_conv.kernel_projection,
+              k::linear_store_bf16(ws.dflash_conv_proj), s);
+        k::dflash_conv_prepare(ws.dflash_n, ws.dflash_conv_proj, L.mlp_conv.base_kernel, B,
+                               ws.dflash_conv_in, s);
+        dense(ws.dflash_conv_in, B, L.gate_up_proj, k::linear_swiglu(ws.dflash_mlp_h), s);
+        dense(ws.dflash_mlp_h, B, L.down_proj, k::linear_store_bf16(ws.dflash_sub_out), s);
+        const bool last_layer          = (l + 1 == k::kDflashLayers);
+        const __nv_bfloat16* next_norm = last_layer ? df.norm() : df.layer(l + 1).input_layernorm;
+        k::dflash_conv_finish_add_rmsnorm(ws.dflash_sub_out, ws.dflash_conv_proj,
+                                          L.mlp_conv.base_kernel, ws.dflash_x, next_norm, B,
+                                          last_layer ? 1 : 0, cfg.rms_norm_eps, ws.dflash_n, s);
+    }
 }
 
 }  // namespace qwengine::model

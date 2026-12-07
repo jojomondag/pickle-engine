@@ -1,5 +1,6 @@
 // Host unit tests for Qwen4 frontend (chat template, tokenizer, reasoning/tool-call output
 // session), speculation controller widths, and CLI option parsing.
+#include "engine/kv_persist.h"
 #include "engine/speculation.h"
 #include "qwengine/types.h"
 #include "serve/cli_common.h"
@@ -16,6 +17,9 @@
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <chrono>
+#include <sys/resource.h>
+#include <csignal>
 #include <fstream>
 #include <random>
 #include <sstream>
@@ -901,6 +905,139 @@ void test_incremental_prepare_review_if_present() {
     std::cout << "  incremental review checks ok: tokenizer gate, rejection, check-mode publish\n";
 }
 
+void test_kv_persist_file() {
+    namespace fs = std::filesystem;
+    const fs::path dir  = fs::temp_directory_path() / ("kvp-test-" + std::to_string(::getpid()));
+    const fs::path path = dir / "kv.bin";
+    fs::remove_all(dir);
+    engine::PersistMeta m;
+    m.identity   = "layout1 kv1 model42";
+    m.seq        = {5, 6, 7, 8, 9, 10};
+    m.prompt_len = 4;
+    m.kv_tokens  = 5;
+    m.kv_bytes   = 10;  // two chunks of 6: 6 + 4 bytes
+    std::vector<unsigned char> c0{1, 2, 3, 4, 5, 6}, c1{7, 8, 9, 10, 0, 0}, s0{11, 12, 13};
+    m.entries.push_back({4, 0, 1, 2, 3});
+    const std::vector<const void*> kv{c0.data(), c1.data()};
+    const std::vector<const void*> sn{s0.data()};
+    std::string err, why;
+    std::uint64_t wsum = 0, rsum = 0;
+    require(engine::write_persist_file(path, m, kv, 6, sn, &err, &wsum), "kvp: write");
+    // Privacy: directory 0700, file 0600, no temp file left.
+    require((fs::status(dir).permissions() & fs::perms::all) == fs::perms::owner_all, "kvp: dir 0700");
+    require((fs::status(path).permissions() & fs::perms::all) ==
+                (fs::perms::owner_read | fs::perms::owner_write),
+            "kvp: file 0600");
+    require(std::distance(fs::directory_iterator(dir), fs::directory_iterator{}) == 1, "kvp: tmp renamed");
+    std::vector<unsigned char> r0(6), r1(6), rs(3);
+    const auto alloc = [&](const engine::PersistMeta&, engine::PersistBuffers& b, std::string*) {
+        b.kv_chunks   = {r0.data(), r1.data()};
+        b.chunk_bytes = 6;
+        b.entry_data  = {rs.data()};
+        return true;
+    };
+    auto h = engine::read_persist_file(path, m.identity, alloc, &why, &rsum);
+    require(h && h->seq == m.seq && h->prompt_len == 4 && h->kv_tokens == 5 && h->kv_bytes == 10 &&
+                h->entries.size() == 1 && h->entries[0].position == 4 && h->entries[0].prev2 == 2,
+            "kvp: header round trip");
+    require(r0 == c0 && r1[0] == 7 && r1[3] == 10 && rs == s0 && wsum == rsum, "kvp: payload bytes");
+    require(!engine::read_persist_file(path, "layout2 kv1 model42", alloc, &why) && why == "identity differs",
+            "kvp: identity rejection");
+    // SIGKILL mid-save: a truncated temp file next to the old file; the old file still loads.
+    {
+        std::ofstream t(dir / "kv.bin.tmp.AbC123", std::ios::binary);
+        t.write("PKLKVPS1\1\0\0\0", 12);
+    }
+    require(engine::read_persist_file(path, m.identity, alloc, &why).has_value(), "kvp: old file survives");
+    fs::remove(dir / "kv.bin.tmp.AbC123");
+    // Save past its deadline: no file change, no temp file.
+    const auto before = fs::file_size(path);
+    require(!engine::write_persist_file(path, m, kv, 6, sn, &err, nullptr,
+                                        std::chrono::steady_clock::now() - std::chrono::seconds(1)) &&
+                err == "deadline passed",
+            "kvp: deadline");
+    require(fs::file_size(path) == before &&
+                std::distance(fs::directory_iterator(dir), fs::directory_iterator{}) == 1,
+            "kvp: deadline leaves the old file");
+    // Snapshot beyond the stored KV is rejected at load.
+    {
+        engine::PersistMeta bad = m;
+        bad.entries[0].position = 6;
+        require(engine::write_persist_file(dir / "bad.bin", bad, kv, 6, sn, &err), "kvp: write bad");
+        require(!engine::read_persist_file(dir / "bad.bin", m.identity, alloc, &why) &&
+                    why == "snapshot beyond the stored KV",
+                "kvp: snapshot position");
+        fs::remove(dir / "bad.bin");
+    }
+    // Huge counts (wraparound) in the header are rejected before any allocation.
+    {
+        engine::PersistMeta bad = m;
+        bad.kv_bytes            = UINT64_MAX - 2;
+        bad.entries[0].bytes    = 8;
+        // A writer cannot produce such a file; patch the header of a valid one instead.
+        require(engine::write_persist_file(dir / "big.bin", m, kv, 6, sn, &err), "kvp: write big");
+        std::fstream f(dir / "big.bin", std::ios::in | std::ios::out | std::ios::binary);
+        // header: u64 idlen, id, u64 prompt_len, i32 kv_tokens, u64 kv_bytes
+        f.seekp(std::streamoff(20 + 8 + m.identity.size() + 8 + 4));
+        f.write(reinterpret_cast<const char*>(&bad.kv_bytes), 8);
+        f.close();
+        bool called = false;
+        const auto spy = [&](const engine::PersistMeta&, engine::PersistBuffers&, std::string*) {
+            called = true;
+            return false;
+        };
+        require(!engine::read_persist_file(dir / "big.bin", m.identity, spy, &why) && !called &&
+                    why == "file size differs",
+                "kvp: overflow");
+        fs::remove(dir / "big.bin");
+    }
+    // A symlink at the path is not followed; a group-readable file is refused.
+    fs::create_symlink(path, dir / "link.bin");
+    require(!engine::read_persist_file(dir / "link.bin", m.identity, alloc, &why), "kvp: no symlink");
+    fs::permissions(path, fs::perms::group_read, fs::perm_options::add);
+    require(!engine::read_persist_file(path, m.identity, alloc, &why), "kvp: not private");
+    fs::permissions(path, fs::perms::group_read, fs::perm_options::remove);
+    // A directory open to others is refused for saving.
+    fs::permissions(dir, fs::perms::others_exec, fs::perm_options::add);
+    require(!engine::write_persist_file(path, m, kv, 6, sn, &err), "kvp: public dir refused");
+    fs::permissions(dir, fs::perms::others_exec, fs::perm_options::remove);
+    // Corruption: flip one payload byte -> checksum differs; truncation -> size differs.
+    {
+        std::fstream f(path, std::ios::in | std::ios::out | std::ios::binary);
+        f.seekp(-4, std::ios::end);
+        f.put(char(99));
+    }
+    require(!engine::read_persist_file(path, m.identity, alloc, &why) && why == "checksum differs",
+            "kvp: checksum");
+    fs::resize_file(path, fs::file_size(path) - 1);
+    require(!engine::read_persist_file(path, m.identity, alloc, &why) && why == "file size differs",
+            "kvp: truncated");
+    fs::remove(path);
+    require(!engine::read_persist_file(path, m.identity, alloc, &why) && why == "no file", "kvp: missing");
+    // Disk full: the write fails (RLIMIT_FSIZE stands in), no temp file, old file untouched.
+    {
+        require(engine::write_persist_file(path, m, kv, 6, sn, &err), "kvp: rewrite");
+        std::vector<unsigned char> huge(1 << 20, 7);
+        engine::PersistMeta hm = m;
+        hm.kv_bytes            = huge.size();
+        const std::vector<const void*> hk{huge.data()};
+        std::signal(SIGXFSZ, SIG_IGN);
+        rlimit old{};
+        ::getrlimit(RLIMIT_FSIZE, &old);
+        rlimit lim = old;
+        lim.rlim_cur = 64 << 10;
+        ::setrlimit(RLIMIT_FSIZE, &lim);
+        const bool wrote = engine::write_persist_file(path, hm, hk, huge.size(), sn, &err);
+        ::setrlimit(RLIMIT_FSIZE, &old);
+        require(!wrote && err.starts_with("write failed"), "kvp: disk full fails");
+        require(engine::read_persist_file(path, m.identity, alloc, &why).has_value() &&
+                    std::distance(fs::directory_iterator(dir), fs::directory_iterator{}) == 2,
+                "kvp: disk full keeps the old file");  // kv.bin + link.bin
+    }
+    fs::remove_all(dir);
+    std::cout << "  kv persist file OK\n";
+}
+
 int main() {
     std::cout << "[test_text_and_spec]\n";
     test_history_thinking();
@@ -910,6 +1047,7 @@ int main() {
     test_conf_gamma();
     test_spec_yield();
     test_loop_guard_rules();
+    test_kv_persist_file();
     test_loop_guard_session_if_present();
     test_qwen4_frontend_if_present();
     test_incremental_prepare_if_present();

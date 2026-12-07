@@ -78,6 +78,12 @@ ALWAYS EVOLVING against the user's metrics (SVG ≥ 1278, codegen ≥ 1034, chat
 QA ≥ 19/20, code ≥ 4/5; primary = real-settings decode) — find a win, confirm it on real hardware, merge, serve,
 measure, repeat.
 
+**Workers must outlive nothing (learned 2026-12-07, iteration 29 died of this).** The iteration runs as
+`claude -p`: when the orchestrator's turn ends, every background agent and background shell is killed 10 minutes
+later. So start workers in the FOREGROUND (`run_in_background: false`; several Agent calls in one message still run
+in parallel) and never end the turn while a worker or a GPU job of yours is running. A worker must commit its work
+on its branch at every milestone, so a killed worker loses minutes, not its whole job.
+
 **How the work is split (the user's order 2026-12-06 23:10).** Build and research run side by side, never one
 waiting for the other:
 - BUILD/TEST workers (most of them, and both GPUs): take the top items of the pending queue in

@@ -6,10 +6,12 @@
 // caller thread. Cancellation (handle destruction, CancellationView, sink failure) is honoured
 // between prefill chunks and decode steps. Prompt rendering/tokenization runs on the caller thread
 // (the frontend is immutable).
+#include "core/device.h"
 #include "qwengine/engine.h"
 
 #include "core/model_dims.h"
 #include "engine/conversation_cache.h"
+#include "engine/kv_persist.h"
 #include "engine/session.h"
 #include "engine/speculation.h"
 #include "model/runtime.h"
@@ -28,9 +30,12 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <future>
 #include <limits>
 #include <mutex>
@@ -215,6 +220,8 @@ private:
     void start_runtime();
     void process(RequestState& request);
     void publish_stats();
+    [[nodiscard]] std::string kv_identity() const;
+    std::string kv_identity_;  // computed once at load, so files replaced later do not relabel KV
 
     std::thread worker_;
 
@@ -260,6 +267,84 @@ Engine::Impl::Impl(EngineOptions engine_options)
         throw;
     }
 }
+
+namespace {
+
+// ---- KV persistence across restarts (engine/kv_persist.h); PICKLE_KV_PERSIST=1 turns it on.
+// Bump when the KV planes or the session snapshot change meaning without changing size.
+constexpr int kKvLayoutVersion = 1;
+
+std::uint64_t fnv1a(std::string_view s, std::uint64_t h = 0xcbf29ce484222325ull) {
+    for (const unsigned char c : s) h = (h ^ c) * 0x100000001b3ull;
+    return h;
+}
+
+std::uint64_t file_hash(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    if (!in) return 0;
+    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return fnv1a(data);
+}
+
+// Large weight shard: size, mtime and a hash of its first and last MiB (cheap; rewriting a shard
+// in place with the same size changes the mtime, and a different checkpoint differs in the bytes).
+std::string shard_identity(const std::filesystem::path& p) {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(p, ec);
+    const auto mtime = std::filesystem::last_write_time(p, ec).time_since_epoch().count();
+    std::ifstream in(p, std::ios::binary);
+    constexpr std::uintmax_t kEdge = 1u << 20;
+    std::string head(std::size_t(std::min<std::uintmax_t>(kEdge, size)), '\0');
+    std::string tail(head.size(), '\0');
+    in.read(head.data(), std::streamsize(head.size()));
+    in.seekg(std::streamoff(size - tail.size()));
+    in.read(tail.data(), std::streamsize(tail.size()));
+    return std::to_string(size) + "@" + std::to_string(mtime) + "#" + std::to_string(fnv1a(tail, fnv1a(head)));
+}
+
+// Weight shards, config and tokenizer files of a checkpoint directory, including the tokenizer
+// subdirectories (tokenizer-compat/, tokenizer/) the text frontend reads.
+void dir_parts(const std::filesystem::path& dir, const std::string& prefix, std::vector<std::string>& parts) {
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+        const std::string name = e.path().filename().string();
+        if (e.is_directory(ec) && prefix.empty() && name.starts_with("tokenizer")) {
+            dir_parts(e.path(), name + "/", parts);
+            continue;
+        }
+        if (!e.is_regular_file(ec)) continue;
+        if (name.ends_with(".safetensors")) {
+            parts.push_back(prefix + name + ":" + shard_identity(e.path()));
+        } else if (name.ends_with(".json") || name.starts_with("tokenizer") || name == "tiktoken.model" ||
+                   name.ends_with(".jinja")) {
+            parts.push_back(prefix + name + "#" + std::to_string(file_hash(e.path())));
+        }
+    }
+}
+
+std::string dir_identity(const std::filesystem::path& dir) {
+    if (dir.empty()) return "none";
+    std::vector<std::string> parts;
+    dir_parts(dir, "", parts);
+    std::sort(parts.begin(), parts.end());
+    std::string all;
+    for (const auto& x : parts) all += x + ";";
+    return std::to_string(fnv1a(all));
+}
+
+const char* kv_persist_env() {
+    const char* v = std::getenv("PICKLE_KV_PERSIST");
+    return v != nullptr && v[0] != '\0' && v[0] != '0' ? v : nullptr;
+}
+
+std::filesystem::path kv_persist_path() {
+    if (const char* p = std::getenv("PICKLE_KV_PERSIST_PATH"); p && *p) return p;
+    // No shared fallback: without a per-user home there is no private place, so nothing persists.
+    const char* home = std::getenv("HOME");
+    if (home == nullptr || home[0] != '/') return {};
+    return std::filesystem::path(home) / ".cache" / "pickle-engine" / "kv-persist.bin";
+}
+} // namespace
 
 Engine::Impl::~Impl() {
     {
@@ -350,6 +435,31 @@ void Engine::Impl::start_runtime() {
         conversations_ = std::make_unique<engine::ConversationCache>(
             static_cast<std::size_t>(options.conversation_cache_gib * double(1ull << 30)));
     }
+    if (kv_persist_env() == nullptr) {
+        // Switch off: a conversation left from an earlier run must not linger on disk.
+        std::error_code ec;
+        if (const auto path = kv_persist_path(); !path.empty()) {
+            if (std::filesystem::remove(path, ec)) spdlog::info("kv persist: off, removed {}", path.string());
+            engine::remove_stale_temp(path);
+        }
+    }
+    if (kv_persist_env() != nullptr && conversations_ && kv_persist_path().empty()) {
+        spdlog::warn("kv persist: no private per-user directory (HOME unset), persistence disabled");
+    } else if (kv_persist_env() != nullptr && conversations_) {
+        try {
+            const auto t_id = std::chrono::steady_clock::now();
+            kv_identity_    = kv_identity();
+            spdlog::info("kv persist: identity in {:.0f} ms", std::chrono::duration<double, std::milli>(
+                                                                  std::chrono::steady_clock::now() - t_id)
+                                                                  .count());
+            if (const int n = engine::remove_stale_temp(kv_persist_path()); n > 0) {
+                spdlog::info("kv persist: removed {} temp file(s) of an interrupted save", n);
+            }
+            conversations_->load_file(kv_persist_path(), kv_identity_, *rt_);
+        } catch (const std::exception& error) {
+            spdlog::warn("kv persist: load failed: {}", error.what());
+        }
+    }
 
     const auto& ws = rt_->weights().stats();
     std::lock_guard lock(mu);
@@ -430,8 +540,33 @@ void Engine::Impl::run(std::promise<void>* ready) {
         request->fail(std::make_exception_ptr(
             RequestError(RequestErrorKind::Unavailable, "engine is shutting down")));
     }
+    if (kv_persist_env() != nullptr && conversations_ && rt_ && !kv_identity_.empty()) {
+        try {
+            conversations_->save_file(kv_persist_path(), kv_identity_, *rt_, *sessions_, seq_,
+                                      last_prompt_len_);
+        } catch (const std::exception& error) {
+            spdlog::warn("kv persist: save failed: {}", error.what());
+        }
+    }
     runner_.reset();
     rt_.reset();
+}
+
+std::string Engine::Impl::kv_identity() const {
+    const auto& ro = rt_->options();
+    std::string id = "layout" + std::to_string(kKvLayoutVersion) + " kv" +
+                     std::to_string(static_cast<int>(ro.kv)) + " dense" + (ro.dense_bf16 ? "bf16" : "fp8") +
+                     " mtp" + (ro.mtp ? "1" : "0") + " ctx" + std::to_string(ro.max_context) + " snap" + std::to_string(rt_->snapshot_bytes()) +
+                     " kvb" + std::to_string(rt_->kv_prefix_bytes(64)) + "/" +
+                     std::to_string(rt_->kv_prefix_bytes(65536)) + " model" + dir_identity(ro.model_dir) +
+                     " dflash" + dir_identity(ro.dflash_dir);
+    if (const char* strict = std::getenv("PICKLE_KV_PERSIST_STRICT"); strict && strict[0] == '1') {
+        std::error_code ec;
+        const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+        id += " exe" + std::to_string(std::filesystem::file_size(exe, ec)) + "@" +
+              std::to_string(std::filesystem::last_write_time(exe, ec).time_since_epoch().count());
+    }
+    return id;
 }
 
 void Engine::Impl::publish_stats() {
@@ -505,12 +640,28 @@ void Engine::Impl::process(RequestState& rq) {
     sampling.frequency_penalty = rq.sampling.frequency_penalty;
     sampling.seed              = rq.sampling.seed;
     runner_->set_sampling(sampling);
-
-    // PICKLE_TURN_PROF=1: one "turnprof engine" line per request with the host-side stage times.
-    static const bool turn_prof = [] {
-        const char* v = std::getenv("PICKLE_TURN_PROF");
+    // PICKLE_LOCAL_DRAFT_RNG=1: the DFlash draft draws are keyed by (seed, position, pass number);
+    // by default the pass number counts every pass since the server started, so the same request
+    // samples different drafts (and so different text) depending on what the server did before.
+    // With the switch the count restarts with every request (sup-fast-path).
+    static const bool kLocalDraftRng = [] {
+        const char* v = std::getenv("PICKLE_LOCAL_DRAFT_RNG");
         return v != nullptr && std::atoi(v) != 0;
     }();
+    if (kLocalDraftRng) rt_->reset_seq();
+
+    // PICKLE_TURN_PROF=1: one log line per request with the wall time of every phase before the
+    // first token (queue, reuse/restore, prefill, first-token pass, prompt-end snapshot).
+    static const bool turn_prof = [] {
+        const char* e = std::getenv("PICKLE_TURN_PROF");
+        return e != nullptr && e[0] == '1';
+    }();
+    const auto ms_of = [](Clock::time_point a, Clock::time_point b) {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    Clock::time_point tp_reuse{}, tp_prefill{}, tp_snap{};
+    // The same switch also prints one "turnprof engine" line per request (after the end snapshot)
+    // with the host-side stage times (sup-turn-fixed-cost).
     const auto t_lookup0 = Clock::now();
     // Session reuse.
     std::int32_t reused = 0;
@@ -544,6 +695,7 @@ void Engine::Impl::process(RequestState& rq) {
         throw;
     }
     const auto t_lookup1 = Clock::now();
+    if (turn_prof) tp_reuse = t_lookup1;
     seq_.assign(prompt.begin(), prompt.end());
     last_prompt_len_            = prompt.size();
     result.reused_prompt_tokens = static_cast<std::uint32_t>(reused);
@@ -609,6 +761,14 @@ void Engine::Impl::process(RequestState& rq) {
         // Prefill.
         const auto t_prefill = Clock::now();
         model::PrefillHooks hooks;
+        // Cut chunks only at snapshot boundaries (PICKLE_PREFILL_CUT=<n> overrides, e.g. 4096 =
+        // the old cut grid, for A/B runs).
+        static const std::int32_t prefill_cut = [] {
+            const char* e = std::getenv("PICKLE_PREFILL_CUT");
+            return (e != nullptr && e[0] != '\0') ? std::int32_t(std::atoi(e))
+                                                   : engine::kSnapshotInterval;
+        }();
+        hooks.chunk_boundary = prefill_cut;
         hooks.after_chunk = [&](std::int32_t position) {
             if (position < n && position % engine::kSnapshotInterval == 0) {
                 sessions_->take(*rt_);
@@ -631,6 +791,7 @@ void Engine::Impl::process(RequestState& rq) {
             return;
         }
         local_.computed_prefill_tokens += std::uint64_t(n - reused);
+        if (turn_prof) tp_prefill = Clock::now();
         // Prompt-end snapshot (a copy of about 75 MB to host). With MTP the first-token pass
         // appends to the MTP layer's state, so the snapshot has to come first. Otherwise that
         // pass only reads the sequence state, and the snapshot waits until the first token is
@@ -645,6 +806,14 @@ void Engine::Impl::process(RequestState& rq) {
         }
 
         model::StepResult step         = runner_->first_token(n);
+        if (const char* dump = std::getenv("PICKLE_LOGIT_DUMP"); dump && *dump) {
+            // Diagnostics: the FP32 logits the first generated token was chosen from.
+            std::vector<float> row(dims::kVocab);
+            CUDA_CHECK(cudaMemcpy(row.data(), rt_->ws().logits, row.size() * sizeof(float),
+                                  cudaMemcpyDeviceToHost));
+            std::ofstream(std::string(dump) + "." + std::to_string(local_.requests), std::ios::binary)
+                .write(reinterpret_cast<const char*>(row.data()), std::streamsize(row.size() * sizeof(float)));
+        }
         t_first                        = Clock::now();
         result.timings.prefill_seconds = seconds_between(t_prefill, t_first);
         result.timings.prompt_wall_seconds = seconds_between(t_begin, t_first);
@@ -659,6 +828,15 @@ void Engine::Impl::process(RequestState& rq) {
         std::copy(std::begin(step.mtp_drafts), std::end(step.mtp_drafts), mtp_drafts.begin());
         std::copy(std::begin(step.mtp_conf), std::end(step.mtp_conf), mtp_conf.begin());
         int mtp_available = step.mtp_count;
+        if (const char* tv = std::getenv("PICKLE_TRACE_STEPS"); tv != nullptr && std::atoi(tv) > 0) {
+            std::string line = fmt::format("steptrace first anchor={} d=", anchor);
+            for (int i = 0; i < step.mtp_count && i < model::kStepMaxTokens; ++i) {
+                std::uint32_t bits = 0;
+                std::memcpy(&bits, &step.mtp_conf[i], sizeof(bits));
+                line += fmt::format("{}:{:08x},", step.mtp_drafts[i], bits);
+            }
+            spdlog::info("{}", line);
+        }
         decision          = feed(std::span<const TokenId>(&anchor, 1));
         if (!snapshot_before_first_token) {
             if (!state_before.empty()) {
@@ -671,6 +849,20 @@ void Engine::Impl::process(RequestState& rq) {
             sessions_->take(*rt_);
         }
         t_snap_ms = ms_between(t_prefill_end, Clock::now()) - ms_between(t_prefill_end, t_first);
+        if (turn_prof) {
+            tp_snap = Clock::now();
+            spdlog::info("turnprof n={} reused={} delta={} prep={:.2f}ms queue={:.2f}ms "
+                         "reuse={:.2f}ms prefill={:.2f}ms first={:.2f}ms feed_snap={:.2f}ms "
+                         "ttft_engine={:.2f}ms",
+                         n, reused, n - reused, rq.preparation.seconds * 1e3,
+                         ms_of(rq.submitted, t_begin), ms_of(t_begin, tp_reuse),
+                         ms_of(tp_reuse, tp_prefill), ms_of(tp_prefill, t_first),
+                         ms_of(t_first, tp_snap), ms_of(t_begin, t_first));
+        }
+        if (const char* e = std::getenv("PICKLE_PREFILL_TIMING"); e != nullptr && e[0] == '2') {
+            spdlog::info("prefillhash n={} logits={:016x} anchor={}", n,
+                         runner_->first_logits_hash(), anchor);
+        }
 
         const bool lookup_enabled = options.speculative.backend == SpeculativeBackend::Auto ||
                                     options.speculative.backend == SpeculativeBackend::Lookup;
@@ -844,6 +1036,27 @@ void Engine::Impl::process(RequestState& rq) {
                     spec_trace += static_cast<char>('0' + r.accepted);
                     spec_trace += choice.source == engine::SpecSource::Lookup ? 'L' : ' ';
                 }
+            }
+            // PICKLE_TRACE_STEPS=<n> (diagnostic): the first n rounds of every request, with the
+            // drafts offered, the licensed tokens and the bit pattern of the next round's draft
+            // confidences, so two servers can be compared bit for bit (sup-fast-path).
+            static const int kTraceSteps = [] {
+                const char* v = std::getenv("PICKLE_TRACE_STEPS");
+                return (v != nullptr && *v) ? std::atoi(v) : 0;
+            }();
+            if (kTraceSteps > 0 && result.speculative.rounds < std::uint64_t(kTraceSteps)) {
+                std::string line = fmt::format("steptrace {} k={} acc={} d=", result.speculative.rounds,
+                                               choice.k, r.accepted);
+                for (const auto t : drafts) line += fmt::format("{},", t);
+                line += " l=";
+                for (const auto t : r.tokens()) line += fmt::format("{},", t);
+                line += " c=";
+                for (int i = 0; i < r.mtp_count && i < model::kStepMaxTokens; ++i) {
+                    std::uint32_t bits = 0;
+                    std::memcpy(&bits, &r.mtp_conf[i], sizeof(bits));
+                    line += fmt::format("{:08x},", bits);
+                }
+                spdlog::info("{}", line);
             }
             if (look_n > 0) lookup_.observe(r.tokens());
             ++result.speculative.rounds;

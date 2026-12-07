@@ -4,6 +4,7 @@
 #include <cuda_runtime.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <new>
 #include <stdexcept>
@@ -21,6 +22,19 @@ void log_cuda_error(const char* op, cudaError_t err) noexcept {
         std::fprintf(stderr, "CUDA cleanup failed during %s: %s: %s\n", op, cudaGetErrorName(err),
                      cudaGetErrorString(err));
     }
+}
+
+// PICKLE_FILL_ALLOC=<byte> (diagnostic, default unset = untouched): fill every new device
+// buffer/arena with this byte, so a kernel that reads memory it never wrote sees the same value
+// in every process (sup-fast-path: does a fresh server's first request read uninitialised memory?).
+void maybe_fill(void* ptr, std::size_t bytes) {
+    static const int fill = [] {
+        const char* v = std::getenv("PICKLE_FILL_ALLOC");
+        return (v != nullptr && *v) ? int(std::strtol(v, nullptr, 0)) : -1;
+    }();
+    if (fill < 0 || ptr == nullptr || bytes == 0) { return; }
+    const cudaError_t err = cudaMemset(ptr, fill & 0xff, bytes);
+    if (err == cudaSuccess) { (void)cudaDeviceSynchronize(); }
 }
 
 bool is_power_of_two(std::size_t value) { return value != 0 && (value & (value - 1)) == 0; }
@@ -63,6 +77,7 @@ DeviceBuffer::DeviceBuffer(std::size_t size_bytes) : bytes(size_bytes) {
         throw std::runtime_error(cuda_error_message("cudaMalloc failed", err));
     }
     p = ptr;
+    maybe_fill(p, bytes);
 }
 
 DeviceBuffer::~DeviceBuffer() { free_device(p); }
@@ -153,6 +168,7 @@ DeviceArena::DeviceArena(std::size_t capacity_bytes) {
     base_ = ptr;
     cap_  = capacity_bytes;
     off_  = 0;
+    maybe_fill(base_, cap_);
 }
 
 DeviceArena::DeviceArena(DeviceSpan storage)
