@@ -192,15 +192,21 @@ back to back only (PICKLE_SPEC_K=7 reproduces the old width rule).
 | llama.cpp (internet) | Q4 GGUF | 🔴 ~175–250 | 🔴 ~175–250 | 🔴 ~140–180 | 🔴 ~140–180 | 🔴 ~4–6.4k |
 | Strata (internet) | GGUF | 🔴 ~280–450 | 🔴 ~280–450 | 🔴 ~250–350 | 🔴 ~250–350 | 🔴 ~1.1–2.1k |
 | Basalt | Stock | 🔴 953 | 🔴 792 | 🔴 467 | 🔴 401 | 🔴 17,346 |
-| Basalt | Kitani | 🔴 958 | 🔴 790 | 🔴 436 | 🔴 402 | 🟡 17,447 |
+| Basalt | Kitani | 🔴 958 | 🔴 790 | 🔴 436 | 🔴 402 | 🔴 17,447 |
 | Basalt | OpenUncensored | 🔴 896 | 🔴 738 | 🔴 431 | 🔴 396 | 🔴 16,992 |
 | qwengine | satellitedown | 🟡 1,176 | 🔴 947 | 🔴 478 | 🔴 413 | 🔴 13,083 |
 | qwengine | Stock | 🔴 1,123 | 🟡 992 | 🔴 501 | 🔴 305 | 🔴 12,687 |
 | qwengine | Kitani | 🟡 1,247 | 🟡 1,017 | 🔴 465 | 🔴 239 | 🔴 12,857 |
 | qwengine | OpenUncensored | 🟢 1,278 | 🟢 1,034 | 🔴 407 | 🔴 304 | 🔴 11,873 |
 | PickleEngine start | OpenUncensored | 🟢 **1,287** | 🟢 **1,054** | 🔴 460 | 🔴 406 | 🔴 14,889 |
-| **PickleEngine now (the desktop)** | OpenUncensored | 🟡 1,245 | 🟢 1,028 | 🟢 **590** | 🟢 **534** | 🟢 **19,323** |
+| PickleEngine 2026-12-05 (the desktop) | OpenUncensored | 🟡 1,245 | 🟢 1,028 | 🟢 **590** | 🟢 534 | 🔴 19,323 |
+| **PickleEngine now (the desktop, 2026-12-07, fe3bc69 + LoRA)** | OpenUncensored | 🔴 1,129 | 🟡 997 | 🟡 550 | 🟢 **535** | 🟢 **24,292** |
 
+- Last row, 2026-12-07 ~08:45: median of three `bench/matrix_row.py` runs on build fe3bc69 with the live
+  configuration (PICKLE_LMHEAD_LORA on, PICKLE_KV_PERSIST=1): 1129/997/563/549/24576, 1152/1030/550/535/24292,
+  1048/938/482/508/21911; QA 20/20 and code 5/5 each time. The desktop was in use (another process held 6-22 % of
+  the GPU), so the decode columns read low; one run without the LoRA in the same minutes: 1152/859/525/505/18825.
+  Prefill has a new best, which turns the 2026-12-05 row and Basalt Kitani red in that column.
 - The two "internet" rows are published numbers, not measured here.
 - Basalt and qwengine rows: the desktop, afternoon of 2026-12-05, same prompts and method as `bench/matrix_row.py`.
 - "PickleEngine start" was measured on aidator with `bench/bench.py`, so its SVG and code gen bests are not
