@@ -79,6 +79,16 @@ std::unique_ptr<PinnedHostBuffer> SessionStore::recycle(std::unique_ptr<PinnedHo
     return buffer;
 }
 
+std::vector<std::unique_ptr<PinnedHostBuffer>>
+SessionStore::add_free(std::vector<std::unique_ptr<PinnedHostBuffer>> buffers) {
+    std::vector<std::unique_ptr<PinnedHostBuffer>> rest;
+    for (auto& b : buffers) {
+        if (b) b = recycle(std::move(b));
+        if (b) rest.push_back(std::move(b));
+    }
+    return rest;
+}
+
 std::size_t SessionStore::entry_bytes() const noexcept {
     std::size_t bytes = 0;
     for (const Entry& e : entries_) bytes += e.buffer->size();

@@ -89,6 +89,11 @@ public:
     [[nodiscard]] std::vector<Entry> release();
     [[nodiscard]] std::vector<std::unique_ptr<PinnedHostBuffer>> adopt(std::vector<Entry> entries);
     [[nodiscard]] std::unique_ptr<PinnedHostBuffer> recycle(std::unique_ptr<PinnedHostBuffer> buffer);
+    // Startup: hands the store pinned snapshot buffers allocated ahead of time, so take() does
+    // not pin one per new slot on a request's critical path. Buffers beyond the free slots are
+    // returned.
+    [[nodiscard]] std::vector<std::unique_ptr<PinnedHostBuffer>>
+    add_free(std::vector<std::unique_ptr<PinnedHostBuffer>> buffers);
     [[nodiscard]] const std::vector<Entry>& entries() const noexcept { return entries_; }
     [[nodiscard]] std::size_t entry_bytes() const noexcept;
 

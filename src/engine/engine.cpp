@@ -332,6 +332,48 @@ std::string dir_identity(const std::filesystem::path& dir) {
     return std::to_string(fnv1a(all));
 }
 
+bool pin_prealloc_enabled() {
+    const char* v = std::getenv("PICKLE_PIN_PREALLOC");
+    return v == nullptr || v[0] != '0';
+}
+
+// Pinned buffers allocated on a helper thread at start-up (see start_runtime).
+struct PinnedPrealloc {
+    struct Plan {
+        std::size_t snap_bytes = 0;
+        std::size_t store      = 0;  // SessionStore snapshot buffers
+        std::size_t spare      = 0;  // ConversationCache spare snapshot buffers
+        std::size_t chunks     = 0;  // ConversationCache KV chunks (kChunkBytes)
+    };
+    std::vector<std::unique_ptr<PinnedHostBuffer>> store, spare, chunks;
+    std::size_t bytes = 0;
+    double ms         = 0.0;
+    std::string error;
+
+    static PinnedPrealloc run(const Plan& plan, int device) {
+        PinnedPrealloc out;
+        const auto t0 = std::chrono::steady_clock::now();
+        try {
+            if (cudaSetDevice(device) != cudaSuccess) throw std::runtime_error("cudaSetDevice failed");
+            const auto fill = [&](std::vector<std::unique_ptr<PinnedHostBuffer>>& v, std::size_t n,
+                                  std::size_t bytes) {
+                for (std::size_t i = 0; i < n && bytes > 0; ++i) {
+                    v.push_back(std::make_unique<PinnedHostBuffer>(bytes));
+                    out.bytes += bytes;
+                }
+            };
+            fill(out.store, plan.store, plan.snap_bytes);
+            fill(out.chunks, plan.chunks, engine::ConversationCache::kChunkBytes);
+            fill(out.spare, plan.spare, plan.snap_bytes);
+        } catch (const std::exception& error) {
+            out.error = error.what();  // keep what was pinned; the rest is pinned lazily
+        }
+        out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
+                     .count();
+        return out;
+    }
+};
+
 const char* kv_persist_env() {
     const char* v = std::getenv("PICKLE_KV_PERSIST");
     return v != nullptr && v[0] != '\0' && v[0] != '0' ? v : nullptr;
@@ -413,6 +455,39 @@ void Engine::Impl::start_runtime() {
     ro.read_threads = options.read_threads;
 
     rt_     = std::make_unique<model::ModelRuntime>(ro);
+    // Pinned pools allocated ahead of time on a helper thread while the graphs warm up: the
+    // SessionStore's snapshot buffers (one per slot) and the conversation cache's KV chunks and
+    // spare snapshot buffers for a conversation of the full context. Without it they are pinned
+    // lazily on the engine thread (~17 ms per snapshot buffer), which costs the first ~10 turns
+    // of every conversation 10-40 ms each.
+    std::future<PinnedPrealloc> prealloc;
+    if (pin_prealloc_enabled()) {
+        PinnedPrealloc::Plan plan;
+        plan.snap_bytes = rt_->snapshot_bytes();
+        plan.store      = options.snapshots;
+        if (options.conversation_cache_gib > 0.0) {
+            const auto budget = static_cast<std::size_t>(options.conversation_cache_gib *
+                                                         double(1ull << 30));
+            plan.spare        = options.snapshots;
+            const std::size_t chunk = engine::ConversationCache::kChunkBytes;
+            std::size_t chunks =
+                rt_->state().ram_mirror_device() != nullptr
+                    ? 0
+                    : (rt_->kv_prefix_bytes(ro.max_context) + chunk - 1) / chunk;
+            const std::size_t spare_bytes = plan.spare * plan.snap_bytes;
+            if (spare_bytes > budget) {
+                plan.spare = 0;
+                chunks     = std::min(chunks, budget / chunk);
+            } else {
+                chunks = std::min(chunks, (budget - spare_bytes) / chunk);
+            }
+            plan.chunks = chunks;
+        }
+        const int device = options.device;
+        prealloc = std::async(std::launch::async, [plan, device] {
+            return PinnedPrealloc::run(plan, device);
+        });
+    }
     runner_ = std::make_unique<model::StepRunner>(*rt_, options.use_cuda_graph, mtp,
                                                   /*logit_diagnostics=*/false, dflash);
     runner_->warmup_graphs();
@@ -434,6 +509,24 @@ void Engine::Impl::start_runtime() {
     if (options.conversation_cache_gib > 0.0) {
         conversations_ = std::make_unique<engine::ConversationCache>(
             static_cast<std::size_t>(options.conversation_cache_gib * double(1ull << 30)));
+    }
+    if (prealloc.valid()) {
+        const auto t_wait = Clock::now();
+        PinnedPrealloc pinned = prealloc.get();
+        const double wait_ms =
+            std::chrono::duration<double, std::milli>(Clock::now() - t_wait).count();
+        const std::size_t store_n = pinned.store.size();
+        const std::size_t spare_n = pinned.spare.size();
+        const std::size_t chunk_n = pinned.chunks.size();
+        for (auto& b : sessions_->add_free(std::move(pinned.store))) pinned.spare.push_back(std::move(b));
+        if (conversations_) {
+            conversations_->add_pool(std::move(pinned.chunks), std::move(pinned.spare));
+        }
+        spdlog::info("pinned prealloc: {} snapshot + {} spare buffers of {:.1f} MiB, {} KV chunks, "
+                     "{:.2f} GiB in {:.0f} ms (start waited {:.0f} ms){}{}",
+                     store_n, spare_n, double(rt_->snapshot_bytes()) / double(1 << 20), chunk_n,
+                     double(pinned.bytes) / double(1ull << 30), pinned.ms, wait_ms,
+                     pinned.error.empty() ? "" : "; stopped early: ", pinned.error);
     }
     if (kv_persist_env() == nullptr) {
         // Switch off: a conversation left from an earlier run must not linger on disk.

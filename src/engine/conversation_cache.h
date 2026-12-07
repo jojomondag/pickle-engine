@@ -68,6 +68,13 @@ public:
     void reserve(const model::ModelRuntime& rt, const SessionStore& store,
                  const std::function<bool()>& waiting = {});
 
+    // Startup: hands the cache pinned KV chunks (kChunkBytes each) and snapshot buffers
+    // allocated ahead of time (see Engine start-up, PICKLE_PIN_PREALLOC), so neither reserve()
+    // nor park() nor load_file() pins memory on the engine thread for a conversation up to the
+    // size they were sized for. Whatever exceeds the budget is freed.
+    void add_pool(std::vector<std::unique_ptr<PinnedHostBuffer>> chunks,
+                  std::vector<std::unique_ptr<PinnedHostBuffer>> spares);
+
     // Restart persistence (engine/kv_persist.h). save_file (shutdown): parks the current sequence
     // and writes the most recently used parked conversation to `path`. load_file (startup): reads
     // a file whose identity and sizes match into a parked conversation, so the first prompt that
@@ -82,6 +89,8 @@ public:
     // Pinned bytes held: KV chunks and snapshot buffers, parked and pooled (<= budget).
     [[nodiscard]] std::size_t held_bytes() const noexcept;
     [[nodiscard]] std::size_t parked() const noexcept { return parked_.size(); }
+    [[nodiscard]] std::size_t pooled_chunks() const noexcept { return pool_.size(); }
+    [[nodiscard]] std::size_t spare_buffers() const noexcept { return spare_.size(); }
 
 private:
     struct Parked {
@@ -106,6 +115,8 @@ private:
                                       std::vector<std::int32_t>& seq, std::size_t prompt_len,
                                       std::uint64_t protect);
     bool evict_lru(SessionStore& store, std::uint64_t protect);
+    std::unique_ptr<PinnedHostBuffer> take_chunk();
+    std::unique_ptr<PinnedHostBuffer> take_spare(std::size_t bytes);
     void release_chunks(std::vector<std::unique_ptr<PinnedHostBuffer>>& chunks);
     void give_back(SessionStore& store, std::unique_ptr<PinnedHostBuffer> buffer);
     void trim_pool();
