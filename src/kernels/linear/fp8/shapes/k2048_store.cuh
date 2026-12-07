@@ -57,6 +57,13 @@ void launch_a16(const Fp8Call& call) {
     if constexpr (N <= 2048) {
         launch_fp8_a16_narrow<Fp8Geometry<N, 2048>, kKind, launch_a16_tile<N, MmaTile8>>(call);
     } else {
+        // Split-K (PICKLE_SPLITK_MAX, shape bit 4) for the wide stores below 64 tokens.
+        if constexpr (N >= 8192) {
+            if (call.tokens <= 64 && splitk_enabled(call.tokens, 4) &&
+                launch_fp8_a16_gemm_splitk<Fp8Geometry<N, 2048>, kKind, Fp8A16GemmTile64, 2>(call)) {
+                return;
+            }
+        }
         launch_fp8_a16_any<Fp8Geometry<N, 2048>, kKind, launch_a16_tile<N, MmaTile8>>(call);
     }
 }

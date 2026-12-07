@@ -1,0 +1,11 @@
+delta-sweep pos 100020 reps 7
+delta T=8 prefill+first median 7.12 ms (min 7.01)  windows x1 median 5.26 ms (min 4.61)
+delta T=16 prefill+first median 9.52 ms (min 9.30)  windows x2 median 9.51 ms (min 9.14)
+delta T=24 prefill+first median 18.30 ms (min 17.79)  windows x3 median 14.22 ms (min 13.78)
+delta T=32 prefill+first median 18.84 ms (min 18.41)  windows x4 median 18.96 ms (min 18.37)
+delta T=40 prefill+first median 19.51 ms (min 19.04)  windows x5 median 23.69 ms (min 23.55)
+delta T=48 prefill+first median 19.88 ms (min 19.69)  windows x6 median 28.48 ms (min 27.97)
+delta T=64 prefill+first median 21.10 ms (min 20.89)  windows x8 median 37.96 ms (min 37.34)
+delta T=128 prefill+first median 26.05 ms (min 25.86)  windows x16 median 75.82 ms (min 75.48)
+delta T=256 prefill+first median 34.71 ms (min 34.07)  windows x32 median 150.89 ms (min 150.68)
+delta T=400 prefill+first median 51.25 ms (min 51.16)  windows x50 median 235.96 ms (min 234.88)

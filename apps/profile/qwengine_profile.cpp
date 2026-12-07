@@ -13,11 +13,16 @@
 #include "kernels/qsa/qsa.h"
 #include "model/runtime.h"
 #include "model/step_graph.h"
+#include "text/tokenizer.h"
+
+#include <fstream>
+#include <sstream>
 
 #include <cuda_runtime.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -490,6 +495,8 @@ int main(int argc, char** argv) {
         int dump_tokens = 0;
         bool draft_graph = false;
         bool rounds_only = false;
+        std::vector<int32_t> delta_sweep;  // --delta-sweep 8,16,...: small-delta TTFT at depth
+        std::string text_file, logit_dump;  // --text F --logit-dump OUT: exactness dump of deltas
         for (int i = 1; i < argc; ++i) {
             std::string_view a = argv[i];
             if (a == "--model-dir" && i + 1 < argc) opt.model_dir = argv[++i];
@@ -505,6 +512,16 @@ int main(int argc, char** argv) {
             else if (a == "--no-mtp") opt.mtp = false;
             else if (a == "--draft-graph") draft_graph = true;
             else if (a == "--rounds-only") rounds_only = true;
+            else if (a == "--text" && i + 1 < argc) text_file = argv[++i];
+            else if (a == "--logit-dump" && i + 1 < argc) logit_dump = argv[++i];
+            else if (a == "--delta-sweep" && i + 1 < argc) {
+                std::string_view list = argv[++i];
+                while (!list.empty()) {
+                    const std::size_t comma = list.find(',');
+                    delta_sweep.push_back(std::stoi(std::string(list.substr(0, comma))));
+                    list = comma == std::string_view::npos ? "" : list.substr(comma + 1);
+                }
+            }
             else if (a == "--widths" && i + 1 < argc) ++i;  // width list; parsed by the breakdown loop below
             else throw std::invalid_argument("unknown arg: " + std::string(a));
         }
@@ -512,12 +529,119 @@ int main(int argc, char** argv) {
         ModelRuntime rt(opt);
         StepRunner runner(rt, /*use_graphs=*/true, rt.options().mtp, false, rt.has_dflash());
 
+        if (!logit_dump.empty()) {
+            // Exactness dump: real text tokens (--text), `ctx_pos` of them as the cached context
+            // (prefilled in prefill_chunk slices), then one delta chunk per --delta-sweep size
+            // with every row's FP32 logits written to --logit-dump, then the state bytes hash and
+            // 64 greedy tokens (first_token + T=1 steps). Two runs (switch off/on) compare with
+            // bench/logit_compare.py.
+            auto read = [](const std::filesystem::path& f) {
+                std::ifstream in(f, std::ios::binary);
+                std::stringstream ss;
+                ss << in.rdbuf();
+                return ss.str();
+            };
+            const std::filesystem::path tdir = std::filesystem::path(opt.model_dir) / "tokenizer-compat";
+            const std::string tj = read(tdir / "tokenizer.json"), tc = read(tdir / "tokenizer_config.json");
+            std::string gc = read(tdir / "generation_config.json");
+            if (gc.empty()) gc = read(std::filesystem::path(opt.model_dir) / "generation_config.json");
+            const text::Tokenizer tok(text::TokenizerResources{tj, tc, gc});
+            const std::vector<int> ids = tok.encode(read(text_file));
+            int64_t need = ctx_pos;
+            for (int32_t T : delta_sweep) need += T;
+            if (int64_t(ids.size()) < need + 1) throw std::invalid_argument("--text too short");
+            rt.reset_sequence();
+            rt.prefill(std::span<const int32_t>(ids.data(), std::size_t(ctx_pos)));
+            std::ofstream out(logit_dump, std::ios::binary);
+            std::vector<float> row(std::size_t(dims::kVocab));
+            std::size_t off = std::size_t(ctx_pos);
+            int64_t rows_written = 0;
+            PrefillHooks hooks;
+            hooks.on_logits = [&](int32_t, int32_t rows, const float* logits) {
+                for (int32_t r = 0; r < rows; ++r) {
+                    CUDA_CHECK(cudaMemcpy(row.data(), logits + std::size_t(r) * dims::kVocab,
+                                          row.size() * 4, cudaMemcpyDeviceToHost));
+                    out.write(reinterpret_cast<const char*>(row.data()), std::streamsize(row.size() * 4));
+                    ++rows_written;
+                }
+            };
+            for (int32_t T : delta_sweep) {
+                rt.prefill(std::span<const int32_t>(ids.data() + off, std::size_t(T)), &hooks);
+                off += std::size_t(T);
+            }
+            std::vector<unsigned char> snap(rt.snapshot_bytes());
+            rt.snapshot_to(snap.data());
+            uint64_t h = 1469598103934665603ULL;
+            for (unsigned char c : snap) { h ^= c; h *= 1099511628211ULL; }
+            auto f = runner.first_token(rt.position());
+            int32_t a = f.licensed[0];
+            std::cout << "logit-dump rows " << rows_written << " state_hash " << std::hex << h
+                      << std::dec << " state_bytes " << snap.size() << "\ngreedy " << a;
+            for (int i = 1; i < 64; ++i) {
+                auto r = runner.step(a, {}, false);
+                a = r.licensed[r.count - 1];
+                std::cout << ' ' << a;
+            }
+            std::cout << '\n';
+            std::ofstream(logit_dump + ".state", std::ios::binary)
+                .write(reinterpret_cast<const char*>(snap.data()), std::streamsize(snap.size()));
+            return 0;
+        }
+
         // Prefill `ctx_pos` tokens
         std::vector<int32_t> prompt(std::size_t(ctx_pos), 100);
         rt.reset_sequence();
         rt.prefill(prompt);
         if (draft_graph) {
             profile_draft_graph(rt, std::max(iters, 200));
+            return 0;
+        }
+        if (!delta_sweep.empty()) {
+            // Small-delta TTFT at depth: (a) exact eager prefill of T fresh tokens + first_token,
+            // (b) ceil(T/8) verify-width steps over the same count of tokens (timing only: the
+            // step accepts what greedy accepts; its cost does not depend on acceptance).
+            auto first = runner.first_token(ctx_pos);
+            (void)first;
+            for (int i = 0; i < 20; ++i) runner.step(100 + i, {}, false);  // graphs + clocks
+            const int reps = std::max(iters, 3);
+            uint32_t salt = 1;
+            auto toks = [&](int32_t T) {
+                std::vector<int32_t> v(static_cast<std::size_t>(T));
+                for (int32_t i = 0; i < T; ++i)
+                    v[std::size_t(i)] = 1000 + int32_t((uint32_t(i) * 7919u + salt * 104729u) % 90000u);
+                ++salt;
+                return v;
+            };
+            using C = std::chrono::steady_clock;
+            std::cout << "delta-sweep pos " << rt.position() << " reps " << reps << "\n";
+            for (int32_t T : delta_sweep) {
+                std::vector<double> pre, win;
+                for (int r = 0; r < reps; ++r) {
+                    auto v  = toks(T);
+                    CUDA_CHECK(cudaStreamSynchronize(rt.stream()));
+                    auto t0 = C::now();
+                    rt.prefill(v);
+                    auto f  = runner.first_token(rt.position());
+                    auto t1 = C::now();
+                    pre.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+                    (void)f;
+                    auto w  = toks(T);
+                    t0      = C::now();
+                    for (int32_t o = 0; o < T; o += 8) {
+                        const int32_t n = std::min<int32_t>(8, T - o);
+                        std::vector<int32_t> d(w.begin() + o + 1, w.begin() + o + n);
+                        runner.step(w[std::size_t(o)], d, false);
+                    }
+                    t1 = C::now();
+                    win.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+                }
+                std::sort(pre.begin(), pre.end());
+                std::sort(win.begin(), win.end());
+                std::cout << std::fixed << std::setprecision(2) << "delta T=" << T
+                          << " prefill+first median " << pre[pre.size() / 2] << " ms (min "
+                          << pre.front() << ")  windows x" << (T + 7) / 8 << " median "
+                          << win[win.size() / 2] << " ms (min " << win.front() << ")\n";
+            }
             return 0;
         }
 
@@ -573,13 +697,27 @@ int main(int argc, char** argv) {
             const char* tag = rt.has_dflash() ? "DFlash2" : "MTP";
             auto measure_width = [&](int drafts) {
                 std::vector<int32_t> d(std::size_t(drafts), 100);
+                // PICKLE_PROF_TOKENS=varied: distinct ordinary token ids per draft row and step
+                // (all-100 rows route every row to the same 8 experts and understate a real
+                // verify step's expert reads).
+                static const bool varied = [] {
+                    const char* tv = std::getenv("PICKLE_PROF_TOKENS");
+                    return tv && std::string_view(tv) == "varied";
+                }();
+                auto vary = [&](int step) {
+                    if (!varied) return;
+                    for (int j = 0; j < drafts; ++j)
+                        d[std::size_t(j)] = 1000 + (j * 7919 + step * 104729 + rt.position() * 31) % 90000;
+                };
                 for (int i = 0; i < 8; ++i) {
+                    vary(i);
                     auto r = runner.step(anchor, d, false);
                     anchor = r.licensed[r.count - 1];
                 }
                 double sum = 0.0;
                 const int n = rounds_only ? 400 : 40;
                 for (int i = 0; i < n; ++i) {
+                    vary(100 + i);
                     auto r = runner.step(anchor, d, false);
                     sum += r.seconds;
                     anchor = r.licensed[r.count - 1];

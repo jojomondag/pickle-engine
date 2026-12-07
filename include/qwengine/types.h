@@ -542,6 +542,9 @@ struct RuntimeStats {
     // PLE n-gram table lookups served from host RAM/mmap.
     std::uint64_t ple_lookups       = 0;
     std::uint64_t snapshot_restores = 0;
+    // Incremental prompt preparation: prompts served from a cached prefix, and the cache's bytes.
+    std::uint64_t prep_cache_hits   = 0;
+    std::uint64_t prep_cache_bytes  = 0;
     std::uint32_t waiting_requests  = 0;
     bool active_request             = false;
 };
