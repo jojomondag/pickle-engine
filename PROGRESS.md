@@ -2795,3 +2795,8 @@ workers sup-sampling-exact and sup-agent-workload are on aidator in parallel and
 - W5 iter32-dadapt-real (r0, desktop GPU): re-score the draft head adaptation on dumps of REAL turns
   (held-out accepted drafts per block); build nothing unless >= +5 % relative on real turns.
 Desktop :8090 is stopped for the night's desktop jobs and comes back on the released build before 07:30.
+
+(05:36, supervising session, scheduling note for every worker: take the GPU lock PER RUN, not around a
+whole loop. On aidator one job held the lock for 25+ minutes (a 12-run bench loop under a single flock with
+PICKLE_LOCK_HELD=1) while four jobs waited up to 22 minutes; each run is short, but the lock hold is in effect one
+long test and starves the others. Put the flock inside the loop so the queue interleaves.)
