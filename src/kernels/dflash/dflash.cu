@@ -414,7 +414,9 @@ __global__ void dflash_qk_norm_rope_kernel(const __nv_bfloat16* qkv,
 
 constexpr int kAttnTileKeys = 16;
 
-template <bool kTileIlp>
+// kTile: keys staged in shared memory per pass (16, or 72 = a whole split of the 2048 window in one
+// pass: one load round trip instead of five). The per-key arithmetic and order are the same.
+template <bool kTileIlp, int kTile>
 __launch_bounds__(256) __global__
     void dflash_swa_split_kernel(const __nv_bfloat16* q,
                                  const __nv_bfloat16* k_block,
@@ -505,34 +507,50 @@ __launch_bounds__(256) __global__
     float o10 = 0.0f, o11 = 0.0f, o12 = 0.0f, o13 = 0.0f;
     float m1 = -INFINITY, l1 = 0.0f;
 
-    __shared__ __nv_bfloat16 s_k[kAttnTileKeys][kDflashHeadDim];
-    __shared__ __nv_bfloat16 s_v[kAttnTileKeys][kDflashHeadDim];
+    static_assert(!kTileIlp || kTile == kAttnTileKeys);
+    __shared__ __align__(16) __nv_bfloat16 s_k[kTile][kDflashHeadDim];
+    __shared__ __align__(16) __nv_bfloat16 s_v[kTile][kDflashHeadDim];
 
-    // 256 threads cooperatively load 16 keys x 128 BF16 (1 thread = 8 BF16 = uint4 for K & V).
-    const int load_tk  = static_cast<int>(threadIdx.x) >> 4;  // 0..15
-    const int load_dim = (static_cast<int>(threadIdx.x) & 15) * 8;
-
-    for (std::int32_t p0 = k_begin; p0 < k_end; p0 += kAttnTileKeys) {
-        const int count = min(kAttnTileKeys, k_end - p0);
-        if (load_tk < count) {
-            const std::int32_t p = p0 + load_tk;
-            const __nv_bfloat16* kp;
-            const __nv_bfloat16* vp;
-            if (p < frontier) {
-                const std::int32_t slot = p & ring_mask;
-                kp = k_ring + static_cast<std::int64_t>(slot) * kDflashKvDim +
-                     kv_h * kDflashHeadDim + load_dim;
-                vp = v_ring + static_cast<std::int64_t>(slot) * kDflashKvDim +
-                     kv_h * kDflashHeadDim + load_dim;
-            } else {
-                const std::int32_t b = p - frontier;
-                kp = k_block + static_cast<std::int64_t>(b) * kDflashKvDim +
-                     kv_h * kDflashHeadDim + load_dim;
-                vp = v_block + static_cast<std::int64_t>(b) * kDflashKvDim +
-                     kv_h * kDflashHeadDim + load_dim;
+    // 256 threads cooperatively load kTile keys x 128 BF16 (1 thread = 8 BF16 = uint4 for K & V).
+    for (std::int32_t p0 = k_begin; p0 < k_end; p0 += kTile) {
+        const int count = min(kTile, k_end - p0);
+        // every K/V load of the pass is issued before the first shared-memory store
+        constexpr int kLoadIters = (kTile * 16 + 255) / 256;
+        uint4 kreg[kLoadIters], vreg[kLoadIters];
+#pragma unroll
+        for (int it = 0; it < kLoadIters; ++it) {
+            const int li       = static_cast<int>(threadIdx.x) + it * 256;
+            const int load_tk  = li >> 4;
+            const int load_dim = (li & 15) * 8;
+            if (load_tk < count) {
+                const std::int32_t p = p0 + load_tk;
+                const __nv_bfloat16* kp;
+                const __nv_bfloat16* vp;
+                if (p < frontier) {
+                    const std::int32_t slot = p & ring_mask;
+                    kp = k_ring + static_cast<std::int64_t>(slot) * kDflashKvDim +
+                         kv_h * kDflashHeadDim + load_dim;
+                    vp = v_ring + static_cast<std::int64_t>(slot) * kDflashKvDim +
+                         kv_h * kDflashHeadDim + load_dim;
+                } else {
+                    const std::int32_t b = p - frontier;
+                    kp = k_block + static_cast<std::int64_t>(b) * kDflashKvDim +
+                         kv_h * kDflashHeadDim + load_dim;
+                    vp = v_block + static_cast<std::int64_t>(b) * kDflashKvDim +
+                         kv_h * kDflashHeadDim + load_dim;
+                }
+                kreg[it] = *reinterpret_cast<const uint4*>(kp);
+                vreg[it] = *reinterpret_cast<const uint4*>(vp);
             }
-            *reinterpret_cast<uint4*>(&s_k[load_tk][load_dim]) = *reinterpret_cast<const uint4*>(kp);
-            *reinterpret_cast<uint4*>(&s_v[load_tk][load_dim]) = *reinterpret_cast<const uint4*>(vp);
+        }
+#pragma unroll
+        for (int it = 0; it < kLoadIters; ++it) {
+            const int li      = static_cast<int>(threadIdx.x) + it * 256;
+            const int load_tk = li >> 4;
+            if (load_tk < count) {
+                *reinterpret_cast<uint4*>(&s_k[load_tk][(li & 15) * 8]) = kreg[it];
+                *reinterpret_cast<uint4*>(&s_v[load_tk][(li & 15) * 8]) = vreg[it];
+            }
         }
         __syncthreads();
 
@@ -1403,16 +1421,24 @@ void dflash_swa_attention(const __nv_bfloat16* q, const __nv_bfloat16* k_block,
         const char* v = std::getenv("PICKLE_DFLASH_ATTN2");
         return v && v[0] == '1';
     }();
+    // PICKLE_DFLASH_SWA_STAGE=1: stage up to 72 keys per pass (the whole split at window 2048).
+    static const bool stage = [] {
+        const char* v = std::getenv("PICKLE_DFLASH_SWA_STAGE");
+        return v && v[0] == '1';
+    }();
     if (attn2 && B <= kDflashBlockSize) {
         dflash_swa_split2_kernel<<<dim3(kDflashAttnSplits, kDflashKvHeads, 4), 256, 0, stream>>>(
             q, k_block, v_block, k_ring, v_ring, frontier_dev, B, sliding_window, ring_cap - 1,
             is_causal, split_ws);
         CUDA_CHECK(cudaGetLastError());
-    } else
-    CUDA_CHECK(df_launch(tile_ilp ? dflash_swa_split_kernel<true> : dflash_swa_split_kernel<false>,
+    } else {
+    CUDA_CHECK(df_launch(stage      ? dflash_swa_split_kernel<false, 72>
+                         : tile_ilp ? dflash_swa_split_kernel<true, kAttnTileKeys>
+                                    : dflash_swa_split_kernel<false, kAttnTileKeys>,
                          dim3(kDflashAttnSplits, kDflashKvHeads, 4), dim3(256), 0, stream, q,
                          k_block, v_block, k_ring, v_ring, frontier_dev, B, sliding_window,
                          ring_cap - 1, is_causal, split_ws));
+    }
     CUDA_CHECK(df_launch(dflash_swa_merge_kernel, dim3(kDflashQHeads, unsigned(B)), dim3(32), 0,
                           stream, split_ws, attn_out));
 }
