@@ -79,6 +79,7 @@ for s0 in range(0, N, CH):
 print("mean per-slot alpha: dump16 %.4f | " % alpha["dump"].mean() + " | ".join(f"k{k} {alpha[k].mean():.4f} (ceiling {alpha_star[k].mean():.4f})" for k in KW))
 
 yr = d["yrank"]; cls = d["cls"]; slot = d["slot"]
+print("per-position alpha k16: " + " ".join(f"{i + 1}:{alpha[16][slot == i].mean():.4f}" for i in range(7)))
 R = {}
 
 
@@ -165,7 +166,7 @@ def boot(new, old):
 base = n.sum() / len(n)
 print(f"rounds {len(n)}, DFlash rounds without a block {miss}; measured {base:.3f} tok/round; "
       f"tf accepted/DFlash round: dump16 {G['dump'][np.isin(Q['q_src'], ['M', 'N'])].mean():.3f} recomputed16 {G[16][np.isin(Q['q_src'], ['M', 'N'])].mean():.3f}")
-R["tokens_per_round"] = {"measured": base, "rounds": int(len(n))}
+R["tokens_per_round"] = {"measured": base, "rounds": int(len(n)), "n_sum": float(n.sum()), "G16_sum": float(G[16].sum()), "GS16_sum": float(GS[16].sum())}
 for kk in KW[1:]:
     v, ci = boot(n + G[kk] - G[16], n)
     vs, cis = boot(n + GS[kk] - GS[16], n)
