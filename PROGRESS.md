@@ -3006,3 +3006,20 @@ and 0.679 under main (TV 0.04, p 1e-7).
 - An exact screened sampler: a tail bound, or rejection against the full lm_head.
 - Raw arm data is in Work/pickle-engine-sup3/results/se on aidator (synthetic prompts only). Numbers are in
   results/sampling-exact/summary.txt.
+
+(06:34, supervising session, verdict on sup-sampling-exact @ 9019e90: CONFIRMED, main's SAMPLED output is not
+exactly the model's distribution, for two reasons. This is the path the user's real turns take. (1) Width selection
+bias: the confidence of a drawn draft token is its own q (dflash.cu:1245), the controller turns it into the verify
+width (speculation.cpp:203-211, engine.cpp:958-959), then the coupled accept runs; a slot's verify probability goes
+from 0.22-0.42 to 0.86-0.98 with the drawn token's confidence. Main vs fixed K=7: Fisher p = 6e-16, about 0.04
+total variation (test resolves 0.015-0.04; A/A clean on both cards). Fix PICKLE_SAMPLED_CONF=1|2 (default off)
+removes it (p = 0.97 / 0.27 against K=7) at a cost of ~5.4-6 % decode (821 -> 776 tok/s; replay 3.748 / 3.737
+tokens per round against 3.943 / 4.069). (2) Larger: the screened lm_head used when sampling (default on) shifts
+the distribution by up to 0.12 total variation; with it off, K=7 matches plain decoding (p = 0.30). Together with
+the greedy finding (0.73 % argmax misses) the screened head is the main exactness debt. NOT merged as default:
+exact sampling against ~6 % speed (and the screen's own cost, not yet measured for sampling) is the USER's
+decision; raised in the morning summary. FOR THE LOOP meanwhile: (a) measure the speed cost of the full head under
+sampling and of a bound-based rescore like PICKLE_GREEDY_EXACT for the sampled path; (b) look for a width signal
+that is independent of the drawn tokens (draft entropy / max-prob before drawing, history) to get exactness
+without the 6 %; (c) add a token-frequency check (bench/sampling_exact.py) to the gate; (d) until decided, do not
+describe sampled output as exact anywhere.)
