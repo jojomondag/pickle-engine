@@ -1285,12 +1285,13 @@ void dflash_context_kv_write(const __nv_bfloat16* kv_raw, const __nv_bfloat16* k
     CUDA_CHECK(cudaGetLastError());
 }
 
-// The draft-forward kernels launch through df_launch: PDL like pdl_launch, unless PICKLE_PDL=0 or
-// PICKLE_DFLASH_PDL=0 (draft-only A/B switch; device-side trigger/wait are no-ops then).
+// The draft-forward kernels launch through df_launch: ordinary launches unless PICKLE_DFLASH_PDL=1
+// (then PDL like pdl_launch, and PICKLE_PDL=0 still wins). OFF by default: draft PDL measured
+// slower on the 5090 desktop (draft forward 449 vs 391 us graphed, T=4 round +50 us).
 inline bool dflash_pdl_on() {
     static const bool on = [] {
         const char* v = std::getenv("PICKLE_DFLASH_PDL");
-        return !(v && v[0] == '0');
+        return v && v[0] == '1';
     }();
     return on && pdl_allowed();
 }
