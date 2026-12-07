@@ -81,6 +81,9 @@ struct PrefillHooks {
     std::function<void(int32_t pos0, int32_t rows, const float* logits)> on_logits;
     // Called after every completed chunk with the new position (e.g. to take session snapshots).
     std::function<void(int32_t position)> after_chunk;
+    // With after_chunk set, chunks are cut at multiples of this many positions so the callback
+    // sees every such boundary (the engine's snapshot interval).
+    int32_t chunk_boundary = 4096;
 };
 
 class ModelRuntime {
