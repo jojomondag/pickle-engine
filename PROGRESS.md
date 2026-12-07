@@ -2035,3 +2035,61 @@ W3 coupled sampling (uncommitted step_graph + sim tools), W4 tier-hot (1 commit 
 (merged) -> W5 now takes queue item 7 (forced-token tool-call drafts, offline oracle first) and finishes the
 desktop A/A. Supervisor workers sup2..sup5 still hold aidator's queue; desktop server is down for the night.
 Merged now (tooling/docs only): sup-noise-floor follow-up, sup-real-agent-bench, iter29-research.
+
+### Supervisor worker: KV persistence follow-up (branch sup-kv-persist @ see git log; main merged incl. 9d51f05)
+
+**Verdict: exact — YES.** Measured on aidator (bench/kv_exact_test.py, all servers PICKLE_DET_WARMUP=1, cherry-picked 2b5dec1):
+- (a) State: the save and load checksums are equal (98,043 tokens, 57c91bbec6937ad2). PICKLE_KV_PERSIST_VERIFY=1 sends the loaded KV (1,074,606,080 bytes) and the 6 snapshots to the GPU and back: KV identical, snapshots identical 6/6.
+- (b) Spec off: the FP32 first-token logits (PICKLE_LOGIT_DUMP) are bit-identical. This compares the saving server's repeat of turn 2 with the restored server's turn 2. The text is identical, and the same 97,997 tokens are reused.
+- (c) Spec auto, 6 questions × 128 greedy tokens on a 98K document:
+
+  | Pair | Answers that differ |
+  |---|---|
+  | Cold C1 vs cold C2 | 0/6 |
+  | Warm W vs cold C1 / C2 | 4/6 (first divergence at characters 60, 343, 0, 0) |
+  | Restored R vs warm W | 0/6 |
+  | Restored R vs cold C1 | 4/6, same divergence pattern as W vs cold |
+
+  Restored never differs more than cold does. The warm/cold difference comes from chunked prefill: it gives different restore points and therefore different numerics. Persistence is not the cause. The spec-on text difference reported at f5bc089 was process-start noise (no deterministic warmup).
+
+**Privacy.**
+- The file is created 0600 via mkostemp in a directory created 0700 (measured: 0o600 / 0o700).
+- Saving refuses a directory that is not owned by the user or is open to group/others.
+- Reading refuses a non-private file or a symlink (O_NOFOLLOW).
+- There is no /tmp fallback: if HOME is unset, persistence is disabled.
+- The file is deleted when it is rejected, and at a start with the switch off (measured).
+- Temp files left by a killed save are deleted at the next start.
+
+**RAM tier.** With PICKLE_RAM_KV=1 a load is rejected ("RAM KV tier is on", file removed), and a save writes nothing ("nothing saved").
+
+**Robustness (measured).**
+- Rejected with "identity differs": --ctx 131072; --kv k8v4; a model dir with one byte added to config.json.
+- SIGKILL with 336 MB of the temp file written: the old file stays valid and loads (97,998 tokens). The temp file is removed at the next start.
+- Disk full (RLIMIT_FSIZE 200 MiB): the save fails after 254 ms, the server stops in 0.76 s, the old file is byte-identical, and no temp file is left.
+- An idle restart (load, warmup, stop) keeps the file ("not used; kept as is").
+
+**Cost (measured).**
+- Start with the switch on and no file: 3.08 / 2.99 s, against 2.98 / 2.95 s with it off. The identity check takes 62 ms.
+- Stop with a 153.8K conversation: 1.32 s on (840 ms save, 1.93 GiB) against 0.41 s off.
+
+**Codex review, 11 points:**
+1. Warmup replacing the conversation — fixed. Conversations under 4096 tokens are never parked or saved. If no conversation of 4096+ tokens exists, the file is kept. A loaded conversation that was never used is not rewritten. Verified with an idle restart. A newer real conversation of 4096+ tokens does replace the file; that is by design, since the file holds the latest conversation.
+2. Umask and /tmp — fixed. Permissions are set explicitly, the private-directory check is enforced, and there is no fallback (see Privacy).
+3. Predictable .tmp — fixed. mkostemp (O_EXCL, 0600) makes a unique name in the private directory.
+4. RAM-mirror tail — not reachable from persistence: save and load both refuse when the tier is on. The in-RAM park path with the tier is unchanged and belongs to the tier owner.
+5. Unchecked arithmetic — fixed. Header counts are bounded by the header size, and payload sizes use checked adds that must equal the file size before any allocation. A unit test patches kv_bytes to near UINT64_MAX: it is rejected before allocation.
+6. TOCTOU — fixed. One O_NOFOLLOW descriptor is used for fstat, validation and the read.
+7. Identity — fixed:
+   - it is computed once at load and reused at save;
+   - shards are identified by size, mtime and a hash of their first and last MiB;
+   - all *.json and *.jinja files are hashed, including the tokenizer*/ subdirectories (tokenizer-compat);
+   - max_context is now part of the identity.
+8. Snapshot beyond the stored KV — fixed. Such a file is rejected at load (unit test).
+9. Stale stop() pointer — fixed. SIGINT and SIGTERM are blocked in all threads and handled by a sigwait thread, which main joins before the server goes out of scope.
+10. Stuck handlers and unbounded save:
+    - fixed: on a stop signal, GenerationService::begin_shutdown() cancels every running request at its next poll;
+    - fixed: the save has a deadline (PICKLE_KV_PERSIST_DEADLINE, default 15 s; the stop script allows 30 s) and is abandoned once it passes, leaving no temp file;
+    - remains: a single GPU copy cannot be interrupted, but it takes under 1 s for 150K tokens.
+11. fsync — fixed. The file and the parent directory are fsynced around the rename.
+
+Unit test test_kv_persist_file covers: modes, temp rename, identity, a truncated temp file next to a valid file, the deadline, snapshot bounds, overflow, symlink, a non-private file and directory, checksum, truncation, and disk full.
