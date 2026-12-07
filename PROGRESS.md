@@ -2567,3 +2567,9 @@ from the prompt 20-25 % (acceptance 0.90), XML structure 6.5 %, thinking 5.5 / 0
 these numbers. (4) CORRECTION to the earlier "39 % of turns think" finding: since 2026-12-06 ~15:00 only 0-12 %
 of real turns think (3,776 turns since); ~/.pi/agent/models.json was changed that day and now has reasoning: true.
 Most of that saving is already taken; optimise for the non-thinking turn.)
+
+(03:27, supervising session: aidator's GPU was idle on two checks in a row, so a new supervisor worker
+started there: worktree pickle-engine-sup2, branch sup-agent-workload: a synthetic bench workload real_agent2 /
+ab-real --workload agent2 that reproduces the REAL turn shape (class mix, copies from the prompt, tokens per
+round 3.94-4.07), validated against the round trace, with its noise floor. Until it lands, sizes measured on
+real_agent overstate structure levers.)
