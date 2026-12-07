@@ -139,12 +139,14 @@ change than reduction-order noise (~50x the chunk-shift mean KL) — larger than
 should produce, worth a look. The wrong checkpoint is worst on toolcall 0.8293, prose 0.8307,
 chat 0.8524, chat_dec 0.8750.
 
-**aidator replication** (first text set without the decode rows, ref `4883ace9c28e1599`): main vs
-main bit-identical 7370/7370; `--chunk 2048` argmax 0.9982, mean KL 6.515e-4 (the same numbers as
-the desktop); SMALL_PREFILL argmax 0.9573 FAIL; wrong checkpoint argmax 0.9157 FAIL. **Cross-machine**
-(desktop ref vs aidator ref, same text set): bit-identical except the license item (1076 rows, from row 0: logit diffs ~0.1, mean KL
-8.5e-5, argmax 0.9991) — one prefill size (T = 1077) takes a different kernel path on the two
-cards; references are therefore per machine, and that path is worth a look.
+**aidator replication** (ref `424fcb3497fd47cc`, same 8010-row set, 308 s for all 8 runs): main vs
+main bit-identical 8010/8010 twice; `--chunk 2048` argmax 0.9981, mean KL 7.4e-4; `--chunk 3000`
+0.9984 / 6.4e-4; `PICKLE_MOE_BF16=1` 0.9985 / 6.7e-4 (all PASS); SMALL_PREFILL argmax 0.9591,
+mean KL 3.5e-2 FAIL; wrong checkpoint 0.9179 / 0.119 FAIL; decode-vs-prefill sanity 0.965 / 0.992
+/ 0.992. **Cross-machine** (desktop ref vs aidator ref): bit-identical except two items -- license
+(1076 rows, from row 0: logit diffs ~0.1, mean KL 8.5e-5, argmax 0.9991; one prefill size, T =
+1077, takes a different kernel path on the two cards) and long_dec (decode at ~94K depth, mean KL
+3.5e-3, argmax 0.9922). References are therefore per machine; both paths are worth a look.
 
 The engine is deterministic run-to-run (two processes, two servers: bit-identical). A
 chunk-boundary shift only moves the long items (the short items fit one chunk either way):

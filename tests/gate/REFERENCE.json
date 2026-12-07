@@ -1,4 +1,17 @@
 {
+ "aidator": {
+  "bytes": 3236040,
+  "chunk": 4096,
+  "env": {},
+  "file": "results/gate/ref-424fcb3497fd47cc.bin",
+  "git": "55d2d36 (rsynced working tree, no .git on aidator)",
+  "host": "aidator",
+  "identity": "424fcb3497fd47cc",
+  "rows": 8010,
+  "sha256": "111bed37d9bc12cfed7e8969009f745b9e90e78f75af64b096f6fb71be649f93",
+  "spec_sha256": "92823c173f3cb445db686a8be13ac65c8cb554c739d83c6f13bbd061b8ac0926",
+  "term_sha256": "af7747e0360e95bf97e30b8255ff1b386f2e056cd19120bd6e3a62147a543a48"
+ },
  "jojomondag": {
   "bytes": 3236040,
   "chunk": 4096,
