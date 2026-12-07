@@ -4,6 +4,7 @@ set(QWENGINE_MODEL_SOURCES
   config.cpp
   dflash_weights.cpp
   forward.cpp
+  lmhead_lora.cpp
   runtime.cpp
   state.cpp
   step_graph.cpp

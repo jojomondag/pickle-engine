@@ -232,6 +232,33 @@ void Forward::lm_head(const __nv_bfloat16* mix, int32_t rows, float* logits, cud
         return;
     }
     dense(mix, rows, ctx_.weights->lm_head(), k::linear_store_f32(logits), s);
+    // PICKLE_LMHEAD_HDUMP=<path> (diagnostic, sup-lmhead-lora): append the input hidden (BF16
+    // [2048]) and the full FP32 logits ([vocab]) of the first PICKLE_LMHEAD_HDUMP_ROWS (256) rows
+    // that take the full head, for an offline FP32 check of W'·h (bench/lmhead_lora_check.py).
+    static const char* hdump = std::getenv("PICKLE_LMHEAD_HDUMP");
+    if (hdump != nullptr && hdump[0] != '\0') {
+        static const int cap = [] {
+            const char* v = std::getenv("PICKLE_LMHEAD_HDUMP_ROWS");
+            return v != nullptr ? std::atoi(v) : 256;
+        }();
+        static int done = 0;
+        if (done < cap) {
+            const int take = std::min(rows, cap - done);
+            std::vector<std::uint16_t> hm(size_t(take) * dims::kHidden);
+            std::vector<float> lg(size_t(take) * dims::kVocab);
+            cudaStreamSynchronize(s);
+            cudaMemcpy(hm.data(), mix, hm.size() * sizeof(std::uint16_t), cudaMemcpyDeviceToHost);
+            cudaMemcpy(lg.data(), logits, lg.size() * sizeof(float), cudaMemcpyDeviceToHost);
+            if (std::FILE* f = std::fopen(hdump, "ab")) {
+                for (int t = 0; t < take; ++t) {
+                    std::fwrite(hm.data() + size_t(t) * dims::kHidden, 2, dims::kHidden, f);
+                    std::fwrite(lg.data() + size_t(t) * dims::kVocab, 4, dims::kVocab, f);
+                }
+                std::fclose(f);
+            }
+            done += take;
+        }
+    }
 }
 
 void Forward::draft_head(const __nv_bfloat16* mix, int32_t rows, float* logits, cudaStream_t s) {

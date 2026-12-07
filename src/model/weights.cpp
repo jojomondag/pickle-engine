@@ -4,6 +4,7 @@
 #include "core/model_dims.h"
 #include "kernels/common/math.h"
 #include "kernels/linear/linear.h"
+#include "model/lmhead_lora.h"
 #include "model/step_kernels.h"
 
 #include <spdlog/spdlog.h>
@@ -308,6 +309,11 @@ ModelWeights ModelWeights::load(const SafetensorsModel& model, cudaStream_t stre
             const std::int64_t total_elems = std::int64_t(it.n) * it.k;
             tmp_host.resize(std::size_t(total_elems));
             read_bf16_concat(model, it.srcs, total_elems, tmp_host.data(), bytes_read);
+            if (dst == &w.lm_head_) {
+                // PICKLE_LMHEAD_LORA (default unset = untouched): merge W + (alpha/r)·B·A in BF16
+                // before the FP8 quantization, so every head derived below sees the merged weights.
+                merge_lmhead_lora_from_env(tmp_host.data(), it.n, it.k);
+            }
 
             if (it.grup_permute) {
                 // [4, H, 256] -> permute(1, 0, 2) -> [H, 4, 256] = [8192, 256]
