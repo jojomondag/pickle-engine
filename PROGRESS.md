@@ -2918,3 +2918,18 @@ has closed the lookup-key question (+1.1-2.2 % time-adjusted). Redirected it to 
 copies (splice a lookup continuation where a key first matches inside the block; offline score with
 tools/lookup_key_oracle.py first, build only at >= +3 % time-adjusted). The loop need not take item 2. Deadline 07:30.)
 (06:30 release: tools/pickle-release released 3dd5e65; :8090 is up on it with the pinned pools and PICKLE_KV_PERSIST=1.)
+
+## Iteration 33 (in progress, started 06:35)
+Plan (orchestrator; five foreground opus-workers, worktrees pickle-engine-i33-w1..w5, branches iter33-*; the supervising
+session's sup2 (mid-block copies) and sup3 (sampling exactness) are NOT duplicated):
+- W1 iter33-small-prefill (r1, aidator GPU): root cause of PICKLE_SMALL_PREFILL failing the gate at 50x the floor
+  (tool-call item argmax 0.884); fix it so `tools/pickle-gate check --env PICKLE_SMALL_PREFILL=1` passes, then size the
+  small-delta prefill gain at depth (22 % of real wall).
+- W2 iter33-recall (r0, desktop, real dumps stay on the desktop): DFlash candidate recall on free argument text at
+  16/32/64 candidates and the tokens-per-round ceiling of a wider candidate set (queue 14). Build nothing below +5 %.
+- W3 iter33-tooling: pickle-gate wired into pickle-bench and pickle-release, best files per-metric max, tests built by default.
+- W4 iter33-turn-fixed (r0->r1, aidator GPU): real_agent2 shows 69-74 ms per turn that is neither prefill nor decode
+  (33 % of a 0.21 s turn); account for it span by span and remove the largest part.
+- W5 iter33-research (no GPU): research scan for the classes still open (free-argument drafts, small-delta prefill at
+  depth, per-turn host cost), appended to the END of the queue.
+Desktop :8090 stays up on the released build 3dd5e65 (day rule from 07:30); desktop GPU jobs only before 07:20.
