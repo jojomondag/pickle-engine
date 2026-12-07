@@ -10,6 +10,7 @@
 #include "qwengine/engine.h"
 
 #include "core/model_dims.h"
+#include "core/turn_ts.h"
 #include "engine/conversation_cache.h"
 #include "engine/kv_persist.h"
 #include "engine/session.h"
@@ -830,6 +831,7 @@ void Engine::Impl::publish_stats() {
 
 void Engine::Impl::process(RequestState& rq) {
     const auto t_begin = Clock::now();
+    turn_ts("e_begin");
     GenerationResult result;
     result.prompt                     = rq.summary;
     result.thinking.configured_budget = rq.options.execution.thinking.budget;
@@ -933,6 +935,7 @@ void Engine::Impl::process(RequestState& rq) {
         throw;
     }
     const auto t_lookup1 = Clock::now();
+    turn_ts("e_reuse");
     if (turn_prof) tp_reuse = t_lookup1;
     seq_.assign(prompt.begin(), prompt.end());
     last_prompt_len_            = prompt.size();
@@ -1053,6 +1056,7 @@ void Engine::Impl::process(RequestState& rq) {
                 .write(reinterpret_cast<const char*>(row.data()), std::streamsize(row.size() * sizeof(float)));
         }
         t_first                        = Clock::now();
+        turn_ts("e_first");
         result.timings.prefill_seconds = seconds_between(t_prefill, t_first);
         result.timings.prompt_wall_seconds = seconds_between(t_begin, t_first);
         result.timings.first_token_seconds =
@@ -1153,6 +1157,7 @@ void Engine::Impl::process(RequestState& rq) {
         };
         std::array<WidthStats, model::kStepMaxTokens + 1> width_stats{};
         const auto t_decode = Clock::now();
+        turn_ts("e_dec0");
         std::uint64_t fb_steps = 0, fb_rows_total = 0;  // PICKLE_GREEDY_EXACT fallback counters
         struct {
             int width      = 0;
@@ -1416,6 +1421,7 @@ void Engine::Impl::process(RequestState& rq) {
             spdlog::info("width stats{}", line);
         }
         const auto t_end                       = Clock::now();
+        turn_ts("e_dec1");
         t_dec_end                              = t_end;
         result.timings.decode_seconds          = seconds_between(t_decode, t_end);
         result.timings.generation_wall_seconds = seconds_between(t_first, t_end);
@@ -1438,6 +1444,7 @@ void Engine::Impl::process(RequestState& rq) {
     publish_stats();
     const auto t_fin = Clock::now();
     const double total_ms = ms_between(t_begin, t_fin);
+    turn_ts("e_fin");
     rq.finish(std::move(result));
 
     // Generation-end snapshot, after the client has its answer: the next request cannot start
@@ -1449,6 +1456,7 @@ void Engine::Impl::process(RequestState& rq) {
         seq_.clear();
         sessions_->clear();
     }
+    turn_ts("e_snap");
     if (turn_prof) {
         spdlog::info("turnprof engine n={} reused={} queue={:.2f} pre_lookup={:.2f} lookup={:.2f} "
                      "prefill+first={:.2f} first_snap={:.2f} decode={:.2f} post={:.2f} run_total={:.2f} "
