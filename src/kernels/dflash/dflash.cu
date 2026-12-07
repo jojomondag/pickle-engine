@@ -9,6 +9,7 @@
 
 #include <cuda_fp8.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -1118,6 +1119,18 @@ inline int dflash_parallel_sel_env() {
     }();
     return v;
 }
+// PICKLE_SAMPLED_CONF=<0|1|2>, default 0: what the selector reports as a slot's confidence under
+// SAMPLING (greedy is unaffected). 0 = q(d) of the drawn draft d, which the controller turns into
+// the verify width, so whether a draft is verified depends on the draft itself and the coupled
+// accept rule (which assumes d ~ q) is not exact. 1 = nothing (the width then comes from the
+// running estimates only), 2 = slot 0's largest q, which depends only on the context (exact).
+inline int dflash_sampled_conf() {
+    static const int v = [] {
+        const char* e = std::getenv("PICKLE_SAMPLED_CONF");
+        return (e && *e) ? std::clamp(int(std::strtol(e, nullptr, 10)), 0, 2) : 0;
+    }();
+    return v;
+}
 // auto: parallel iff greedy; else honour =0/=1.
 inline bool dflash_parallel_sel() {
     const int e = dflash_parallel_sel_env();
@@ -1131,7 +1144,7 @@ __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
     const std::int32_t* __restrict__ frontier_dev, const std::uint32_t* __restrict__ seq_dev,
     const SamplingConfig* __restrict__ cfg_ptr, std::int32_t slots,
     std::int32_t* __restrict__ drafts_out, DraftDistribution* __restrict__ dists_out,
-    float* __restrict__ conf_out, int parallel_sel) {
+    float* __restrict__ conf_out, int parallel_sel, int sampled_conf) {
     const int r    = static_cast<int>(threadIdx.x);  // 0..255
     const int cand = r >> 4;                         // 0..15 (16 candidates in parallel!)
     const int sub  = r & 15;                         // 0..15 (16 threads per candidate)
@@ -1242,7 +1255,13 @@ __launch_bounds__(256) __global__ void dflash_select_candidates_kernel(
                         break;
                     }
                 }
-                conf = probs[best];
+                // PICKLE_SAMPLED_CONF (see dflash_sampled_conf()): 0 = the drawn token's q (main;
+                // the width is then chosen from the very draws it verifies: not exact), 1 = no
+                // per-round confidence, 2 = slot 0's max q, known before anything is drawn.
+                float pmax = 0.0f;
+                for (int c = 0; c < kDflashSelectorTopK; ++c) pmax = fmaxf(pmax, probs[c]);
+                conf = sampled_conf == 0 ? probs[best]
+                                         : (sampled_conf == 2 && i == 0 ? pmax : 0.0f);
             }
             const std::int32_t chosen = s_cids[best];
             drafts_out[i]             = chosen;
@@ -1430,7 +1449,8 @@ void dflash_select_candidates(const float* topk_vals, const std::int32_t* topk_i
                               cudaStream_t stream, float* conf_out) {
     dflash_select_candidates_kernel<<<1, 256, 0, stream>>>(
         topk_vals, topk_ids, g_proj, pred_cb, succ_cb, anchor_dev, frontier_dev, seq_dev, config,
-        slots, drafts_out, dists_out, conf_out, dflash_parallel_sel() ? 1 : 0);
+        slots, drafts_out, dists_out, conf_out, dflash_parallel_sel() ? 1 : 0,
+        dflash_sampled_conf());
     CUDA_CHECK(cudaGetLastError());
 }
 

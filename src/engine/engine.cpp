@@ -955,10 +955,25 @@ void Engine::Impl::process(RequestState& rq) {
                 look_n = until_stop(look.data(), look_n);
                 if (look_n > 0) look_p = std::exp(lookup_.log_probability());
             }
-            const engine::SpecDecision choice = controller_->decide(
-                until_stop(mtp_drafts.data(), std::min(mtp_available, kmax)), look_n, look_p, 0,
-                rt_->has_dflash() && mtp_available > 0 ? mtp_conf.data() : nullptr,
+            // PICKLE_SAMPLED_CONF=1|2 (exact speculative sampling, sup-sampling-exact): under
+            // sampling the width must not depend on the drawn drafts. The selector then reports no
+            // drawn-token confidence (dflash.cu), and the stop truncation moves after the choice:
+            // cutting at the first stop draft is a stopping rule (verifying slot i depends on
+            // slots < i only), while handing the controller the truncated count lets a stop draw
+            // at slot i change whether slot i is verified.
+            static const int kSampledConf = [] {
+                const char* v = std::getenv("PICKLE_SAMPLED_CONF");
+                return (v && *v) ? std::clamp(std::atoi(v), 0, 2) : 0;
+            }();
+            const bool exact_width = kSampledConf != 0 && rq.sampling.temperature > 0.0f;
+            const int mtp_offer    = std::min(mtp_available, kmax);
+            engine::SpecDecision choice = controller_->decide(
+                exact_width ? mtp_offer : until_stop(mtp_drafts.data(), mtp_offer), look_n,
+                look_p, 0, rt_->has_dflash() && mtp_available > 0 ? mtp_conf.data() : nullptr,
                 rq.sampling.temperature <= 0.0f);
+            if (exact_width && choice.source == engine::SpecSource::Mtp) {
+                choice.k = until_stop(mtp_drafts.data(), choice.k);
+            }
             record_timed();
             static const bool kLookupSplice = [] {
                 const char* v = std::getenv("WEZGINE_LOOKUP_SPLICE");

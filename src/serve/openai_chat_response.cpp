@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -246,6 +247,13 @@ std::string make_chat_completion_response(const OpenAIChatResponseIdentity& iden
                has_tool_calls ? Json("tool_calls") : Json(finish_reason(outcome.finish_reason))}}});
     payload["usage"]   = usage_json(usage_from(outcome));
     payload["timings"] = timings_json(outcome_timings(outcome));
+    // PICKLE_RETURN_TOKEN_IDS=1 (diagnostic): the generated token ids, for token-frequency tests
+    // of the sampler (bench/sampling_exact.py).
+    static const bool kTokenIds = [] {
+        const char* v = std::getenv("PICKLE_RETURN_TOKEN_IDS");
+        return v != nullptr && v[0] == '1';
+    }();
+    if (kTokenIds) { payload["token_ids"] = outcome.token_ids; }
     return payload.dump();
 }
 

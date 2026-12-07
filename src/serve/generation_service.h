@@ -54,6 +54,7 @@ struct GenerationOutcome {
     qwengine::FinishReason finish_reason = qwengine::FinishReason::OutputLimit;
     std::optional<std::string> matched_stop_string;
     GenerationMetrics metrics;
+    std::vector<qwengine::TokenId> token_ids;  // the generated ids (PICKLE_RETURN_TOKEN_IDS=1)
 };
 
 // Builds the protocol outcome from an Engine result (engine-independent).
