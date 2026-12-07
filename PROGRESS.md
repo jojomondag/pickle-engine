@@ -2616,3 +2616,72 @@ NEXT (ordered):
 6. Small bugs seen: bench/pickle-bench with PICKLE_REMOTE_DIR rsync --delete wipes remote results/; it restarts the
    server holding fd 9 on the GPU lock (`basalt-serve start 9>&-`); tests silently skip without
    QWENGINE_TEST_TOKENIZER_DIR on the desktop; stale comment in dflash_parallel_sel().
+
+### Supervisor worker: lookup-vs-DFlash choice (branch sup-lookup-choice @ fb6c935)
+What I built (all default OFF, behind env switches; sup-json-accept and sup-real-round-trace merged in):
+- Diagnosis (MEASURED offline on the 70K synthetic trace): PromptLookup's per-token probability is far too low at depth.
+  By match length (<4 / <8 / <16 / >=16 tokens), measured acceptance was 0.66 / 0.72 / 0.87 / 0.85 while the engine said 0.30 / 0.40 / 0.63 / 0.84.
+  Cause: `propose()` resets the per-window estimates to the 0.25 prior (1 hit / 3 misses) every time a new request re-indexes
+  the context. A ~50-token tool-call turn (~20 rounds) never leaves the prior unless the match is long.
+- `PICKLE_LOOKUP_CAL=1`: per-match-length counts, kept across requests (priors from the measurement; `_PRIOR`/`_DECAY` env).
+  `PICKLE_LOOKUP_CAL=2`: the old per-window estimator unchanged, just not reset per request (the minimal fix).
+- `PICKLE_SPLICE_SAMPLED=1`: the DFlash+lookup splice also under sampling, with `PromptLookup::propose_tail`. It fixes three bugs
+  in the old greedy-only splice probe: it matched only a 16-token window, duplicated the anchor, and re-indexed the whole
+  context on the next round, overwriting the round's proposal before `observe()`.
+  Exactness under sampling: the accept rule is speculative sampling (Leviathan): accept draft x with u*q(x) < p(x), and on a
+  rejection draw from the residual. A spliced round differs from the DFlash block, so StepRunner verifies every position
+  one-hot (draft_kind 0, q=1). That is exact for any draft fixed before the verify's random numbers, whatever chose it.
+  RISK FOUND ON MAIN (not mine, not fixed): under sampling the DFlash width k is chosen from the round's confidences, and
+  conf_i = q_i(x_i), the probability of the very token that gets verified. The coupled rule (q_i = the DFlash distribution)
+  is then applied to drafts selected by their own q, which is a selection bias, strictly not exact. The one-hot rule is immune.
+  It should be quantified (token-frequency test against plain sampling).
+
+MEASURED, synthetic agent turns (70.8K deep, 48 requests, aidator, round-time tok/s from the trace):
+| switch | tokens/round | tok/s | note |
+|---|---|---|---|
+| CAL=0 | 2.872 / 2.872 / 2.953 | 650 / 684 / 669 | three runs |
+| CAL=1 | 3.344 / 3.418 | 760 / 755 | +13.6% |
+| CAL=2 | 3.302 | 735 | +9.8% |
+| CAL=1 + SPLICE_SAMPLED | 3.505 / 3.505 | 768 / 761 | splice fired in 31 of ~711 rounds: neutral |
+| greedy CAL=0 / CAL=1 / CAL=2 | 2.935 / 3.477 / 3.291 | 667 / 755 / 737 | |
+Greedy output, switch on vs off: 23 of 24 identical, the same one request each time. At the divergence the round is identical
+(same drafts, width 6, 4 accepted) and only the correction token differs (`' ||'` vs `';'`). Earlier rounds with different
+widths left a different state. Main does the same with ONLY the verify width changed: PICKLE_SPEC_K=0/3/7 gives "limit" 70/170/170
+and the default gives 60. This is the known width-dependent near-tie (sup-greedy-width), not a bug in this path.
+real_agent (ab-real --workload agent, aidator): CAL=1 100K +9.7% [+5.4, +14.7] but 150K -10.1% [-18.0, -1.5] (acceptance
+0.591 -> 0.491; there the default lookup is already right: lp ~0.8 vs measured 0.9). CAL=2: 100K +7.1% [+1.5, +13.4], 150K +2.4% [-3.9, +9.0].
+Standard bench (aidator, merged build, 3 runs each; QA 20/20 and code 5/5 in all): CAL=0 svg 1296/1296/1296, codegen 1073/1072/1071,
+chat 637/637/636, prose 608 x3, real 857.1/857.4/857.3. CAL=2 svg 1293 x3, codegen 1071/1071/1073, chat 640/636/637, prose 613/608/608,
+real 845.9/843.0/843.0 (-1.6%: real_chat -2%, real_mixed -3.3%, real_code +0.9%; the runs repeat to 0.3%, so this is real).
+CAL=1 (old build, 1 run): svg 1204 vs 1286 (-6.4%), DROPPED.
+**MEASURED on the user's real turns** (sup-real-round-trace's replay, desktop, :8090 down, 96 turns at 62-177K; my build at CAL=0
+reproduces the baseline exactly, 3.943 / 4.069 tokens per round, think / nothink):
+| switch | think tok/round | nothink tok/round | r1 / r2 split (think) |
+|---|---|---|---|
+| CAL=0 (baseline) | 3.943 | 4.069 | 3.985 / 3.899 |
+| CAL=2 | 4.117 (+4.4%) | 4.149 (+2.0%) | 3.966 / 4.406 |
+| SPLICE_SAMPLED | 4.117 (+4.4%) | 4.033 (-0.9%) | 4.181 / 4.018 |
+| CAL=2 + SPLICE_SAMPLED | 3.973 (+0.8%) | 4.129 (+1.5%) | 4.067 / 3.851 |
+None reaches the 4.25 / 4.38 needed for 5% of wall. The halves swing in opposite directions (sampled paths change output length:
+r2 has 7310 tokens at CAL=0 and 5252 at CAL=2), so on 96 turns the differences are within about +-4% path noise. The oracle gap of
+the choice shrank (lookup-choice oracle +11.9% -> +7.5% at CAL=2 on r1), but realized tokens per round did not follow.
+VERDICT: the lookup reset is a real defect and fixing it pays on synthetic copy-heavy turns (+10-14%). On the user's real turns
+it is not a measurable win (+0.8 to +4.4%, noise-level), and CAL=2 costs depth-0 real_* 1.6%. Do not merge. CAL=1 is dropped (SVG -6.4%).
+The real-turn ceiling (+10.4% perfect choice) is not reachable by recalibration alone: the remaining misses are proposals that
+diverge or pick the wrong occurrence (round_class: "diverged before" / "different occurrence" / "key too short", 55-65% of
+copy rejections), which need a better lookup KEY (multi-candidate occurrences, longer keys from the output so far), not a
+better probability.
+Next if pursued: multi-occurrence lookup (verify the candidate whose following tokens DFlash agrees with), judged on the
+real-turn replay with >= 3 seeds per side to beat the path noise.
+
+(03:43, supervising session, verdict on sup-lookup-choice @ fb6c935: NOT A WIN on real turns, do not merge
+(switches default off). Real-turn replay, baseline 3.943 / 4.069 tokens per round (reproduced exactly): lookup
+probability no longer reset per request (PICKLE_LOOKUP_CAL=2) 4.117 / 4.149; splice under sampling 4.117 / 4.033;
+both 3.973 / 4.129; target was 4.25 / 4.38 and the two halves of the replay swing in opposite directions = path
+noise. On synthetic turns +10-14 % and on real_agent +7.1 % (100K) / +2.4 % (150K): the synthetic workloads
+overstate it again. Standard bench with CAL=2: QA/code/greedy hold, real_* -1.6 %. Useful finding: the lookup
+probability resets to a 0.25 prior on every request and reads 0.30-0.63 where measured acceptance is 0.66-0.87.
+QUEUE CANDIDATE: a better lookup KEY (several candidate occurrences, pick by longer context), not a better
+probability. CORRECTNESS RISK ON MAIN, being tested now by the same worker (branch sup-sampling-exact, aidator):
+under sampling the DFlash verify width is chosen from q(x) of the drawn drafts that are then verified with the
+coupled rule; that selection is strictly not exact. Token-frequency test against K=1, then an exact variant.)
