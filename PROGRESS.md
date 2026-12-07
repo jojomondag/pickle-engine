@@ -2685,3 +2685,83 @@ QUEUE CANDIDATE: a better lookup KEY (several candidate occurrences, pick by lon
 probability. CORRECTNESS RISK ON MAIN, being tested now by the same worker (branch sup-sampling-exact, aidator):
 under sampling the DFlash verify width is chosen from q(x) of the drawn drafts that are then verified with the
 coupled rule; that selection is strictly not exact. Token-frequency test against K=1, then an exact variant.)
+
+### Supervisor worker: greedy output versus verify width, follow-up: the exact argmax (branch sup-greedy-width @ 2c236da)
+
+ANSWER: the greedy head's misses are all SCREENING misses (the true top token was not in the candidate set; 0 precision
+misses). An exact fallback is built behind a switch: PICKLE_GREEDY_EXACT=1, with PICKLE_QSA_FIXED_SPLITS=1 for cause 2.
+With both switches on, greedy text is identical to a full-vocabulary reference at every width, on fresh servers, and
+on repeated requests, with the drafts injected (NO_INJECT not needed). Its measured kernel cost is +0.75 % per T=8 step
+on identical text, and more on prose, so the <0.5 % aim is missed. Ready to merge as default: no (default off).
+1. The miss, MEASURED (desktop, gx1, K=1, 31 greedy bench requests + 1 real_agent-shaped request at 12K depth, thinking
+   on; the reference is the full FP8 lm_head, fwd.lm_head with FP32 accumulation; the checkpoint has no FP32/BF16 head):
+   - Top-2 screen (default): 48 of 6555 positions (0.73 %; 37 distinct, the rest are repeated requests).
+     All are screening misses.
+   - The true top was rank 2-4 of its stage-1 CTA in 44 of 48 (rank 6 and 12 otherwise), and global proxy rank 2-14.
+   - The true token beat the chosen one by 0.012-4.69 logits, median about 0.4.
+   - Proxy error (full - proxy) over tokens within 4 logits of the top: p50 -1.07, p99 2.37, p99.9 3.80, max 6.63.
+   - The digit/punctuation CTA (ids 11-24) is systematically over-estimated by 7-10 logits, which hides its 3rd/4th
+     token.
+   - PICKLE_SCREEN_TOP4: 7 of 6588 misses (0.11 %), all screening; proxy error max 5.94. Results:
+     results/gx1-screen-report.txt and results/gx1t4-screen-report.txt (bench/greedy-screen-report.py).
+2. The fallback (src/model/screened_lm_head.cu):
+   - Stage 1 also writes, per row and CTA, a bound on the proxy score of every token it dropped. The bound is the best
+     unkept reduction entry; a lane only drops tokens below its own 2nd best, so it is a true bound on the proxy.
+   - Stage 2 stores each row's winner. greedy_fallback_kernel then rescores exactly every token of each CTA range
+     (about 1461 tokens) whose bound + DELTA reaches the winner, for the rows that can still decide the step.
+   - It uses the same FP8 dot arithmetic (fp8_row_dot), so a token scores bit-identically on both paths. It takes the
+     max with the winner and then does the accept bookkeeping.
+   - PICKLE_GREEDY_EXACT_DELTA defaults to 10 logits, 1.5 x the largest proxy error observed. PICKLE_GREEDY_FULL=1
+     rescores every range: that is the full-vocabulary reference.
+   - Guarantee: the output is the exact FP8-head argmax WHENEVER the proxy under-estimates no possible winner by more
+     than DELTA. That is empirical (max seen 6.63), not proven. A rigorous Cauchy-Schwarz bound would fire on every
+     step (ESTIMATED, not built).
+   - Rescore rate, MEASURED (31 requests, adaptive), as steps with a rescore and ranges per step:
+     | screen | DELTA 4 | DELTA 6 | DELTA 8 | DELTA 10 | DELTA 12 |
+     |---|---|---|---|---|---|
+     | top-2 | 43 %, 0.9 | 58 %, 2.2 | - | 80 %, 18.3 | - |
+     | top-4 | - | - | 52 %, 2.7 | 67 %, 9.2 | 79 %, 27 |
+     Prose rescores the most (49 ranges per step with top-2 and DELTA 10).
+3. Identity, MEASURED (aidator, gxp; fresh servers with random warmup; PICKLE_QSA_FIXED_SPLITS=1 + PICKLE_GREEDY_EXACT=1,
+   drafts injected):
+   - Compared with the full-vocabulary reference (K=1), these give identical text on 32/32 requests: K=0/2/3/4/6/7
+     (T=1/3/4/5/7/8), two adaptive servers, and adaptive with NO_INJECT. The agent request needed the server's random
+     tool-call ids removed; greedy-width now strips them.
+   - chat 1st == 5th and svg 2nd == last on every server.
+   - The reference is also identical between top-2 and top-4 screens (31/31), and DELTA 4..12 all matched it on the
+     31 requests (gx2-gx4).
+   - The 12K agent request covers more than 2048 keys (sparse block selection).
+4. Speed:
+   - Kernel cost on identical text (aidator, PICKLE_SPEC_STATS, codegen text identical across fs/ex/et):
+     | T | FIXED_SPLITS | + EXACT | + EXACT + TOP4 |
+     |---|---|---|---|
+     | T=8 | 4518 us | 4552 (+0.75 %) | 4548 (+0.66 %) |
+     | T=4 | 3334 us | 3322 | 3358 |
+     | T=3 | 3107 us | 3076 | 3122 |
+     The T=4 and T=3 rows are noise. ESTIMATED: prose pays more (49 ranges per step): T=8 +144 us (+3.4 %) on changed
+     text.
+   - FIXED_SPLITS alone, on identical chat text: T=8 4318 -> 4322 us (+0.1 %). T<=5 is unchanged by construction (same
+     33 splits).
+   - Desktop, 5 pickle-bench runs per side (results/bench-xoff/xfs/xex/xet 1-5). The runs within a side repeat to
+     <0.5 % because the greedy text is deterministic, so differences between sides are mostly the text changing:
+     | metric | off | FIXED_SPLITS | FIXED+EXACT | FIXED+EXACT+TOP4 |
+     |---|---|---|---|---|
+     | qa / code | 20 / 5 | 20 / 5 | 20 / 5 | 20 / 5 |
+     | svg | 1249.4 | 1196.2 (-4.3 %) | 1272.8 (+1.9 %) | 1274.6 (+2.0 %) |
+     | codegen | 1034.0 | 1051.2 (+1.7 %) | 1044.6 (+1.0 %) | 1046.0 (+1.2 %) |
+     | longcode | 1035.8 | 1027.8 | 1019.6 (-1.6 %) | 1019.8 (-1.5 %) |
+     | chat | 615.6 | 615.4 | 606.6 (-1.5 %) | 609.8 (-0.9 %) |
+     | prose | 590.2 | 598.8 (+1.5 %) | 572.6 (-3.0 %) | 577.8 (-2.1 %) |
+     | prefill | 25072 | 25060 | 25056 | 25058 |
+   - real_*: the sampled path changes too, because FIXED_SPLITS touches sampled decode; judge with ab-real, not here.
+   - Codegen: its change is text, not kernel cost. FIXED_SPLITS changes the codegen text, and its tokens and rounds
+     then stay equal across fs/ex/et; on that same text EXACT costs +0.75 % per T=8 step.
+   - On aidator (first section) the codegen -2.0 % of NO_INJECT+TOP4 was also on changed text.
+Verdict:
+- PICKLE_QSA_FIXED_SPLITS costs about 0.1 % (T=8 only). It fixes cause 2 by construction and can be a default.
+- PICKLE_GREEDY_EXACT gives the true FP8 argmax at every width, but costs 0.7 % per T=8 step on codegen and more on
+  prose, and prose drops 3.0 % on the desktop. That is not under 0.5 %, so ready to merge as default: no.
+- The switches are safe to merge default-off.
+- To get under 0.5 %, calibrate the proxy per CTA, or store a per-token error bound. The digit CTA's systematic
+  over-estimate is what makes most ranges fire, so a lower bound there needs a smaller DELTA. Then TOP4 + EXACT with
+  DELTA 6-8 is the candidate.
