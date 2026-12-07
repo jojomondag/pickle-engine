@@ -164,8 +164,11 @@ Thresholds:
 | every item: argmax / mean KL | (implied) | `>= 0.95` / `<= 0.02` (floor worst 0.975 / 9.5e-3) | `PICKLE_GATE_ITEM_ARGMAX_MIN` / `_ITEM_KL_MAX` |
 | termination | 16/16 same text (so same EOS, same length) | EOS state same 16/16, every length within ±50 % | `PICKLE_GATE_EOS_MIN` / `_LEN_TOL` |
 
-The termination length tolerance has no measured floor yet (no passing numeric lever changed a
-greedy text); ±50 % only catches runaways / early stops. The old design numbers (argmax
+Termination floor, measured (aidator, iteration 33, ref `424fcb3497fd47cc`, `results/gate/gate-i33w3-*.json`):
+main vs main N=3, `--chunk 2048` and `PICKLE_MOE_BF16=1` all give EOS state 16/16, same length 16/16,
+same text 16/16, max length diff 0.0 % (the desktop's chunk shifts and MOE_BF16 above: 16/16 too). So the
+floor of every known PASSING numeric variant is zero length change; ±50 % only catches runaways / early
+stops, and any text change at all is already outside the measured noise. The old design numbers (argmax
 `>= 0.88`, KL `<= 0.05`, PPL `<= 1.05`) were guesses 10-80x looser than the floor and would have
 passed the wrong checkpoint; they are replaced. Downstream (QA 20/20 + code 5/5 promote, `>= 19/20`
 / `>= 4/5` keep) and the vocab/output-head audit stay as before (bench numbers, not in the tool).
