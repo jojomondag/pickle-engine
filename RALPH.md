@@ -106,3 +106,19 @@ and update it after each milestone (commit hashes, numbers), so nothing is lost 
 parts or let a deepseek_agent read them and report only what matters.
 
 Never write RALPH: DONE. The user stops the loop with `touch .ralph/stop`.
+
+## USER DECISION 2026-12-07 07:05: exactness outranks speed
+
+The user decided, after reading the night's findings: "the two exactness errors must be fixed". This overrides the
+keep rule for these two items: a measured speed loss is accepted as the price, but keep it as small as it can be made.
+1. Greedy: the served greedy path must return the true argmax of the full-vocabulary head at every position, at
+   every verify width, on a fresh server and on the Nth request (today the screened head misses 0.73 % of positions).
+   Base: branch sup-greedy-width (PICKLE_GREEDY_EXACT, PICKLE_QSA_FIXED_SPLITS). The bound must be proven, not
+   empirical. Greedy metrics and the gate reference are re-baselined once, in the same change, with the old and the
+   new numbers both written to PROGRESS.md.
+2. Sampling (the user's real turns): the sampled token must be distributed as the model's distribution under the
+   request's sampling settings. Two causes to remove: the verify width chosen from the drawn drafts' own confidence
+   (base: branch sup-sampling-exact, PICKLE_SAMPLED_CONF), and the screened lm_head used when sampling (up to 0.12
+   total variation). bench/sampling_exact.py is the acceptance test and becomes part of the gate.
+Until both are default-on in the released build, nothing describes the engine's output as exact. No other lever
+is released ahead of these two.

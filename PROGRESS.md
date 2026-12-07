@@ -3101,3 +3101,10 @@ average 83. The live server on :8090 is up, so this slows the user's turns (host
 lowered their priority with renice 19 (nothing stopped). RULE FOR DAYTIME: CPU-heavy jobs on the desktop run with
 nice 19 and a thread cap (OMP_NUM_THREADS / torch.set_num_threads so that the total stays <= 12 threads), or on
 aidator.)
+
+(07:02, supervising session: USER DECISION, see the new section at the end of RALPH.md: both exactness
+errors must be fixed, speed loss accepted, exactness outranks the keep rule for these two items. Two supervisor
+workers start now on aidator (desktop GPU serves :8090): worktree pickle-engine-sup5 / branch sup-exact-greedy
+(proven bound, default on, re-baseline) and worktree pickle-engine-sup3 / branch sup-exact-sampling (exact sampled
+head + a width signal independent of the drawn tokens, default on, frequency test in the gate). The loop merges
+and releases them when their sections say ready; it should not start duplicate work on these two.)
