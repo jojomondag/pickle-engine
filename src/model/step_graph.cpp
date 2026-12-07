@@ -3,7 +3,9 @@
 #include "core/device.h"
 #include "core/model_dims.h"
 #include "kernels/gdn/gdn.h"
+#include "kernels/dflash/dflash.h"
 #include "kernels/head/head.h"
+#include "kernels/head/sampling_workspace.h"
 #include "kernels/ple/ple.h"
 
 #include <algorithm>
@@ -41,6 +43,22 @@ DevLayout dev_layout() {
 }
 
 constexpr int32_t kDraftPositionOffset = 2;
+
+// PICKLE_DADAPT_DUMP=<file> (default off; offline draft-adaptation data, tools/dadapt/):
+//   'DBK1' frontier anchor drafts[7] topk_ids[7][16] topk_vals[7][16] (f32) h[7][2048] (bf16):
+//          the DFlash block's final normalized hidden states (the input of the head and the
+//          candidate selector), written after every draft block (first_token and verify rounds).
+//   'VRF1' T pos0 count licensed[count] then per licensed row j: support, idx[20], prob[20]:
+//          the target's filtered (temperature/top-p) distribution of every row that emitted a
+//          token, i.e. the teacher-forced p at position pos0 + 1 + j (sampled verify rounds only).
+//   'FST1' position token: a request's first token (turn boundary; no p).
+std::FILE* dadapt_dump() {
+    static std::FILE* f = [] {
+        const char* p = std::getenv("PICKLE_DADAPT_DUMP");
+        return (p && *p) ? std::fopen(p, "ab") : nullptr;
+    }();
+    return f;
+}
 
 }  // namespace
 
@@ -360,6 +378,28 @@ StepResult StepRunner::finish(double seconds, bool draft) {
             const char* p = std::getenv("PICKLE_DRAFT_DUMP");
             return (p && *p) ? std::fopen(p, "a") : nullptr;
         }();
+        if (dflash_ && dadapt_dump()) {
+            Workspace& ws = rt_.ws();
+            constexpr int32_t S = k::kDflashDraftSlots, K = k::kDflashSelectorTopK,
+                              H = k::kDflashHidden;
+            std::vector<int32_t> ids(std::size_t(S * K));
+            std::vector<float> vals(std::size_t(S * K));
+            std::vector<uint16_t> h(std::size_t(S * H));
+            int32_t hdr[3] = {0x314B4244, 0, 0};
+            CUDA_CHECK(cudaMemcpy(&hdr[1], ws.dflash_frontier, 4, cudaMemcpyDeviceToHost));
+            hdr[2] = out_host_->anchor;
+            CUDA_CHECK(cudaMemcpy(ids.data(), ws.dflash_topk_ids, ids.size() * 4,
+                                  cudaMemcpyDeviceToHost));
+            CUDA_CHECK(cudaMemcpy(vals.data(), ws.dflash_topk_vals, vals.size() * 4,
+                                  cudaMemcpyDeviceToHost));
+            CUDA_CHECK(cudaMemcpy(h.data(), ws.dflash_n, h.size() * 2, cudaMemcpyDeviceToHost));
+            std::FILE* f = dadapt_dump();
+            std::fwrite(hdr, 4, 3, f);
+            std::fwrite(r.mtp_drafts, 4, std::size_t(S), f);
+            std::fwrite(ids.data(), 4, ids.size(), f);
+            std::fwrite(vals.data(), 4, vals.size(), f);
+            std::fwrite(h.data(), 2, h.size(), f);
+        }
         if (dump) {
             for (int32_t i = 0; i < max_d; ++i) {
                 std::uint32_t bits = 0;
@@ -439,6 +479,10 @@ StepResult StepRunner::first_token(int32_t length) {
     CUDA_CHECK(cudaStreamSynchronize(s));
     const double secs =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (std::FILE* f = dadapt_dump()) {
+        const int32_t rec[3] = {0x31545346, rt_.position(), out_host_->licensed[0]};
+        std::fwrite(rec, 4, 3, f);
+    }
     return finish(secs, draft);
 }
 
@@ -494,6 +538,26 @@ StepResult StepRunner::step(int32_t anchor, std::span<const int32_t> drafts, boo
     CUDA_CHECK(cudaStreamSynchronize(s));
     const double secs =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (std::FILE* f = dadapt_dump(); f && !raw_greedy_ && T >= 2) {
+        // Before finish(): the record order is VRF1 (this round's p) then DBK1 (the next block).
+        const k::SamplingWorkspace w =
+            k::make_sampling_workspace_layout(dims::kVocab, T).bind(rt_.ws().accept_ws);
+        const int32_t n = out_host_->licensed_count;
+        constexpr int32_t C = k::kSamplerCandidateCap;
+        std::vector<int32_t> sup(std::size_t(T)), idx(std::size_t(T * C));
+        std::vector<float> prob(std::size_t(T * C));
+        CUDA_CHECK(cudaMemcpy(sup.data(), w.dist_support, sup.size() * 4, cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(idx.data(), w.dist_idx, idx.size() * 4, cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(prob.data(), w.dist_prob, prob.size() * 4, cudaMemcpyDeviceToHost));
+        const int32_t hdr[4] = {0x31465256, T, p0, n};
+        std::fwrite(hdr, 4, 4, f);
+        std::fwrite(out_host_->licensed, 4, std::size_t(n), f);
+        for (int32_t j = 0; j < n; ++j) {
+            std::fwrite(&sup[std::size_t(j)], 4, 1, f);
+            std::fwrite(&idx[std::size_t(j * C)], 4, std::size_t(C), f);
+            std::fwrite(&prob[std::size_t(j * C)], 4, std::size_t(C), f);
+        }
+    }
     StepResult r = finish(secs, draft);
     int32_t processed[kStepMaxTokens];
     processed[0] = anchor;
