@@ -2475,3 +2475,14 @@ lm_head at width 1 only. With speculation, a draft can win a position that the s
 positions, at margins of 0.25-3.5 logits). From 704 keys on, T>=6 verify passes also differ from narrower widths in
 their last bits. Greedy text may therefore differ between speculation widths and runs; correctness is judged by
 QA/code quality, not by bit-identity with K=1."
+
+(02:54, supervising session, verdict on sup-greedy-width @ ec211cc: CAUSE FOUND, NOT READY AS DEFAULT.
+Greedy text depends on width for two reasons: (1) the fast greedy lm_head misses the true top token at 0.65 % of
+positions, and verify scores drafted tokens as extra candidates, so a missed token wins only when it happened to be
+drafted (margins 0.05-3.5 logits: not near-ties); (2) attention split-K merge order changes at T=6-8 past 704
+keys. With PICKLE_GREEDY_NO_INJECT=1 + PICKLE_QSA_FIXED_SPLITS=1 the hidden state is bit-identical at 6565
+positions and text identical 31/31 across widths, fresh servers and request order; cost with PICKLE_SCREEN_TOP4:
+codegen -2.0 % (below target in 3 of 5 runs), svg +2.4 %, QA 20/20, code 5/5. NOTE THE BIGGER POINT: cause 1 means
+greedy output is not the true argmax at any width; NO_INJECT only makes the miss consistent. The worker continues
+on the root: a full-head rescore only when the fast head's margin cannot rule a miss out (exact by construction),
+target under 0.5 % cost. Do not merge the switches as default until that follow-up.)
