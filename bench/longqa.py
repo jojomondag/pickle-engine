@@ -325,8 +325,9 @@ def run_tier(a, tier_on, ctx, prompt, target):
             rec["probes"] = probes
             rec["chars"] = len(prompt)
             print(f"  probes {probes} -> {ratio:.4f} tok/char; prompt {len(prompt)} chars "
-                  f"(~{int(len(prompt) * ratio)} tokens), 5 facts in the first ~200 tokens, "
-                  f"control fact on the last line", flush=True)
+                  f"(~{int(len(prompt) * ratio)} tokens), "
+                  + ("facts A-D at 10/25/50/75 % depth" if a.filler == "src" else "5 facts in the first ~200 tokens")
+                  + ", control fact on the last line", flush=True)
         if a.filler == "src":
             rows = [f[:4] for f in DEPTH_FACTS] + [("tail", SRC_TAIL_FACT, SRC_TAIL_Q, TAIL_NEEDLE)]
         else:
@@ -436,6 +437,7 @@ def main():
     target = min(a.tokens, ctx - 8192)
     print(f"\nbuilding ~{target} tokens of prompt at ctx {ctx} (sized in real tokens by the engine)", flush=True)
 
+    nf = len(DEPTH_FACTS) if a.filler == "src" else len(FACTS)
     results = []
     prompt = None
     for tier_on in [t.strip() == "on" for t in a.tiers.split(",") if t.strip()]:
@@ -451,7 +453,7 @@ def main():
         for f in r["facts"]:
             mark = "HIT " if f["hit"] else ("miss" if f["hit"] is not None else "fail")
             print(f"  {f['label']:7s} {mark}  {f['answer']!r}", flush=True)
-        print(f"  prompt_n {r['prompt_tokens']}  early {r['early_hits']}/5  mid {r['mid_hit']}  tail {r['tail_hit']}  "
+        print(f"  prompt_n {r['prompt_tokens']}  early {r['early_hits']}/{nf}  mid {r['mid_hit']}  tail {r['tail_hit']}  "
               f"prefill {(r.get('prefill_tps') or 0):.0f} tok/s  "
               f"ttft {(r['ttft'] or 0):.2f}s (warm {(r['ttft_warm'] or 0):.2f}s)  "
               f"decode {(r['decode_tps'] or 0):.1f} tok/s",
@@ -477,7 +479,7 @@ def main():
         warm = f"{r['ttft_warm']:.2f}" if r.get("ttft_warm") else "-"
         dec = f"{r['decode_tps']:.1f}" if r.get("decode_tps") else "-"
         print(f"| {r['tier']} | {r['ctx']} | {r['prompt_tokens']} | " + " | ".join(cells)
-              + f" | {mid_cell} | {tail_cell} | {r['early_hits']}/5 | {pre} | {ttft} | {warm} | {dec} |")
+              + f" | {mid_cell} | {tail_cell} | {r['early_hits']}/{nf} | {pre} | {ttft} | {warm} | {dec} |")
 
     tag = time.strftime("%Y%m%d-%H%M%S")
     out = os.path.join(OUTDIR, f"longqa-{tag}.json")
@@ -490,11 +492,11 @@ def main():
     off = next((r for r in results if r["tier"] == "OFF"), {})
     if on.get("early_hits") is not None:
         verdict = "verdict: "
-        verdict += f"tier ON {on['early_hits']}/5 early facts" + (f" and tail {on['tail_hit']}" if on.get("tail_hit") is not None else "")
+        verdict += f"tier ON {on['early_hits']}/{nf} early facts" + (f" and tail {on['tail_hit']}" if on.get("tail_hit") is not None else "")
         if off.get("error"):
             verdict += f"; tier OFF could not run ({off['error']})"
         elif off.get("early_hits") is not None:
-            verdict += f" vs tier OFF {off['early_hits']}/5 early facts"
+            verdict += f" vs tier OFF {off['early_hits']}/{nf} early facts"
             verdict += " -- SAME recall, the RAM tier loses nothing" if off["early_hits"] == on["early_hits"] else " -- DIFFERENT recall, investigate"
         print(verdict)
 
