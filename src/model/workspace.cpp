@@ -150,7 +150,8 @@ Workspace carve(const WorkspaceOptions& o, unsigned char* base, std::size_t* tot
     w.dflash_feat =
         c.take<__nv_bfloat16>(std::size_t(df_ctx) * kernels::kDflashNumTaps * kernels::kDflashHidden);
     w.dflash_ctx = c.take<__nv_bfloat16>(std::size_t(df_ctx) * kernels::kDflashHidden);
-    w.dflash_ctx_kv = c.take<__nv_bfloat16>(std::size_t(df_ctx) * 2 * kernels::kDflashKvDim);
+    w.dflash_ctx_kv = c.take<__nv_bfloat16>(std::size_t(kernels::kDflashLayers) * df_ctx * 2 *
+                                            kernels::kDflashKvDim);
     constexpr std::size_t B = kernels::kDflashBlockSize;
     constexpr std::size_t S = kernels::kDflashDraftSlots;
     w.dflash_x = c.take<__nv_bfloat16>(B * kernels::kDflashHidden);

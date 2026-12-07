@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <numeric>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace qwengine;
@@ -184,10 +185,9 @@ void test_conv_and_norm() {
     check_close("dflash_conv_finish_norm", fno, ref_norm, 2e-2f);
 }
 
-void test_swa_attention() {
+void test_swa_attention(int frontier) {  // 2500 tests ring wraparound; small values short windows
     constexpr int B = 8;
     constexpr int S = 2048;
-    constexpr int frontier = 2500;  // tests ring wraparound!
     std::mt19937 rng(77);
     std::normal_distribution<float> dist(0.0f, 0.5f);
 
@@ -261,7 +261,8 @@ void test_swa_attention() {
     CUDA_CHECK(cudaMemcpy(ho.data(), dout.p, dout.bytes, cudaMemcpyDeviceToHost));
     std::vector<float> fo(ho.size());
     for (std::size_t i = 0; i < ho.size(); ++i) fo[i] = to_f32(ho[i]);
-    check_close("dflash_swa_attention (ring wrap F=2500)", fo, ref, 1.5e-2f);
+    const std::string name = "dflash_swa_attention (F=" + std::to_string(frontier) + ")";
+    check_close(name.c_str(), fo, ref, 1.5e-2f);
 }
 
 void test_selector() {
@@ -506,7 +507,9 @@ void test_supplement_merge() {
 int main() {
     test_topk16();
     test_conv_and_norm();
-    test_swa_attention();
+    test_swa_attention(2500);
+    test_swa_attention(37);
+    test_swa_attention(0);
     test_selector();
     test_supplement_merge();
     std::printf("ALL DFLASH2 KERNEL UNIT TESTS PASSED\n");
