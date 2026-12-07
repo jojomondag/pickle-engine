@@ -2392,3 +2392,17 @@ memory, another job held the desktop GPU), so the answer check got empty replies
 false line from results/release-rejected.txt, retried with the GPU free: released, answer check passed, :8090
 serves dede1ba. TODO: pickle-release should wait on $HOME/.pickle-gpu.lock and treat "startup failed" as
 not-a-verdict instead of rejecting the commit.)
+
+## Iteration 31 (in progress, started 02:25)
+Plan, five foreground workers, one lever each (worktrees pickle-engine-i31-w1..w5, branches iter31-*):
+- W1 (desktop GPU): merge main into sup-turn-fixed-cost (fixed cost 44 -> 8.5 ms/turn on aidator), unit tests,
+  desktop confirmation at 172K; then desktop confirmation of PICKLE_KV_PERSIST (stop/start with a deep conversation).
+- W2 (aidator GPU): drafter calibration under sampling (iter30 W3: oracle per-position temperature +6 %, fixed
+  sharper temperature +1.5 % est.); offline fit on traces, then ab-real with many seeds.
+- W3 (desktop GPU): queue 11, small deltas through the verify windows: measure prefill(T) at depth against T/8
+  verify rounds, build only where windows win.
+- W4 (no GPU, then a short desktop run): tools/pickle-release must wait on the GPU lock and treat "server failed
+  to start" as not-a-verdict; run the owed pickle-identity and KL/argmax gate on main.
+- W5 (aidator GPU): queue 8, offline draft adaptation feasibility (teacher-forced acceptance of a last-layer
+  fine-tune on recorded agent turns vs the stock draft, held-out set); build only if >= +5 % relative.
+The supervising session's workers sup3 (lookup choice) and sup5 (greedy width) are still running; not duplicated.
