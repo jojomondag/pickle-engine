@@ -13,6 +13,7 @@
 #include "model/step_kernels.h"
 
 #include <array>
+#include <cstdio>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -98,6 +99,13 @@ class StepRunner {
   // different kernels); requests that alternate between the modes keep both.
   using GraphSet = std::array<std::unique_ptr<DecodeGraphExecutable>, kStepMaxTokens + 1>;
   std::array<GraphSet, 2> graphs_{};
+  // PICKLE_COUPLE_TRACE=<file>: per sampled verify round, the draft distributions q and the
+  // target's filtered distributions p (acceptance-ceiling analysis; tools/couple_sim.py).
+  void trace_snapshot_q(cudaStream_t s);
+  void trace_snapshot_p(int32_t T, cudaStream_t s);
+  void trace_write(int32_t T, int32_t anchor, const StepResult& r);
+  DeviceBuffer trace_dev_;
+  std::FILE* trace_file_ = nullptr;
 };
 
 }  // namespace qwengine::model
