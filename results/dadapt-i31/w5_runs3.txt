@@ -1,0 +1,32 @@
+== G1 gated agent -> agent2
+train: 19253 slots, 2947 blocks, 156 turns
+test: 35904 slots, 5509 blocks, 312 turns
+training pool 14900 slots (inside tool calls)
+best val step 250 alpha 0.6894
+a [0.626, 0.643, 0.617, 0.62, 0.551, 0.534, 0.589] b [0.748, 0.956, 0.978, 1.036, 1.018, 0.957, 0.985] |dWg|/|Wg| 0.0087 |A|/|Wg| 0.0132
+TEST per-slot alpha stock/tuned: 0:0.486/0.802 1:0.573/0.836 2:0.438/0.685 3:0.341/0.633 4:0.340/0.604 5:0.421/0.570 6:0.365/0.568
+[TEST] top1: 0.4313 -> 0.6648 (+54.16 % [+52.62, +55.79]) | greedy_acc: 0.9960 -> 2.5204 (+153.05 % [+145.02, +160.80]) | spec_acc: 0.9880 -> 2.6360 (+166.81 % [+159.62, +173.97])
+== G2 gated agent -> real
+train: 19253 slots, 2947 blocks, 156 turns
+test: 59341 slots, 8492 blocks, 18 turns
+training pool 14900 slots (inside tool calls)
+best val step 250 alpha 0.6894
+a [0.626, 0.643, 0.617, 0.62, 0.551, 0.534, 0.589] b [0.748, 0.956, 0.978, 1.036, 1.018, 0.957, 0.985] |dWg|/|Wg| 0.0087 |A|/|Wg| 0.0132
+TEST per-slot alpha stock/tuned: 0:0.690/0.690 1:0.582/0.582 2:0.515/0.515 3:0.470/0.470 4:0.434/0.434 5:0.390/0.390 6:0.369/0.369
+[TEST] top1: 0.4925 -> 0.4925 (+0.00 % [+0.00, +0.00]) | greedy_acc: 2.0543 -> 2.0543 (+0.00 % [+0.00, +0.00]) | spec_acc: 2.0439 -> 2.0439 (+0.00 % [+0.00, +0.00])
+== G3 gated agent2 -> agent
+train: 35904 slots, 5509 blocks, 312 turns
+test: 19253 slots, 2947 blocks, 156 turns
+training pool 27942 slots (inside tool calls)
+best val step 500 alpha 0.6828
+a [0.507, 0.541, 0.506, 0.471, 0.458, 0.449, 0.434] b [0.534, 0.879, 0.921, 0.944, 0.978, 0.958, 0.944] |dWg|/|Wg| 0.0085 |A|/|Wg| 0.0146
+TEST per-slot alpha stock/tuned: 0:0.476/0.793 1:0.556/0.843 2:0.448/0.700 3:0.355/0.649 4:0.344/0.611 5:0.421/0.576 6:0.355/0.553
+[TEST] top1: 0.4307 -> 0.6724 (+56.13 % [+54.12, +58.27]) | greedy_acc: 1.0322 -> 2.5300 (+145.10 % [+135.71, +155.39]) | spec_acc: 0.9927 -> 2.6184 (+163.76 % [+154.87, +172.73])
+== G4 gated agent -> agent2, scalar only
+train: 19253 slots, 2947 blocks, 156 turns
+test: 35904 slots, 5509 blocks, 312 turns
+training pool 14900 slots (inside tool calls)
+best val step 0 alpha 0.4307
+a [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] b [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] |dWg|/|Wg| 0.0 |A|/|Wg| 0.0
+TEST per-slot alpha stock/tuned: 0:0.486/0.486 1:0.573/0.573 2:0.438/0.438 3:0.341/0.341 4:0.340/0.340 5:0.421/0.421 6:0.365/0.365
+[TEST] top1: 0.4313 -> 0.4313 (+0.00 % [+0.00, +0.00]) | greedy_acc: 0.9960 -> 0.9960 (+0.00 % [+0.00, +0.00]) | spec_acc: 0.9880 -> 0.9880 (+0.00 % [+0.00, +0.00])

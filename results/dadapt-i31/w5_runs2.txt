@@ -1,0 +1,38 @@
+turns 312 blocks 5821 p-rows 10711 emitted-token-not-in-support 0
+slots 35904 blocks 5509 y-in-candidates 0.719
+== A1 agent(156) -> agent2(312) kl
+train: 19253 slots, 2947 blocks, 156 turns
+test: 35904 slots, 5509 blocks, 312 turns
+best val step 100 alpha 0.6983
+TEST per-slot alpha stock/tuned: 0:0.486/0.832 1:0.573/0.837 2:0.438/0.708 3:0.341/0.634 4:0.340/0.617 5:0.421/0.594 6:0.365/0.576
+[TEST] top1: 0.4313 -> 0.6788 (+57.39 % [+55.86, +58.99]) | greedy_acc: 0.9960 -> 2.5952 (+160.56 % [+152.27, +168.48]) | spec_acc: 0.9880 -> 2.7174 (+175.05 % [+167.35, +182.50])
+== A1t agent(156) -> agent2(312) tv
+train: 19253 slots, 2947 blocks, 156 turns
+test: 35904 slots, 5509 blocks, 312 turns
+best val step 550 alpha 0.6919
+TEST per-slot alpha stock/tuned: 0:0.486/0.825 1:0.573/0.831 2:0.438/0.703 3:0.341/0.629 4:0.340/0.609 5:0.421/0.587 6:0.365/0.569
+[TEST] top1: 0.4313 -> 0.6766 (+56.88 % [+55.41, +58.48]) | greedy_acc: 0.9960 -> 2.5885 (+159.89 % [+151.40, +168.18]) | spec_acc: 0.9880 -> 2.6707 (+170.32 % [+162.77, +177.80])
+== A2 agent2(312) -> agent(156) kl
+train: 35904 slots, 5509 blocks, 312 turns
+test: 19253 slots, 2947 blocks, 156 turns
+best val step 500 alpha 0.6958
+TEST per-slot alpha stock/tuned: 0:0.476/0.826 1:0.556/0.843 2:0.448/0.725 3:0.355/0.649 4:0.344/0.626 5:0.421/0.596 6:0.355/0.564
+[TEST] top1: 0.4307 -> 0.6858 (+59.23 % [+57.18, +61.36]) | greedy_acc: 1.0322 -> 2.6132 (+153.16 % [+143.74, +163.66]) | spec_acc: 0.9927 -> 2.7093 (+172.92 % [+163.86, +182.08])
+== J1 mix0-11+real+agent -> agent2
+train: 131095 slots, 18962 blocks, 198 turns
+test: 35904 slots, 5509 blocks, 312 turns
+best val step 550 alpha 0.6717
+TEST per-slot alpha stock/tuned: 0:0.486/0.820 1:0.573/0.823 2:0.438/0.695 3:0.341/0.618 4:0.340/0.593 5:0.421/0.577 6:0.365/0.554
+[TEST] top1: 0.4313 -> 0.6707 (+55.53 % [+54.08, +57.01]) | greedy_acc: 0.9960 -> 2.5694 (+157.97 % [+149.87, +165.75]) | spec_acc: 0.9880 -> 2.6280 (+166.00 % [+159.06, +173.05])
+== J2 mix0-11+real+agent -> mix12-15
+train: 131095 slots, 18962 blocks, 198 turns
+test: 16665 slots, 2388 blocks, 8 turns
+best val step 550 alpha 0.6717
+TEST per-slot alpha stock/tuned: 0:0.652/0.614 1:0.559/0.514 2:0.506/0.465 3:0.456/0.420 4:0.427/0.392 5:0.387/0.352 6:0.354/0.325
+[TEST] top1: 0.4778 -> 0.4458 (-6.69 % [-8.50, -5.09]) | greedy_acc: 2.0406 -> 1.8145 (-11.08 % [-13.95, -8.55]) | spec_acc: 1.9807 -> 1.7124 (-13.55 % [-15.77, -11.38])
+== J3 mix0-11+real+agent -> real (in train! sanity only)
+train: 71754 slots, 10470 blocks, 180 turns
+test: 59341 slots, 8492 blocks, 18 turns
+best val step 300 alpha 0.6849
+TEST per-slot alpha stock/tuned: 0:0.690/0.642 1:0.582/0.537 2:0.515/0.475 3:0.470/0.431 4:0.434/0.393 5:0.390/0.356 6:0.369/0.332
+[TEST] top1: 0.4925 -> 0.4580 (-7.01 % [-8.10, -5.92]) | greedy_acc: 2.0543 -> 1.8229 (-11.26 % [-12.80, -9.83]) | spec_acc: 2.0439 -> 1.7428 (-14.73 % [-15.95, -13.54])

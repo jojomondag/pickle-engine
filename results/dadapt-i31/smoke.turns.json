@@ -1,0 +1,20 @@
+[
+ {
+  "session": "real_chat",
+  "turn": 1,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_code",
+  "turn": 1,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_mixed",
+  "turn": 1,
+  "tokens": 1239,
+  "reasoning": 554
+ }
+]

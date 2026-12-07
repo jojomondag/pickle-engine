@@ -1,0 +1,110 @@
+[
+ {
+  "session": "real_chat",
+  "turn": 1,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_code",
+  "turn": 1,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_mixed",
+  "turn": 1,
+  "tokens": 1239,
+  "reasoning": 554
+ },
+ {
+  "session": "real_chat",
+  "turn": 2,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_code",
+  "turn": 2,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_mixed",
+  "turn": 2,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_chat",
+  "turn": 3,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_code",
+  "turn": 3,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_mixed",
+  "turn": 3,
+  "tokens": 1500,
+  "reasoning": 586
+ },
+ {
+  "session": "real_chat",
+  "turn": 4,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_code",
+  "turn": 4,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_mixed",
+  "turn": 4,
+  "tokens": 1459,
+  "reasoning": 709
+ },
+ {
+  "session": "real_chat",
+  "turn": 5,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_code",
+  "turn": 5,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_mixed",
+  "turn": 5,
+  "tokens": 1164,
+  "reasoning": 390
+ },
+ {
+  "session": "real_chat",
+  "turn": 6,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_code",
+  "turn": 6,
+  "tokens": 1500,
+  "reasoning": 1500
+ },
+ {
+  "session": "real_mixed",
+  "turn": 6,
+  "tokens": 1248,
+  "reasoning": 592
+ }
+]

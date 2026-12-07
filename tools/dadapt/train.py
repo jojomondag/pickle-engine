@@ -22,6 +22,7 @@ ap.add_argument("--mode", default="head", choices=["scalar", "head", "head_cb"])
 ap.add_argument("--tdraft", type=float, default=0.7); ap.add_argument("--boot", type=int, default=2000)
 ap.add_argument("--ckpt", default="/home/josef/Work/basalt-test/ckpt/Qwen4-35B-A3B-Dflash2/model.safetensors")
 ap.add_argument("--save", default="")
+ap.add_argument("--drop-test-turns", default="", help="comma list of test turn ids to drop (sensitivity)")
 ap.add_argument("--rounds", action="store_true", help="engine-level estimate on the test file's VRF2 rounds")
 ap.add_argument("--gate", action="store_true", help="train on and apply the tuned head only to slots inside a tool call")
 ap.add_argument("--examples", default="", help="tokenizer.json: print the most common tokens fixed by tuning")
@@ -33,7 +34,7 @@ def load(specs, tag):
     parts = []
     for si, spec in enumerate(specs):
         path, _, sel = spec.partition(":")
-        d = dict(np.load(path))
+        d = {k: v for k, v in np.load(path).items() if not k.startswith("r_")}
         if sel:   # turn range lo-hi (inclusive lo, exclusive hi); mN:lo-hi selects turn % N in [lo, hi)
             tv = d["turn"]
             if sel.startswith("m"):
@@ -131,6 +132,10 @@ def report(name, B, sc_stock, sc_tuned, boot=a.boot):
     return res
 
 tr_np = load(a.train, "train"); te_np = load(a.test, "test")
+DROP = {int(x) for x in a.drop_test_turns.split(",") if x}
+if DROP:
+    km = np.array([int(t) % 100000 not in DROP for t in te_np["turn"]]); te_np = {k: v[km] for k, v in te_np.items()}
+    print(f"test after dropping turns {sorted(DROP)}: {len(te_np['y'])} slots")
 # validation = last val_frac of the training turns (by turn id), for step selection only
 ut = np.unique(tr_np["turn"]); nval = max(1, int(len(ut) * a.val_frac)); vturns = set(ut[-nval:])
 vm = np.array([t in vturns for t in tr_np["turn"]])
@@ -209,6 +214,8 @@ if a.rounds:
     for i in range(len(te_np["y"])):
         key.setdefault((int(te_np["turn"][i]) % 100000, int(te_np["F"][i])), {})[int(te_np["slot"][i])] = i
     meas = 0; tok = 0; gain0 = 0.0; gain1 = 0.0; nd = 0; miss = 0; full = 0
+    keep = np.array([int(t) not in DROP for t in d["r_turn"]])
+    d = {k: (v[keep] if k.startswith("r_") else v) for k, v in d.items()}
     for t, p0, k, kind, acc in zip(d["r_turn"], d["r_p0"], d["r_k"], d["r_kind"], d["r_acc"]):
         tok += acc + 1
         if kind != 1 or k == 0:
@@ -235,6 +242,12 @@ if a.examples:
         bad = torch.where((c0 != TE["y"]) & (c1 == TE["y"]))[0][:40].tolist()
         from collections import Counter
         allbad = torch.where((c0 != TE["y"]) & (c1 == TE["y"]))[0].tolist()
+        al0, _ = metrics(TE, m.scores(TE, stock=True)); al1, _ = metrics(TE, m.scores(TE))
+        import re as _re
+        tmpl = np.array([bool(_re.search(r"[<>=]|function|parameter|Ċ|tool_call", vocab.get(int(y), "")) or int(y) >= 248000)
+                         for y in TE["y"].tolist()])
+        for nm, mk in [("template tokens (<>=, function, parameter, newline, specials)", tmpl), ("other tokens", ~tmpl)]:
+            print(f"alpha by target class, {nm}: share {mk.mean():.3f}  stock {al0[mk].mean():.3f}  tuned {al1[mk].mean():.3f}")
         print("fixed by tuning (y / stock-pick):", Counter((vocab.get(int(TE["y"][i]), "?"), vocab.get(int(c0[i]), "?")) for i in allbad).most_common(25))
 if a.save:
     torch.save({k: v.cpu() for k, v in m.state_dict().items()}, a.save)
