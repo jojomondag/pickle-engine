@@ -9,20 +9,20 @@ P=$PWD/build/apps/qwengine-profile
 CK=$HOME/Work/basalt-test/ckpt
 stage=${1:-all}
 if [[ $stage == all || $stage == bench ]]; then
-# one round (off, A, B, AB: ~6 min) per lock hold, released between rounds
-for i in ${ROUNDS:-1 2 3 4 5}; do
-  log "round $i waiting for lock"
+# rounds 1, 2 one lock hold each, then 3-5 in one ~10 min hold (the queue was losing every gap)
+for grp in ${GROUPS_:-1 2 3,4,5}; do
+  log "rounds $grp waiting for lock"
   flock $HOME/.pickle-gpu.lock env PICKLE_LOCK_HELD=1 bash -c '
-    for side in off A B AB; do
-      [[ -f results/bench-i32-w2-${side}'$i'.json ]] && continue
+    for i in '"${grp//,/ }"'; do for side in off A B AB; do
+      [[ -f results/bench-i32-w2-${side}$i.json ]] && continue
       envs=""
       [[ $side == A ]] && envs="PICKLE_QSA_FIXED_SPLITS=1"
       [[ $side == B ]] && envs="PICKLE_SMALL_PREFILL=1"
       [[ $side == AB ]] && envs="PICKLE_QSA_FIXED_SPLITS=1 PICKLE_SMALL_PREFILL=1"
-      echo "$(date +%T) bench ${side}'$i' start ($envs)" >> '$L'
-      env $envs PICKLE_HOST= PICKLE_SKIP_CTEST=1 timeout 900 bench/pickle-bench i32-w2-${side}'$i' > results/i32-w2-${side}'$i'.out 2>&1
-      echo "$(date +%T) bench ${side}'$i' rc=$?" >> '$L'
-    done'
+      echo "$(date +%T) bench ${side}$i start ($envs)" >> '$L'
+      env $envs PICKLE_HOST= PICKLE_SKIP_CTEST=1 timeout 900 bench/pickle-bench i32-w2-${side}$i > results/i32-w2-${side}$i.out 2>&1
+      echo "$(date +%T) bench ${side}$i rc=$?" >> '$L'
+    done; done'
 done
 fi
 if [[ $stage == all || $stage == ab ]]; then
