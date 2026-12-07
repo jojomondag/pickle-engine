@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""pickle-gate -- the numeric gate (docs/LIVING-ARCHITECTURE.md §6): a candidate build/config
+against a FROZEN REFERENCE on a fixed text set. Prints PASS/FAIL with the numbers.
+
+  tools/pickle-gate ref                 write the frozen reference from this build + env
+  tools/pickle-gate check [--exact]     candidate (this build + env/--env) vs the reference
+  tools/pickle-gate compare REF CAND    offline: two dumps (+ their .term.json if present)
+
+Run it on the GPU machine under the GPU lock, e.g. from the desktop:
+  bench/on-aidator 'tools/pickle-gate check --env PICKLE_SMALL_PREFILL=1 --tag small'
+
+What it measures (the text set is tests/gate/spec.txt: chat, code, SVG, prose, license prose,
+tool-call JSON, and the last 512 positions of a ~100K-token sample; synthetic/public text only):
+  1. Distribution (teacher-forced, `qwengine-profile --gate`): per position the reference's
+     top-32 logits + full log-sum-exp; the candidate's logits at the reference's top-32 ids.
+     mean / max KL(reference || candidate) (exact over the reference top-32, the remaining
+     tail mass as one bucket: a lower bound of the full KL, tight when the tail is < 1e-3),
+     argmax agreement, top-5 overlap, perplexity ratio on the reference text, bit-identical
+     rows (top-32 ids+logits and lse identical).
+  2. Termination: tests/gate/term.json greedy requests (thinking off) through a real
+     qwengine-serve (the bench's server flags): does each end with EOS at the same token
+     count, and is the text identical.
+Thresholds: --exact (exact levers): every row bit-identical and every termination identical.
+Default (numeric levers): the PICKLE_GATE_* limits below, set from the measured noise floor
+(docs/LIVING-ARCHITECTURE.md §6.1).
+"""
+import argparse, hashlib, json, os, subprocess, sys, time, urllib.request
+from pathlib import Path
+
+try:
+    import numpy as np
+except ImportError:  # aidator's system python has no numpy: use (or make) a private venv
+    venv = Path.home() / ".cache/pickle-gate-venv"
+    if not (venv / "bin/python").exists():
+        subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+        subprocess.run([str(venv / "bin/pip"), "install", "-q", "numpy"], check=True)
+    os.execv(str(venv / "bin/python"), [str(venv / "bin/python"), *sys.argv])
+
+ROOT = Path(__file__).resolve().parent.parent
+GATE = ROOT / "tests" / "gate"
+K = 32
+ROW = np.dtype([("item", "<i4"), ("pos", "<i4"), ("target", "<i4"), ("lse", "<f4"), ("tgt", "<f4"),
+                ("ids", "<i4", K), ("vals", "<f4", K), ("gath", "<f4", K)])
+CKPT = Path(os.environ.get("PICKLE_CKPT", Path.home() / "Work/basalt-test/ckpt"))
+MODEL = os.environ.get("PICKLE_MODEL_DIR", str(CKPT / "Qwen4-35B-A3B-OpenUncensored-NVFP4-qe"))
+DFLASH = os.environ.get("PICKLE_DFLASH_DIR", str(CKPT / "Qwen4-35B-A3B-Dflash2"))
+
+# numeric-lever limits (override with the env knob); justified in LIVING-ARCHITECTURE §6.1
+LIM = {
+    "argmax_min": float(os.environ.get("PICKLE_GATE_ARGMAX_MIN", "0.97")),
+    "top5_min": float(os.environ.get("PICKLE_GATE_TOP5_MIN", "0.95")),
+    "kl_mean_max": float(os.environ.get("PICKLE_GATE_KL_MAX", "0.01")),
+    "kl_max_max": float(os.environ.get("PICKLE_GATE_KL_MAXROW", "1.0")),
+    "ppl_ratio_max": float(os.environ.get("PICKLE_GATE_PPL_MAX", "1.01")),
+    "term_eos_min": float(os.environ.get("PICKLE_GATE_EOS_MIN", "1.0")),   # share of prompts: EOS state same
+    "term_len_tol": float(os.environ.get("PICKLE_GATE_LEN_TOL", "0.25")),  # |len diff| / ref len allowed
+}
+
+
+def sha256(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def identity():
+    try:
+        return subprocess.run([str(ROOT / "tools/pickle-identity"), str(ROOT)], capture_output=True,
+                              text=True, timeout=60).stdout.strip() or "noid"
+    except Exception:
+        return "noid"
+
+
+def run_dump(a, out, ref=None):
+    exe = str(Path(a.build) / "apps/qwengine-profile")
+    cmd = [exe, "--model-dir", MODEL, "--ctx", str(a.ctx), "--prefill-chunk", str(a.chunk),
+           "--gate", str(GATE / "spec.txt"), "--gate-out", str(out)]
+    if ref:
+        cmd += ["--gate-ref", str(ref)]
+    t = time.time()
+    p = subprocess.run(cmd, env=a.env, capture_output=True, text=True)
+    if p.returncode != 0:
+        sys.exit(f"gate dump failed ({p.returncode}):\n{p.stderr[-3000:]}")
+    lines = [l for l in p.stdout.splitlines() if l.startswith("gate ")]
+    print(f"  dump {out.name}: {lines[-1] if lines else '?'} (wall {time.time() - t:.0f} s)", flush=True)
+    return lines
+
+
+def run_term(a, out):
+    spec = json.loads((GATE / "term.json").read_text())
+    exe = str(Path(a.build) / "apps/qwengine-serve")
+    port = a.port
+    env = dict(a.env, PICKLE_DET_WARMUP="1", PICKLE_LOOP_GUARD="0")
+    cmd = [exe, "--model-dir", MODEL, "--dflash-dir", DFLASH, "--ctx", "32768", "--prefill-chunk",
+           str(a.chunk), "--kv", "k8v8", "--spec", "auto", "--host", "127.0.0.1", "--port", str(port)]
+    log = open(str(out) + ".server.log", "w")
+    t = time.time()
+    srv = subprocess.Popen(cmd, env=env, stdout=log, stderr=log)
+    res = []
+    try:
+        for _ in range(300):
+            if srv.poll() is not None:
+                sys.exit(f"server died, see {log.name}")
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=2)
+                break
+            except Exception:
+                time.sleep(1)
+        for q in spec["prompts"]:
+            body = {"model": "qwen4", "messages": [{"role": "user", "content": q}], "max_tokens": spec["cap"],
+                    "temperature": 0, "enable_thinking": False}
+            r = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
+                                       data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+            d = json.loads(urllib.request.urlopen(r, timeout=300).read())
+            c = d["choices"][0]
+            text = (c["message"].get("reasoning_content") or "") + "\x00" + (c["message"].get("content") or "")
+            res.append({"finish": c.get("finish_reason"), "n": d.get("usage", {}).get("completion_tokens"),
+                        "sha": hashlib.sha256(text.encode()).hexdigest()[:16]})
+    finally:
+        srv.terminate()
+        try:
+            srv.wait(30)
+        except Exception:
+            srv.kill()
+    d = {"cap": spec["cap"], "results": res}
+    Path(out).write_text(json.dumps(d, indent=1))
+    eos = sum(r["finish"] == "stop" for r in res)
+    print(f"  term {Path(out).name}: {eos}/{len(res)} EOS before cap {spec['cap']} (wall {time.time() - t:.0f} s)",
+          flush=True)
+    return d
+
+
+def load(p):
+    return np.fromfile(p, dtype=ROW)
+
+
+def names():
+    out = []
+    for l in (GATE / "spec.txt").read_text().splitlines():
+        f = l.split()
+        if len(f) >= 4 and f[0] == "score":
+            out.append(f[1])
+    return out
+
+
+def metrics(R, C):
+    if len(R) != len(C) or not (np.array_equal(R["pos"], C["pos"]) and np.array_equal(R["target"], C["target"])):
+        sys.exit(f"row mismatch: ref {len(R)} rows, cand {len(C)} rows (different text set?)")
+    lp_r = R["vals"].astype(np.float64) - R["lse"][:, None]
+    p_r = np.exp(lp_r)
+    lp_c = C["gath"].astype(np.float64) - C["lse"][:, None]
+    p_c = np.exp(lp_c)
+    kl = (p_r * (lp_r - lp_c)).sum(1)
+    tr = np.clip(1 - p_r.sum(1), 0, 1)
+    tc = np.clip(1 - p_c.sum(1), 1e-12, 1)
+    kl += np.where(tr > 1e-12, tr * np.log(np.maximum(tr, 1e-300) / tc), 0.0)
+    kl = np.maximum(kl, 0.0)
+    top5 = np.array([len(set(a[:5]) & set(b[:5])) / 5 for a, b in zip(R["ids"], C["ids"])])
+    nll_r = R["lse"].astype(np.float64) - R["tgt"]
+    nll_c = C["lse"].astype(np.float64) - C["tgt"]
+    bit = (R["lse"] == C["lse"]) & (R["ids"] == C["ids"]).all(1) & (R["vals"] == C["vals"]).all(1)
+    am = R["ids"][:, 0] == C["ids"][:, 0]
+    return {"rows": int(len(R)), "bit_identical": int(bit.sum()), "argmax": float(am.mean()),
+            "argmax_rows": int(am.sum()), "top5": float(top5.mean()), "kl_mean": float(kl.mean()),
+            "kl_max": float(kl.max()), "kl_p99": float(np.quantile(kl, 0.99)),
+            "ppl_ref": float(np.exp(nll_r.mean())), "ppl_cand": float(np.exp(nll_c.mean())),
+            "ppl_ratio": float(np.exp(nll_c.mean() - nll_r.mean())), "_kl": kl, "_am": am, "_bit": bit}
+
+
+def term_cmp(tr, tc):
+    a, b = tr["results"], tc["results"]
+    same_text = sum(x["sha"] == y["sha"] for x, y in zip(a, b))
+    same_eos = sum((x["finish"] == "stop") == (y["finish"] == "stop") for x, y in zip(a, b))
+    same_len = sum(x["n"] == y["n"] for x, y in zip(a, b))
+    rel = [abs(x["n"] - y["n"]) / max(1, x["n"]) for x, y in zip(a, b)]
+    return {"prompts": len(a), "same_text": same_text, "same_eos_state": same_eos, "same_len": same_len,
+            "max_len_rel_diff": max(rel) if rel else 0.0,
+            "ref_eos": sum(x["finish"] == "stop" for x in a), "cand_eos": sum(y["finish"] == "stop" for y in b)}
+
+
+def verdict(m, t, exact):
+    fails = []
+    if exact:
+        if m["bit_identical"] != m["rows"]:
+            fails.append(f"bit-identical {m['bit_identical']}/{m['rows']} rows")
+        if t and t["same_text"] != t["prompts"]:
+            fails.append(f"termination text identical {t['same_text']}/{t['prompts']}")
+    else:
+        if m["argmax"] < LIM["argmax_min"]: fails.append(f"argmax {m['argmax']:.4f} < {LIM['argmax_min']}")
+        if m["top5"] < LIM["top5_min"]: fails.append(f"top5 {m['top5']:.4f} < {LIM['top5_min']}")
+        if m["kl_mean"] > LIM["kl_mean_max"]: fails.append(f"mean KL {m['kl_mean']:.2e} > {LIM['kl_mean_max']}")
+        if m["kl_max"] > LIM["kl_max_max"]: fails.append(f"max KL {m['kl_max']:.3f} > {LIM['kl_max_max']}")
+        if m["ppl_ratio"] > LIM["ppl_ratio_max"]: fails.append(f"PPL ratio {m['ppl_ratio']:.4f} > {LIM['ppl_ratio_max']}")
+        if t:
+            if t["same_eos_state"] < LIM["term_eos_min"] * t["prompts"]:
+                fails.append(f"EOS state same {t['same_eos_state']}/{t['prompts']}")
+            if t["max_len_rel_diff"] > LIM["term_len_tol"]:
+                fails.append(f"termination length diff {t['max_len_rel_diff']:.2f} > {LIM['term_len_tol']}")
+    return fails
+
+
+def report(R, C, tr, tc, exact, out_json=None, label=""):
+    m = metrics(R, C)
+    nm = names()
+    print(f"{'item':>9s} {'rows':>5s} {'bitsame':>7s} {'argmax':>7s} {'meanKL':>9s} {'maxKL':>8s}")
+    for i, n in enumerate(nm):
+        s = R["item"] == i
+        if s.any():
+            print(f"{n:>9s} {int(s.sum()):5d} {int(m['_bit'][s].sum()):7d} {m['_am'][s].mean():7.4f} "
+                  f"{m['_kl'][s].mean():9.2e} {m['_kl'][s].max():8.4f}")
+    print(f"{'all':>9s} {m['rows']:5d} {m['bit_identical']:7d} {m['argmax']:7.4f} {m['kl_mean']:9.2e} {m['kl_max']:8.4f}")
+    print(f"  argmax {m['argmax_rows']}/{m['rows']} = {m['argmax']:.4f}, top-5 overlap {m['top5']:.4f}, "
+          f"KL mean {m['kl_mean']:.3e} p99 {m['kl_p99']:.3e} max {m['kl_max']:.3e}, "
+          f"PPL ref {m['ppl_ref']:.4f} cand {m['ppl_cand']:.4f} ratio {m['ppl_ratio']:.5f}")
+    t = term_cmp(tr, tc) if tr and tc else None
+    if t:
+        print(f"  termination: EOS ref {t['ref_eos']}/{t['prompts']} cand {t['cand_eos']}/{t['prompts']}, "
+              f"same EOS state {t['same_eos_state']}, same length {t['same_len']}, same text {t['same_text']}, "
+              f"max length diff {t['max_len_rel_diff'] * 100:.1f} %")
+    fails = verdict(m, t, exact)
+    mode = "exact" if exact else "numeric"
+    print(f"GATE {'PASS' if not fails else 'FAIL'} ({mode}{', ' + label if label else ''})" +
+          ("" if not fails else ": " + "; ".join(fails)))
+    if out_json:
+        d = {k: v for k, v in m.items() if not k.startswith("_")}
+        Path(out_json).write_text(json.dumps({"label": label, "mode": mode, "pass": not fails, "fails": fails,
+                                              "dist": d, "term": t, "limits": LIM}, indent=1))
+    return not fails
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["ref", "check", "compare"])
+    ap.add_argument("files", nargs="*")
+    ap.add_argument("--build", default=str(ROOT / "build"))
+    ap.add_argument("--ref", default="", help="reference .bin (default: tests/gate/REFERENCE)")
+    ap.add_argument("--env", action="append", default=[], help="K=V for the candidate's engine launches")
+    ap.add_argument("--chunk", type=int, default=4096, help="prefill chunk (4096 = the live server)")
+    ap.add_argument("--ctx", type=int, default=131072)
+    ap.add_argument("--port", type=int, default=8193)
+    ap.add_argument("--tag", default="cand")
+    ap.add_argument("--exact", action="store_true", help="exact lever: require bit-identical")
+    ap.add_argument("--no-term", action="store_true")
+    ap.add_argument("--out", default="", help="ref: output .bin (default results/gate/ref-<identity>.bin)")
+    a = ap.parse_args()
+    env_list, a.env = a.env, dict(os.environ, PATH="/opt/cuda/bin:" + os.environ.get("PATH", ""))
+    for kv in env_list:
+        k, v = kv.split("=", 1)
+        a.env[k] = v
+    gdir = ROOT / "results" / "gate"
+    gdir.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    if a.cmd == "compare":
+        R, C = load(a.files[0]), load(a.files[1])
+        tr = tc = None
+        if all(os.path.exists(f + ".term.json") for f in a.files[:2]):
+            tr, tc = (json.loads(Path(f + ".term.json").read_text()) for f in a.files[:2])
+        ok = report(R, C, tr, tc, a.exact)
+        sys.exit(0 if ok else 1)
+    if a.cmd == "ref":
+        ident = identity()
+        out = Path(a.out) if a.out else gdir / f"ref-{ident}.bin"
+        run_dump(a, out)
+        if not a.no_term:
+            run_term(a, str(out) + ".term.json")
+        rows = len(load(out))
+        meta = {"identity": ident, "file": str(out.relative_to(ROOT)) if out.is_relative_to(ROOT) else str(out),
+                "sha256": sha256(out), "bytes": out.stat().st_size, "rows": rows, "chunk": a.chunk,
+                "spec_sha256": sha256(GATE / "spec.txt"), "term_sha256": sha256(GATE / "term.json"),
+                "git": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True,
+                                      text=True).stdout.strip(),
+                "env": {k: v for k, v in a.env.items() if k.startswith(("PICKLE_", "QW_"))}}
+        if not a.out:
+            (GATE / "REFERENCE.json").write_text(json.dumps(meta, indent=1) + "\n")
+        print(json.dumps(meta, indent=1))
+        print(f"reference written in {time.time() - t0:.0f} s")
+        return
+    # check
+    if a.ref:
+        ref = Path(a.ref)
+    else:
+        meta = json.loads((GATE / "REFERENCE.json").read_text())
+        ref = ROOT / meta["file"]
+        if not ref.exists() or sha256(ref) != meta["sha256"]:
+            sys.exit(f"reference {ref} missing or its sha256 differs from tests/gate/REFERENCE.json; "
+                     f"regenerate on the reference build with `tools/pickle-gate ref`")
+    out = gdir / f"cand-{a.tag}.bin"
+    run_dump(a, out, ref)
+    tr = tc = None
+    if not a.no_term and os.path.exists(str(ref) + ".term.json"):
+        tc = run_term(a, str(out) + ".term.json")
+        tr = json.loads(Path(str(ref) + ".term.json").read_text())
+    ok = report(load(ref), load(out), tr, tc, a.exact, gdir / f"gate-{a.tag}.json", a.tag)
+    print(f"gate wall time {time.time() - t0:.0f} s")
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

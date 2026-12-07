@@ -1,0 +1,64 @@
+<|im_start|>user
+Draw a simple SVG of a house with a tree and the sun. Use clean shapes and a few colors.<|im_end|>
+<|im_start|>assistant
+<think></think>Here is a simple scene with a house, a tree and the sun:
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">
+  <!-- Sky -->
+  <rect x="0" y="0" width="400" height="300" fill="#bfe3ff"/>
+  <!-- Sun with rays -->
+  <g transform="translate(330, 60)">
+    <circle cx="0" cy="0" r="28" fill="#ffd23f"/>
+    <g stroke="#ffd23f" stroke-width="4" stroke-linecap="round">
+      <line x1="0" y1="-40" x2="0" y2="-52"/>
+      <line x1="0" y1="40" x2="0" y2="52"/>
+      <line x1="-40" y1="0" x2="-52" y2="0"/>
+      <line x1="40" y1="0" x2="52" y2="0"/>
+      <line x1="28" y1="28" x2="37" y2="37"/>
+      <line x1="-28" y1="28" x2="-37" y2="37"/>
+      <line x1="28" y1="-28" x2="37" y2="-37"/>
+      <line x1="-28" y1="-28" x2="-37" y2="-37"/>
+    </g>
+  </g>
+  <!-- Ground -->
+  <rect x="0" y="230" width="400" height="70" fill="#7cc66a"/>
+  <path d="M0 230 Q 100 215 200 230 T 400 230 V 240 H 0 Z" fill="#6bb35a"/>
+  <!-- House body -->
+  <rect x="90" y="150" width="140" height="90" fill="#f4e1c1" stroke="#8a6d4b" stroke-width="2"/>
+  <!-- Roof -->
+  <polygon points="80,152 160,95 240,152" fill="#c0392b" stroke="#7f2318" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Chimney -->
+  <rect x="195" y="105" width="16" height="30" fill="#8e44ad"/>
+  <!-- Door -->
+  <rect x="145" y="190" width="30" height="50" rx="3" fill="#8a5a33"/>
+  <circle cx="169" cy="216" r="2.5" fill="#f1c40f"/>
+  <!-- Windows -->
+  <g fill="#ffffff" stroke="#5d7a99" stroke-width="2">
+    <rect x="105" y="170" width="28" height="24"/>
+    <rect x="187" y="170" width="28" height="24"/>
+  </g>
+  <g stroke="#5d7a99" stroke-width="1.5">
+    <line x1="119" y1="170" x2="119" y2="194"/>
+    <line x1="105" y1="182" x2="133" y2="182"/>
+    <line x1="201" y1="170" x2="201" y2="194"/>
+    <line x1="187" y1="182" x2="215" y2="182"/>
+  </g>
+  <!-- Path -->
+  <path d="M150 240 Q 140 265 120 300 H 200 Q 180 265 170 240 Z" fill="#d9c7a0"/>
+  <!-- Tree -->
+  <rect x="290" y="175" width="18" height="60" fill="#7a4e2d"/>
+  <circle cx="299" cy="160" r="34" fill="#2e8b57"/>
+  <circle cx="276" cy="175" r="24" fill="#3a9d63"/>
+  <circle cx="322" cy="175" r="24" fill="#3a9d63"/>
+  <!-- Clouds -->
+  <g fill="#ffffff" opacity="0.9">
+    <ellipse cx="80" cy="60" rx="34" ry="14"/>
+    <ellipse cx="105" cy="52" rx="24" ry="14"/>
+    <ellipse cx="200" cy="40" rx="28" ry="11"/>
+    <ellipse cx="220" cy="34" rx="18" ry="10"/>
+  </g>
+</svg>
+```
+
+The scene uses a `viewBox` of 400 by 300, so it scales cleanly to any size. The sun's rays are drawn in a group that is translated to the sun's center, which keeps the coordinates simple. You can change the colors in the `fill` attributes, or move the tree by editing the `x` and `cx` values of its trunk and leaves.<|im_end|>

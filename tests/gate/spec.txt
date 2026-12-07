@@ -1,0 +1,9 @@
+# tools/pickle-gate text set: `score <name> <file> <n>` = teacher-force the file, score its last n positions.
+# Synthetic or public text only (never user conversations). Changing this file invalidates the reference.
+score chat corpus/chat.txt 100000
+score code corpus/code.txt 100000
+score svg corpus/svg.txt 100000
+score prose corpus/prose.txt 100000
+score license corpus/prose_license.txt 100000
+score toolcall corpus/toolcall.txt 100000
+score long100k corpus/long.txt 512
