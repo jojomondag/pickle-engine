@@ -36,11 +36,12 @@ void set_socket_option(socket_t socket, int level, int option, const T& value) n
 } // namespace
 
 RequestJson parse_json_body(const httplib::Request& request) {
-    // PICKLE_FAST_JSON=0 turns the fast exact parser off (serve/fast_json.h); PICKLE_FAST_JSON_CHECK=1
+    // PICKLE_FAST_JSON=1 turns the fast exact parser on (serve/fast_json.h; default OFF: -0.9 ms per
+    // turn, 0.6 % of wall, judged too small for a hand-written parser on the request path); PICKLE_FAST_JSON_CHECK=1
     // parses every body with both and logs any difference (the nlohmann result is used then).
     static const bool fast = [] {
         const char* v = std::getenv("PICKLE_FAST_JSON");
-        return v == nullptr || *v == '\0' || std::atoi(v) != 0;
+        return v != nullptr && std::atoi(v) != 0;
     }();
     static const bool check = [] {
         const char* v = std::getenv("PICKLE_FAST_JSON_CHECK");
