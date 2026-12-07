@@ -57,7 +57,15 @@ std::uint64_t window_hash(const TokenId* tokens, std::uint32_t length) {
 
 } // namespace
 
-void PromptLookup::WindowTable::insert(std::uint64_t key, std::uint32_t end) {
+int PromptLookup::key_mode() noexcept {
+    static const int mode = [] {
+        const char* v = std::getenv("PICKLE_LOOKUP_KEY");
+        return v != nullptr ? std::atoi(v) : 0;
+    }();
+    return mode;
+}
+
+std::uint32_t PromptLookup::WindowTable::insert(std::uint64_t key, std::uint32_t end) {
     if ((size + 1) * 2 > keys.size()) {
         std::vector<std::uint64_t> old_keys = std::move(keys);
         std::vector<std::uint32_t> old_ends = std::move(ends);
@@ -66,7 +74,7 @@ void PromptLookup::WindowTable::insert(std::uint64_t key, std::uint32_t end) {
         ends.assign(capacity, 0);
         size = 0;
         for (std::size_t slot = 0; slot < old_keys.size(); ++slot) {
-            if (old_ends[slot] != 0) { insert(old_keys[slot], old_ends[slot] - 1); }
+            if (old_ends[slot] != 0) { (void)insert(old_keys[slot], old_ends[slot] - 1); }
         }
     }
     const std::size_t mask = keys.size() - 1;
@@ -75,11 +83,12 @@ void PromptLookup::WindowTable::insert(std::uint64_t key, std::uint32_t end) {
             keys[slot] = key;
             ends[slot] = end + 1;
             ++size;
-            return;
+            return 0;
         }
         if (keys[slot] == key) {
-            ends[slot] = end + 1;
-            return;
+            const std::uint32_t old = ends[slot];
+            ends[slot]              = end + 1;
+            return old;
         }
     }
 }
@@ -100,12 +109,18 @@ void PromptLookup::WindowTable::clear() noexcept {
 }
 
 void PromptLookup::index_until(std::span<const TokenId> context, std::size_t end) {
+    const bool chain = key_mode() != 0;
+    if (chain && end > indexed_) {
+        for (auto& p : prev_) p.resize(end, 0);
+    }
     for (std::size_t position = indexed_; position < end; ++position) {
         for (std::size_t window = 0; window < kWindows.size(); ++window) {
             const std::uint32_t length = kWindows[window];
             if (position + 1 < length) { continue; }
-            tables_[window].insert(window_hash(context.data() + position + 1 - length, length),
-                                   static_cast<std::uint32_t>(position));
+            const std::uint32_t old =
+                tables_[window].insert(window_hash(context.data() + position + 1 - length, length),
+                                       static_cast<std::uint32_t>(position));
+            if (chain) prev_[window][position] = old;
         }
     }
     if (end > indexed_) {
@@ -120,6 +135,7 @@ std::uint32_t PromptLookup::propose(std::span<const TokenId> context, std::span<
     const std::size_t length = context.size();
     if (indexed_ > length || (indexed_ != 0 && context[indexed_ - 1] != indexed_last_)) {
         for (WindowTable& table : tables_) { table.clear(); }
+        for (auto& p : prev_) p.clear();
         if (lookup_cal_mode() != 2) { estimates_ = {}; }
         indexed_   = 0;
     }
@@ -151,6 +167,54 @@ std::uint32_t PromptLookup::propose(std::span<const TokenId> context, std::span<
         return static_cast<std::uint32_t>(out.size());
     }
     return 0;
+}
+
+std::uint32_t PromptLookup::propose_hint(std::span<const TokenId> context,
+                                         std::span<const TokenId> hint, std::span<TokenId> out) {
+    if (key_mode() == 0 || hint.empty()) { return propose(context, out); }
+    // propose() resets/indexes and finds the engine's own choice (most recent occurrence of the
+    // longest window); then the candidates are scanned and the best by agreement replaces it.
+    const std::uint32_t n0 = propose(context, out);
+    if (n0 == 0) { return 0; }
+    const std::size_t length = context.size();
+    std::size_t best_end = 0, best_match = 0, best_agree = 0;
+    int best_window = -1;
+    for (std::size_t window = 0; window < kWindows.size(); ++window) {
+        const std::uint32_t size = kWindows[window];
+        if (length < size + 1) { continue; }
+        const TokenId* suffix = context.data() + length - size;
+        std::uint32_t end1    = tables_[window].find(window_hash(suffix, size));
+        for (int c = 0; c < kKeyCandidates && end1 != 0; ++c) {
+            const std::size_t end = end1 - 1;
+            end1                  = end < prev_[window].size() ? prev_[window][end] : 0;
+            if (!std::equal(suffix, suffix + size, context.data() + end + 1 - size)) { continue; }
+            std::size_t agree = 0;
+            while (agree < hint.size() && end + 1 + agree < length &&
+                   context[end + 1 + agree] == hint[agree]) {
+                ++agree;
+            }
+            std::size_t match = size;
+            while (match < kMatchLimit && match <= end &&
+                   context[end - match] == context[length - 1 - match]) {
+                ++match;
+            }
+            if (best_window < 0 || agree > best_agree ||
+                (agree == best_agree && match > best_match)) {
+                best_end = end, best_match = match, best_agree = agree;
+                best_window = static_cast<int>(window);
+            }
+        }
+    }
+    if (best_window < 0) { return n0; }
+    const std::size_t period = length - 1 - best_end;
+    for (std::size_t j = 0; j < out.size(); ++j) {
+        const std::size_t source = best_end + 1 + j;
+        out[j]                   = source < length ? context[source] : out[j - period];
+    }
+    proposal_.assign(out.begin(), out.end());
+    proposal_window_ = best_window;
+    proposal_match_  = best_match;
+    return static_cast<std::uint32_t>(out.size());
 }
 
 int PromptLookup::match_bucket(std::size_t match) noexcept {

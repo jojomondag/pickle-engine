@@ -233,6 +233,7 @@ private:
     std::unique_ptr<engine::SessionStore> sessions_;
     std::unique_ptr<engine::ConversationCache> conversations_;  // null when disabled
     text::PromptLookup lookup_;
+    std::uint64_t key_switch_rounds_ = 0;  // PICKLE_LOOKUP_KEY=2 switches (diagnostic)
     std::uint64_t splice_rounds_ = 0;  // PICKLE_SPLICE_SAMPLED rounds that spliced a lookup tail
     std::vector<std::int32_t> seq_;
     std::size_t last_prompt_len_ = 0;  // prompt that started seq_
@@ -976,15 +977,30 @@ void Engine::Impl::process(RequestState& rq) {
             int look_n   = 0;
             float look_p = 0.0F;
             if (lookup_enabled && kmax > 0) {
-                look_n = static_cast<int>(lookup_.propose(
-                    seq_, std::span<TokenId>(look.data(), std::size_t(kmax))));
+                // PICKLE_LOOKUP_KEY: several occurrences per key, chosen by agreement with
+                // the round's DFlash block (PromptLookup::propose_hint).
+                const std::size_t hint_n =
+                    rt_->has_dflash() ? std::size_t(std::max(0, mtp_available)) : 0;
+                look_n = static_cast<int>(lookup_.propose_hint(
+                    seq_, std::span<const TokenId>(mtp_drafts.data(), hint_n),
+                    std::span<TokenId>(look.data(), std::size_t(kmax))));
                 look_n = until_stop(look.data(), look_n);
                 if (look_n > 0) look_p = std::exp(lookup_.log_probability());
             }
-            const engine::SpecDecision choice = controller_->decide(
+            engine::SpecDecision choice = controller_->decide(
                 until_stop(mtp_drafts.data(), std::min(mtp_available, kmax)), look_n, look_p, 0,
                 rt_->has_dflash() && mtp_available > 0 ? mtp_conf.data() : nullptr,
                 rq.sampling.temperature <= 0.0f);
+            // PICKLE_LOOKUP_KEY=2: a DFlash round switches to the lookup proposal when its first
+            // two tokens equal the DFlash block's and it is longer than the chosen width (the copy
+            // DFlash starts, the lookup continues). Exact: lookup drafts are verified one-hot.
+            if (text::PromptLookup::key_mode() == 2 && choice.source == engine::SpecSource::Mtp &&
+                look_n > choice.k && look_n >= 2 && mtp_available >= 2 &&
+                look[0] == mtp_drafts[0] && look[1] == mtp_drafts[1]) {
+                choice.source = engine::SpecSource::Lookup;
+                choice.k      = look_n;
+                ++key_switch_rounds_;
+            }
             record_timed();
             static const bool kLookupSplice = [] {
                 const char* v = std::getenv("WEZGINE_LOOKUP_SPLICE");

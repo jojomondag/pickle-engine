@@ -31,6 +31,15 @@ public:
     std::uint32_t propose_tail(std::span<const TokenId> context, std::span<const TokenId> extra,
                                std::span<TokenId> out, float* log_p) const;
 
+    // PICKLE_LOOKUP_KEY=1 (else the same as propose): every indexed window also links to the previous
+    // occurrence of its hash, and the proposal is chosen among up to kKeyCandidates occurrences per
+    // window (8, 4, 2): the continuation agreeing longest with `hint` (the round's DFlash block), ties
+    // to the longer backward match, then the most recent. Lossless: the target verifies every token.
+    std::uint32_t propose_hint(std::span<const TokenId> context, std::span<const TokenId> hint,
+                               std::span<TokenId> out);
+    static constexpr int kKeyCandidates = 16;
+    [[nodiscard]] static int key_mode() noexcept;
+
     // Scores the last proposal against the round's committed tokens.
     void observe(std::span<const TokenId> committed);
 
@@ -49,7 +58,8 @@ private:
         std::vector<std::uint32_t> ends; // end position + 1; 0 marks an empty slot
         std::size_t size = 0;
 
-        void insert(std::uint64_t key, std::uint32_t end);
+        // Returns the previous end + 1 stored under the key (0 when new).
+        std::uint32_t insert(std::uint64_t key, std::uint32_t end);
         [[nodiscard]] std::uint32_t find(std::uint64_t key) const noexcept;
         void clear() noexcept;
     };
@@ -62,6 +72,8 @@ private:
     void index_until(std::span<const TokenId> context, std::size_t end);
 
     std::array<WindowTable, kWindows.size()> tables_;
+    // PICKLE_LOOKUP_KEY: prev_[w][end] = previous end + 1 of the same window hash (0 = none).
+    std::array<std::vector<std::uint32_t>, kWindows.size()> prev_;
     std::array<Estimate, kWindows.size()> estimates_;
     // PICKLE_LOOKUP_CAL=1: per-token acceptance by match-length bucket (match < 4, < 8, < 16,
     // < 32, >= 32 tokens), counted over every observed proposal and kept across requests and
