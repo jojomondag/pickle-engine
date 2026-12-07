@@ -3298,3 +3298,29 @@ lora worktree there): tokens-weighted +3.0 % [-3.6, +10.1], acceptance 0.453/0.5
 INCONCLUSIVE, no measured loss. Desktop single run with the live configuration (bench-live-lora-0835): QA 20/20,
 code 5/5, svg 1264, codegen 1112, longcode 1035, chat 593, prose 582, prefill 25651, real 810; agent-only run
 bench-live-lora-0832: fixed cost 4.6-6.2 ms per turn at 115K/172K, 0 cache misses in 64 turns.)
+
+### Supervisor worker: wezgine wz17-24 port (branch sup-wezgine-port @ 1fb6fea)
+
+Port of Wezter's new engine commits (wezgine 3f4044d..5f6b3d7) onto main, one commit each, his authorship kept
+(`cherry-pick -x`). All measured on aidator (remote dir Work/pickle-engine-wez), 3 `pickle-bench` runs per side
+(the narrowed order), with `tools/pickle-gate check --exact` against aidator's frozen reference. MEASURED.
+Cumulative stack; each row is compared with the row before it. Means of 3 runs (main: runs 2-3, because run 1 was an outlier at svg 1268).
+
+| commit | what | gate --exact | prefill before -> after | other metrics | verdict |
+|---|---|---|---|---|---|
+| wz18 3f4044d | token-indexed a4x quantize in moe_prefill (x quantized once per token, not per pair) | PASS 8010/8010 (tested on the stack with wz19) | 26466 -> 26600 (+0.5 %, floor 0.1 %) | flat (svg 1297, codegen 1073, real 858) | **KEPT** |
+| wz19 6b3077f | next chunk's CPU PLE gather overlaps layers 2..39; DFlash2 ring skipped for chunks it overwrites anyway | PASS 8010/8010 | 26600 -> 26737 (+0.5 %) | flat | **KEPT** (re-implemented on main's loop; ring still written at snapshot boundaries so restored prefixes stay exact; PICKLE_PREFILL_OVERLAP=0 = old loop) |
+| wz22 fc17347 | PDL across the DFlash2 draft block | PASS (PDL=1) | - | measured with wz24 below | DROPPED, not faster |
+| wz23 d8a7078 | reciprocal FMUL + float2 stores in indexer_score | reciprocal: NOT exact (an exhaustive CPU check over all 2^32 floats found x*RN(1/sqrt128) != RN(x/sqrt128) for 40 % of inputs), so not taken; float2 part PASS | 26737 -> 26686 (-0.2 %) | flat | DROPPED |
+| wz24 5f6b3d7 | PDL on capture_tap / rmsnorm / context_kv_write | PASS (PDL=1) | 26686 -> 26682 | full chain (PICKLE_DFLASH_PDL=1) vs off: svg +0.3 %, codegen +0.4 %, longcode -0.2 %, chat/prose +0.7 %, real +0.1 %, all inside the floor | DROPPED; same verdict as iteration 29's own draft PDL attempt |
+
+Final branch (wz18 + wz19, main 397bfd8 merged in): gate --exact PASS (8010/8010 bit-identical, 16/16 terminations
+identical); one pickle-bench run: QA 20/20, code 5/5, svg 1298, codegen 1074, longcode 1075, chat 638, prose 609,
+**prefill 26713** (main 26466, +0.9 %), real 840.4 (inside the 6.7 % real floor).
+
+His headline sampled numbers (1337 tok/s at 124.5K) rest on two shortcuts that PickleEngine already found to be inexact,
+both on by default in his engine: the screened sampled lm_head (WEZGINE_SCREEN_LM_HEAD_SAMPLED=1), and a verify width
+chosen from the drawn drafts' confidence (WEZGINE_CONF_GAMMA). His session script is not in his repository. The
+session comparison was dropped by the user's order.
+
+ready to merge: yes (exact and +0.9 % prefill; decode unchanged).
