@@ -3221,3 +3221,13 @@ NEXT (ordered):
 6. Merge sup-agent-workload properly (W4 copied only its bench files); bench.py's "path" hash differs between
    identical runs (ESTIMATED cause: random tool-call ids), fix before using it as an identity test.
 7. Async prompt-end snapshot (~1.2 ms per turn, ESTIMATED): only if nothing larger is open.
+
+(07:57, supervising session: USER ORDER: stop all research; take only what actually gave an improvement
+and integrate it into PickleEngine; turn the multilingual-fix LoRA on. Done: the loop has ended (33 iterations);
+the two exactness workers (sup-exact-greedy, sup-exact-sampling) are STOPPED, unfinished and unreviewed, their
+branches/worktrees (pickle-engine-sup5, -sup3) hold whatever they committed; the exactness problems themselves are
+NOT fixed (0.73 % greedy argmax misses; sampled distribution off by ~0.04 width bias and up to 0.12 from the
+screened head): open debt, resume from those branches. Still running, narrowed to delivery only: sup-wezgine-port
+(keep only cherry-picks that are gate-exact and measurably faster) and sup-lmhead-lora (gate-exact with the switch
+off, implementation check, QA/code, Swedish leakage; then it is turned on for the live server). Everything that
+measured as a win during the night is already in main and in the live build (integration section above).)
