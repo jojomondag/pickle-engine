@@ -6,6 +6,7 @@
 // caller thread. Cancellation (handle destruction, CancellationView, sink failure) is honoured
 // between prefill chunks and decode steps. Prompt rendering/tokenization runs on the caller thread
 // (the frontend is immutable).
+#include "core/device.h"
 #include "qwengine/engine.h"
 
 #include "core/model_dims.h"
@@ -215,6 +216,7 @@ private:
     void process(RequestState& request);
     void publish_stats();
     [[nodiscard]] std::string kv_identity() const;
+    std::string kv_identity_;  // computed once at load, so files replaced later do not relabel KV
 
     std::thread worker_;
 
@@ -279,21 +281,46 @@ std::uint64_t file_hash(const std::filesystem::path& p) {
     return fnv1a(data);
 }
 
-// Weights manifest (names + sizes), config and tokenizer files of a checkpoint directory.
+// Large weight shard: size, mtime and a hash of its first and last MiB (cheap; rewriting a shard
+// in place with the same size changes the mtime, and a different checkpoint differs in the bytes).
+std::string shard_identity(const std::filesystem::path& p) {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(p, ec);
+    const auto mtime = std::filesystem::last_write_time(p, ec).time_since_epoch().count();
+    std::ifstream in(p, std::ios::binary);
+    constexpr std::uintmax_t kEdge = 1u << 20;
+    std::string head(std::size_t(std::min<std::uintmax_t>(kEdge, size)), '\0');
+    std::string tail(head.size(), '\0');
+    in.read(head.data(), std::streamsize(head.size()));
+    in.seekg(std::streamoff(size - tail.size()));
+    in.read(tail.data(), std::streamsize(tail.size()));
+    return std::to_string(size) + "@" + std::to_string(mtime) + "#" + std::to_string(fnv1a(tail, fnv1a(head)));
+}
+
+// Weight shards, config and tokenizer files of a checkpoint directory, including the tokenizer
+// subdirectories (tokenizer-compat/, tokenizer/) the text frontend reads.
+void dir_parts(const std::filesystem::path& dir, const std::string& prefix, std::vector<std::string>& parts) {
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+        const std::string name = e.path().filename().string();
+        if (e.is_directory(ec) && prefix.empty() && name.starts_with("tokenizer")) {
+            dir_parts(e.path(), name + "/", parts);
+            continue;
+        }
+        if (!e.is_regular_file(ec)) continue;
+        if (name.ends_with(".safetensors")) {
+            parts.push_back(prefix + name + ":" + shard_identity(e.path()));
+        } else if (name.ends_with(".json") || name.starts_with("tokenizer") || name == "tiktoken.model" ||
+                   name.ends_with(".jinja")) {
+            parts.push_back(prefix + name + "#" + std::to_string(file_hash(e.path())));
+        }
+    }
+}
+
 std::string dir_identity(const std::filesystem::path& dir) {
     if (dir.empty()) return "none";
     std::vector<std::string> parts;
-    std::error_code ec;
-    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
-        if (!e.is_regular_file(ec)) continue;
-        const std::string name = e.path().filename().string();
-        if (name.ends_with(".safetensors")) {
-            parts.push_back(name + ":" + std::to_string(e.file_size(ec)));
-        } else if (name == "config.json" || name.starts_with("tokenizer") || name == "tiktoken.model" ||
-                   name == "chat_template.jinja") {
-            parts.push_back(name + "#" + std::to_string(file_hash(e.path())));
-        }
-    }
+    dir_parts(dir, "", parts);
     std::sort(parts.begin(), parts.end());
     std::string all;
     for (const auto& x : parts) all += x + ";";
@@ -307,8 +334,10 @@ const char* kv_persist_env() {
 
 std::filesystem::path kv_persist_path() {
     if (const char* p = std::getenv("PICKLE_KV_PERSIST_PATH"); p && *p) return p;
+    // No shared fallback: without a per-user home there is no private place, so nothing persists.
     const char* home = std::getenv("HOME");
-    return std::filesystem::path(home ? home : "/tmp") / ".cache" / "pickle-engine" / "kv-persist.bin";
+    if (home == nullptr || home[0] != '/') return {};
+    return std::filesystem::path(home) / ".cache" / "pickle-engine" / "kv-persist.bin";
 }
 } // namespace
 
@@ -401,9 +430,19 @@ void Engine::Impl::start_runtime() {
         conversations_ = std::make_unique<engine::ConversationCache>(
             static_cast<std::size_t>(options.conversation_cache_gib * double(1ull << 30)));
     }
-    if (kv_persist_env() != nullptr && conversations_) {
+    if (kv_persist_env() == nullptr) {
+        // Switch off: a conversation left from an earlier run must not linger on disk.
+        std::error_code ec;
+        if (const auto path = kv_persist_path(); !path.empty() && std::filesystem::remove(path, ec)) {
+            spdlog::info("kv persist: off, removed {}", path.string());
+        }
+    }
+    if (kv_persist_env() != nullptr && conversations_ && kv_persist_path().empty()) {
+        spdlog::warn("kv persist: no private per-user directory (HOME unset), persistence disabled");
+    } else if (kv_persist_env() != nullptr && conversations_) {
         try {
-            conversations_->load_file(kv_persist_path(), kv_identity(), *rt_);
+            kv_identity_ = kv_identity();
+            conversations_->load_file(kv_persist_path(), kv_identity_, *rt_);
         } catch (const std::exception& error) {
             spdlog::warn("kv persist: load failed: {}", error.what());
         }
@@ -488,9 +527,9 @@ void Engine::Impl::run(std::promise<void>* ready) {
         request->fail(std::make_exception_ptr(
             RequestError(RequestErrorKind::Unavailable, "engine is shutting down")));
     }
-    if (kv_persist_env() != nullptr && conversations_ && rt_) {
+    if (kv_persist_env() != nullptr && conversations_ && rt_ && !kv_identity_.empty()) {
         try {
-            conversations_->save_file(kv_persist_path(), kv_identity(), *rt_, *sessions_, seq_,
+            conversations_->save_file(kv_persist_path(), kv_identity_, *rt_, *sessions_, seq_,
                                       last_prompt_len_);
         } catch (const std::exception& error) {
             spdlog::warn("kv persist: save failed: {}", error.what());
@@ -504,7 +543,7 @@ std::string Engine::Impl::kv_identity() const {
     const auto& ro = rt_->options();
     std::string id = "layout" + std::to_string(kKvLayoutVersion) + " kv" +
                      std::to_string(static_cast<int>(ro.kv)) + " dense" + (ro.dense_bf16 ? "bf16" : "fp8") +
-                     " mtp" + (ro.mtp ? "1" : "0") + " snap" + std::to_string(rt_->snapshot_bytes()) +
+                     " mtp" + (ro.mtp ? "1" : "0") + " ctx" + std::to_string(ro.max_context) + " snap" + std::to_string(rt_->snapshot_bytes()) +
                      " kvb" + std::to_string(rt_->kv_prefix_bytes(64)) + "/" +
                      std::to_string(rt_->kv_prefix_bytes(65536)) + " model" + dir_identity(ro.model_dir) +
                      " dflash" + dir_identity(ro.dflash_dir);
@@ -718,6 +757,14 @@ void Engine::Impl::process(RequestState& rq) {
         }
 
         model::StepResult step         = runner_->first_token(n);
+        if (const char* dump = std::getenv("PICKLE_LOGIT_DUMP"); dump && *dump) {
+            // Diagnostics: the FP32 logits the first generated token was chosen from.
+            std::vector<float> row(dims::kVocab);
+            CUDA_CHECK(cudaMemcpy(row.data(), rt_->ws().logits, row.size() * sizeof(float),
+                                  cudaMemcpyDeviceToHost));
+            std::ofstream(std::string(dump) + "." + std::to_string(local_.requests), std::ios::binary)
+                .write(reinterpret_cast<const char*>(row.data()), std::streamsize(row.size() * sizeof(float)));
+        }
         t_first                        = Clock::now();
         result.timings.prefill_seconds = seconds_between(t_prefill, t_first);
         result.timings.prompt_wall_seconds = seconds_between(t_begin, t_first);

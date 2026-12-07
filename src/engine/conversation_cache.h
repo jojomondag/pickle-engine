@@ -92,6 +92,7 @@ private:
         std::vector<std::unique_ptr<PinnedHostBuffer>> chunks;
         std::vector<SessionStore::Entry> entries;
         std::uint64_t last_use = 0;
+        bool from_file         = false;  // loaded by load_file and not used since
 
         [[nodiscard]] std::size_t bytes() const noexcept;
     };

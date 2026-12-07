@@ -8,12 +8,17 @@
 // File: "PKLKVPS1", u32 format version, u64 header bytes, then the header (identity string,
 // prompt_len, kv_tokens, kv_bytes, token ids, snapshot metadata), then the payload (the packed KV
 // stream of kv_bytes, then every snapshot's bytes), then a u64 checksum of header and payload.
-// Written to <path>.tmp and renamed over <path> (atomic replace). A file whose identity, sizes or
-// checksum do not match is ignored (and removed by the loader).
+// Written to a unique temp file (mkostemp, 0600) in the same directory, fsynced, renamed over
+// <path>, directory fsynced. The file holds a private conversation: the directory must be owned
+// by the user and not accessible to group/others (it is created 0700). A file whose identity,
+// sizes or checksum do not match is rejected (the loader removes it). Reading validates and
+// reads through one open descriptor.
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -39,21 +44,35 @@ struct PersistMeta {
     std::int32_t kv_tokens   = 0;
     std::uint64_t kv_bytes   = 0;
     std::vector<PersistEntryMeta> entries;
-    std::uint64_t payload_offset = 0;  // filled by read_persist_header
 };
 
+// Creates `dir` 0700 if missing; true when it exists, is a directory (not a symlink), is owned by
+// this user and grants nothing to group/others.
+bool private_dir_ok(const std::filesystem::path& dir, std::string* why);
+
 // kv_chunks hold the kv_bytes stream in chunks of chunk_bytes; entry_data[i] holds entries[i].bytes.
+// Gives up (removing the temp file) once `deadline` has passed.
 bool write_persist_file(const std::filesystem::path& path, const PersistMeta& meta,
                         std::span<const void* const> kv_chunks, std::size_t chunk_bytes,
-                        std::span<const void* const> entry_data, std::string* error);
+                        std::span<const void* const> entry_data, std::string* error,
+                        std::uint64_t* checksum = nullptr,
+                        std::chrono::steady_clock::time_point deadline =
+                            std::chrono::steady_clock::time_point::max());
 
-// Header of `path` if its magic, format and identity match; otherwise nullopt and *why.
-std::optional<PersistMeta> read_persist_header(const std::filesystem::path& path,
-                                               std::string_view identity, std::string* why);
+// Buffers for the payload of a validated header: kv chunks (each chunk_bytes) and one buffer per
+// snapshot. Return false to reject (the reason goes to *why).
+struct PersistBuffers {
+    std::vector<void*> kv_chunks;
+    std::size_t chunk_bytes = 0;
+    std::vector<void*> entry_data;
+};
+using PersistAllocator = std::function<bool(const PersistMeta&, PersistBuffers&, std::string* why)>;
 
-// Reads the payload into the buffers (same shapes as for writing) and checks the checksum.
-bool read_persist_payload(const std::filesystem::path& path, const PersistMeta& meta,
-                          std::span<void* const> kv_chunks, std::size_t chunk_bytes,
-                          std::span<void* const> entry_data, std::string* why);
+// Opens `path` once, validates magic/format/identity/sizes against the file size, asks `alloc`
+// for buffers, reads the payload and checks the checksum. nullopt (and *why) on any failure.
+std::optional<PersistMeta> read_persist_file(const std::filesystem::path& path,
+                                             std::string_view identity,
+                                             const PersistAllocator& alloc, std::string* why,
+                                             std::uint64_t* checksum = nullptr);
 
 } // namespace qwengine::engine
