@@ -416,7 +416,7 @@ constexpr int kAttnTileKeys = 16;
 
 // kTile: keys staged in shared memory per pass (16, or 72 = a whole split of the 2048 window in one
 // pass: one load round trip instead of five). The per-key arithmetic and order are the same.
-template <bool kTileIlp, int kTile>
+template <int kTile>
 __launch_bounds__(256) __global__
     void dflash_swa_split_kernel(const __nv_bfloat16* q,
                                  const __nv_bfloat16* k_block,
@@ -507,7 +507,6 @@ __launch_bounds__(256) __global__
     float o10 = 0.0f, o11 = 0.0f, o12 = 0.0f, o13 = 0.0f;
     float m1 = -INFINITY, l1 = 0.0f;
 
-    static_assert(!kTileIlp || kTile == kAttnTileKeys);
     __shared__ __align__(16) __nv_bfloat16 s_k[kTile][kDflashHeadDim];
     __shared__ __align__(16) __nv_bfloat16 s_v[kTile][kDflashHeadDim];
 
@@ -557,96 +556,42 @@ __launch_bounds__(256) __global__
         if (active_q) {
             const int tk_begin = max(0, my_lo - p0);
             const int tk_end   = min(count, my_hi - p0 + 1);
-            // The 16 key dot products (and their warp reductions) are independent of the running
-            // softmax state, so they are issued together first; the online update then walks the
-            // keys in the same order with the same arithmetic as the one-key-at-a-time loop.
-            if constexpr (kTileIlp) {
-                float dd0[kAttnTileKeys], dd1[kAttnTileKeys];
-#pragma unroll
-                for (int tk = 0; tk < kAttnTileKeys; ++tk) {
-                    const uint2 kv_raw = *reinterpret_cast<const uint2*>(&s_k[tk][lane * 4]);
-                    const float2 kf0 =
-                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.x));
-                    const float2 kf1 =
-                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.y));
-                    dd0[tk] = fmaf(qr00, kf0.x, fmaf(qr01, kf0.y, fmaf(qr02, kf1.x, qr03 * kf1.y)));
-                    dd1[tk] = fmaf(qr10, kf0.x, fmaf(qr11, kf0.y, fmaf(qr12, kf1.x, qr13 * kf1.y)));
-                }
-#pragma unroll
-                for (int tk = 0; tk < kAttnTileKeys; ++tk) {
-                    dd0[tk] = df_warp_sum(dd0[tk]);
-                    dd1[tk] = df_warp_sum(dd1[tk]);
-                }
-#pragma unroll
-                for (int tk = 0; tk < kAttnTileKeys; ++tk) {
-                    if (tk < tk_begin || tk >= tk_end) continue;
-                    const float d0     = dd0[tk];
-                    const float d1     = dd1[tk];
-                    const float m0_new = fmaxf(m0, d0);
-                    const float a0     = (m0 == -INFINITY) ? 0.0f : __expf(m0 - m0_new);
-                    const float w0     = __expf(d0 - m0_new);
-                    l0                 = fmaf(l0, a0, w0);
-                    m0                 = m0_new;
+            for (int tk = tk_begin; tk < tk_end; ++tk) {
+                const uint2 kv_raw = *reinterpret_cast<const uint2*>(&s_k[tk][lane * 4]);
+                const float2 kf0 =
+                    __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.x));
+                const float2 kf1 =
+                    __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.y));
+                float d0 = fmaf(qr00, kf0.x, fmaf(qr01, kf0.y, fmaf(qr02, kf1.x, qr03 * kf1.y)));
+                float d1 = fmaf(qr10, kf0.x, fmaf(qr11, kf0.y, fmaf(qr12, kf1.x, qr13 * kf1.y)));
+                d0       = df_warp_sum(d0);
+                d1       = df_warp_sum(d1);
+                const float m0_new = fmaxf(m0, d0);
+                const float a0     = (m0 == -INFINITY) ? 0.0f : __expf(m0 - m0_new);
+                const float w0     = __expf(d0 - m0_new);
+                l0                 = fmaf(l0, a0, w0);
+                m0                 = m0_new;
 
-                    const float m1_new = fmaxf(m1, d1);
-                    const float a1     = (m1 == -INFINITY) ? 0.0f : __expf(m1 - m1_new);
-                    const float w1     = __expf(d1 - m1_new);
-                    l1                 = fmaf(l1, a1, w1);
-                    m1                 = m1_new;
+                const float m1_new = fmaxf(m1, d1);
+                const float a1     = (m1 == -INFINITY) ? 0.0f : __expf(m1 - m1_new);
+                const float w1     = __expf(d1 - m1_new);
+                l1                 = fmaf(l1, a1, w1);
+                m1                 = m1_new;
 
-                    const uint2 vv_raw = *reinterpret_cast<const uint2*>(&s_v[tk][lane * 4]);
-                    const float2 vf0 =
-                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vv_raw.x));
-                    const float2 vf1 =
-                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vv_raw.y));
-                    o00 = fmaf(o00, a0, w0 * vf0.x);
-                    o01 = fmaf(o01, a0, w0 * vf0.y);
-                    o02 = fmaf(o02, a0, w0 * vf1.x);
-                    o03 = fmaf(o03, a0, w0 * vf1.y);
+                const uint2 vv_raw = *reinterpret_cast<const uint2*>(&s_v[tk][lane * 4]);
+                const float2 vf0 =
+                    __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vv_raw.x));
+                const float2 vf1 =
+                    __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vv_raw.y));
+                o00 = fmaf(o00, a0, w0 * vf0.x);
+                o01 = fmaf(o01, a0, w0 * vf0.y);
+                o02 = fmaf(o02, a0, w0 * vf1.x);
+                o03 = fmaf(o03, a0, w0 * vf1.y);
 
-                    o10 = fmaf(o10, a1, w1 * vf0.x);
-                    o11 = fmaf(o11, a1, w1 * vf0.y);
-                    o12 = fmaf(o12, a1, w1 * vf1.x);
-                    o13 = fmaf(o13, a1, w1 * vf1.y);
-                }
-            } else {
-                for (int tk = tk_begin; tk < tk_end; ++tk) {
-                    const uint2 kv_raw = *reinterpret_cast<const uint2*>(&s_k[tk][lane * 4]);
-                    const float2 kf0 =
-                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.x));
-                    const float2 kf1 =
-                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&kv_raw.y));
-                    float d0 = fmaf(qr00, kf0.x, fmaf(qr01, kf0.y, fmaf(qr02, kf1.x, qr03 * kf1.y)));
-                    float d1 = fmaf(qr10, kf0.x, fmaf(qr11, kf0.y, fmaf(qr12, kf1.x, qr13 * kf1.y)));
-                    d0       = df_warp_sum(d0);
-                    d1       = df_warp_sum(d1);
-                    const float m0_new = fmaxf(m0, d0);
-                    const float a0     = (m0 == -INFINITY) ? 0.0f : __expf(m0 - m0_new);
-                    const float w0     = __expf(d0 - m0_new);
-                    l0                 = fmaf(l0, a0, w0);
-                    m0                 = m0_new;
-
-                    const float m1_new = fmaxf(m1, d1);
-                    const float a1     = (m1 == -INFINITY) ? 0.0f : __expf(m1 - m1_new);
-                    const float w1     = __expf(d1 - m1_new);
-                    l1                 = fmaf(l1, a1, w1);
-                    m1                 = m1_new;
-
-                    const uint2 vv_raw = *reinterpret_cast<const uint2*>(&s_v[tk][lane * 4]);
-                    const float2 vf0 =
-                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vv_raw.x));
-                    const float2 vf1 =
-                        __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(&vv_raw.y));
-                    o00 = fmaf(o00, a0, w0 * vf0.x);
-                    o01 = fmaf(o01, a0, w0 * vf0.y);
-                    o02 = fmaf(o02, a0, w0 * vf1.x);
-                    o03 = fmaf(o03, a0, w0 * vf1.y);
-
-                    o10 = fmaf(o10, a1, w1 * vf0.x);
-                    o11 = fmaf(o11, a1, w1 * vf0.y);
-                    o12 = fmaf(o12, a1, w1 * vf1.x);
-                    o13 = fmaf(o13, a1, w1 * vf1.y);
-                }
+                o10 = fmaf(o10, a1, w1 * vf0.x);
+                o11 = fmaf(o11, a1, w1 * vf0.y);
+                o12 = fmaf(o12, a1, w1 * vf1.x);
+                o13 = fmaf(o13, a1, w1 * vf1.y);
             }
         }
         __syncthreads();
@@ -1411,11 +1356,6 @@ void dflash_swa_attention(const __nv_bfloat16* q, const __nv_bfloat16* k_block,
     if ((ring_cap & (ring_cap - 1)) != 0) {
         throw std::invalid_argument("dflash_swa_attention: ring_cap must be power of 2");
     }
-    // PICKLE_DFLASH_SWA_ILP=0: the one-key-at-a-time loop (A/B switch; same arithmetic).
-    static const bool tile_ilp = [] {
-        const char* v = std::getenv("PICKLE_DFLASH_SWA_ILP");
-        return !(v && v[0] == '0');
-    }();
     // PICKLE_DFLASH_ATTN2=1: the two-phase split kernel (not bit-identical: FP32 summation order).
     static const bool attn2 = [] {
         const char* v = std::getenv("PICKLE_DFLASH_ATTN2");
@@ -1432,9 +1372,7 @@ void dflash_swa_attention(const __nv_bfloat16* q, const __nv_bfloat16* k_block,
             is_causal, split_ws);
         CUDA_CHECK(cudaGetLastError());
     } else {
-    CUDA_CHECK(df_launch(stage      ? dflash_swa_split_kernel<false, 72>
-                         : tile_ilp ? dflash_swa_split_kernel<true, kAttnTileKeys>
-                                    : dflash_swa_split_kernel<false, kAttnTileKeys>,
+    CUDA_CHECK(df_launch(stage ? dflash_swa_split_kernel<72> : dflash_swa_split_kernel<kAttnTileKeys>,
                          dim3(kDflashAttnSplits, kDflashKvHeads, 4), dim3(256), 0, stream, q,
                          k_block, v_block, k_ring, v_ring, frontier_dev, B, sliding_window,
                          ring_cap - 1, is_causal, split_ws));
