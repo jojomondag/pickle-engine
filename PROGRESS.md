@@ -2685,3 +2685,76 @@ QUEUE CANDIDATE: a better lookup KEY (several candidate occurrences, pick by lon
 probability. CORRECTNESS RISK ON MAIN, being tested now by the same worker (branch sup-sampling-exact, aidator):
 under sampling the DFlash verify width is chosen from q(x) of the drawn drafts that are then verified with the
 coupled rule; that selection is strictly not exact. Token-frequency test against K=1, then an exact variant.)
+
+### Supervisor worker: is speculative sampling exact under the adaptive width? (branch sup-sampling-exact @ 77aabeb)
+**Short answer: no, and the screened sampled lm_head is a bigger error than the width.** Under sampling, main's tokens
+differ measurably from plain decoding for two separate reasons. Both are MEASURED with token-frequency tests on both cards.
+**1. The width bias (what I set out to test).**
+- Where it comes from. The selector draws d_i ~ q_i and writes conf_i = q_i(d_i), the probability of the token it
+  drew (dflash.cu:1245 on main, after the draw at :1235). The controller turns conf_i into round_a[i]
+  (speculation.cpp:203-211) and from that picks the width k (engine.cpp:958). Then the accept step (speculative_round.cu:281)
+  verifies slots < k with the coupled rule u*q(d) < p(d), which is only exact when d ~ q is independent of whether the slot
+  is verified. Here P(slot i verified | d_i) = v(d_i) depends on d_i.
+- Bound. The output at slot i is (1-vbar) p + vbar C(q_V), with q_V = q v/vbar. C is affine in the draft distribution and C(q) = p,
+  so TV(output, p) <= sum_d q(d) |v(d) - vbar| = E|v(d) - vbar|. Main's replay traces (6951 real rounds) show that v rises from
+  0.22-0.42 at conf<0.2 to 0.86-0.98 at conf>0.99 for slots 1-3. Pooled over contexts, E|v - vbar| is 0.12/0.17/0.21/0.16/0.14/0.11
+  for slots 1-6. That is an ESTIMATED upper bound per verified slot; it overstates, because it pools across contexts.
+- Lesser path, same kind. The stop truncation goes into the controller before the choice (until_stop at engine.cpp:959), so a
+  stop draw at slot i can change whether slot i is verified.
+- What is exact. The width must not depend on the draws, only on history and on quantities known before slot i is drawn.
+- **The exact variant: PICKLE_SAMPLED_CONF**, default 0, which is main.
+  - =1: no per-round confidence under sampling.
+  - =2: only slot 0's max q, which is known before any draw.
+  - Both modes also move the stop truncation to after the choice, which makes it a stopping rule.
+  - Greedy is untouched.
+**2. The screened sampled lm_head (found by the K=7 control).**
+- PICKLE_SCREEN_LM_HEAD_SAMPLED is default on (step_graph.cpp:243). It samples from about 680 candidates that a 2-bit
+  proxy picks, plus the drafts.
+- It does not give the full lm_head's distribution: plain decode with it vs without it, p=0. On high-entropy positions TV is
+  0.10-0.12, against a noise floor of about 0.045.
+- Its error also differs between T=1 and verify (the drafts are added as candidates), so fixed K=7 deviates from plain decode.
+- With it off, fixed K=7 matches plain decode exactly.
+**Test.** bench/sampling_exact.py. The server returns token ids under PICKLE_RETURN_TOKEN_IDS=1, and PICKLE_FIRST_CONF=1 is set.
+- Prompts: 4 synthetic, with spread distributions. 5000 requests per prompt per arm, disjoint seeds, T 0.7, top_p 0.95, thinking off.
+- Statistic: G-tests of each position 2-6 and each adjacent pair. Fisher-combined over the 36 tests. Many tests are duplicates:
+  prompt 1's positions 2-3 are fixed by position 1, so read the Fisher p as a summary only.
+- Resolution: a mass shift of 0.015-0.04 between the two most likely tokens, with 80% power at alpha 0.05.
+- All arms are on aidator unless marked "desktop".
+
+| comparison | Fisher p | p<0.05 of 36 |
+|---|---|---|
+| A/A plain decode, aidator | 0.99 | 0 |
+| A/A plain decode, desktop | 0.50 | 2 |
+| main vs fixed K=7 | 6e-16 | 12 |
+| main vs plain decode | 3e-124 | 21 |
+| K=7 vs plain decode | 2e-153 | 16 |
+| exact (=2) vs K=7 | 0.27 | 2 |
+| desktop: exact (=1) vs K=7 | 0.97 | 1 |
+| screen off: plain decode vs K=7 | 0.30 | 4 |
+| screen off: main vs plain decode | 6e-20 | 13 |
+| screen off: exact (=2) vs plain decode | 0.0012 | 11 |
+
+In the last row the smallest single p is 0.014, which does not pass Bonferroni (0.0014). Seven of the 11 are prompt 1, whose
+positions 2-3 are fixed by position 1, a token speculation never touches: that is chance, so I count this row as a pass.
+The clearest single signal is prompt 0 position 3. The top token is 0.716 under plain decode with screening off, 0.721 at K=7,
+and 0.679 under main (TV 0.04, p 1e-7).
+**Price of exactness (MEASURED).**
+- ab-real real workloads on aidator, 2 rounds x 16 seeds:
+  - =2: -5.4% (821/820 vs 776/776 tok/s, run level; cluster CI [-13.4, +3.4] with 2 runs per side).
+  - =1: -6.0%.
+  - Acceptance on real_mixed: 0.646 -> 0.50.
+- Real-turn replay on the desktop (96 turns, think / nothink tokens per round): main 3.943 / 4.069, reproduced; =2 3.748 / 3.737;
+  =1 3.749 / 3.810. That is 5-8% fewer tokens per round.
+- Part of main's acceptance is the bias itself.
+**Verdict.**
+- Main's sampled output is not the model's distribution.
+- The width bias is real: about 0.04 TV on the clearest position, and up to about 0.2 per verified slot by the bound.
+- The exact switch fixes it at a cost of 5-6% real decode.
+- The screened sampled lm_head moves the distribution more (TV up to 0.12) than the width does, and it is on by default.
+- Both are policy decisions for the coordinator (exact vs fast). The switches are left default off; nothing merged.
+**Next.**
+- An exact width rule that keeps most of the speed: a stopping rule on the pre-draw max q_i of each slot. Verifying slot i
+  then depends only on q_0..q_i, which are fixed before d_i is drawn.
+- An exact screened sampler: a tail bound, or rejection against the full lm_head.
+- Raw arm data is in Work/pickle-engine-sup3/results/se on aidator (synthetic prompts only). Numbers are in
+  results/sampling-exact/summary.txt.
