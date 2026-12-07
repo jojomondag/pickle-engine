@@ -2406,3 +2406,31 @@ Plan, five foreground workers, one lever each (worktrees pickle-engine-i31-w1..w
 - W5 (aidator GPU): queue 8, offline draft adaptation feasibility (teacher-forced acceptance of a last-layer
   fine-tune on recorded agent turns vs the stock draft, held-out set); build only if >= +5 % relative.
 The supervising session's workers sup3 (lookup choice) and sup5 (greedy width) are still running; not duplicated.
+
+### Iteration 31, W2: drafter calibration under sampling (branch iter31-draft-cal)
+Lever: sharpen the DFlash sampled selector's draft distribution q (draft temperature t instead of the
+request T = 0.7). Verdict: NOT A SPEED WIN in the shipping (adaptive-width) setting; switch stays default off.
+- Offline (MEASURED traces on aidator, 80,870 rounds: real_chat/code/mixed seeds 1-48, real_agent 100K
+  think+nothink sessions 1-36; fit on odd seeds, held out even seeds). Estimator: importance weighting along
+  the recorded path, exact for any q' over the same 16 candidates at the recorded width k
+  (E_q'[tok] = 1 + sum_i E_q[prod_{j<=i} min(q'_j, p_j)(x_j)/q_j(x_j)]); stock IS 2.9897 vs realised 2.9888.
+  Held-out tokens/round, ALL: stock 2.990; (a) global t=0.2 3.101 +3.71 % [+3.38, +4.00]; (b) per-position
+  +3.87 % [+3.54, +4.17]; (c) + confidence buckets +3.88 % [+3.55, +4.18]. real_* +4.40 %, agent_* +0.57 %.
+  Curve flat between t 0.15 and 0.3. (iter30's +1.5 % came from a simulation that kept the stock prefix.)
+- Engine: PICKLE_DRAFT_TAU=<t> / PICKLE_DRAFT_TAU_POS=<t1..t7> in dflash_select_candidates_kernel
+  (capped at T; unset = old arithmetic). dists_out holds the q' the draft was drawn from, and acceptance reads
+  dists_out, so speculative sampling stays exact; conf_out stays on the request-T scale. Greedy bit-identical
+  at PICKLE_SPEC_K=7 on chat/codegen/svg (MEASURED).
+- Online (MEASURED, aidator): with t=0.2 the controller widens (mean T 4.52 -> 4.91, T=2 rounds 24.5 % ->
+  8.7 %), accept/draft .542 -> .497, realised tokens/round only +1.3 % (seeds 1-24). ab-real --rounds 1
+  --seeds 32 (seed-base 1001), pairs-only CI: t=0.2 -0.42 % [-2.26, +1.40] (chat +2.2, code -3.0, mixed
+  -1.2); t=0.4 +0.26 % [-1.68, +2.19] (chat +4.9, code -3.9, mixed -1.0). Fixed K=7 traces: offline predicts
+  only +1.4 % tokens/round there (+2.1 % realised, 16 seeds).
+- Guardrail pickle-bench i31-draftcal with PICKLE_DRAFT_TAU=0.2: QA 20/20, code 5/5, svg 1297, codegen 1072,
+  chat 639, prose 613, prefill 26474, real 835.9 (main ~858; real_code 822).
+- Why it fails: the offline gain is at the recorded widths; under t the round confidence varies less and the
+  controller picks wider rows whose extra drafts are accepted less. A gain would need the controller re-tuned
+  for the sharper q (or a calibration that also feeds it an acceptance-calibrated confidence). Next, if
+  anyone returns: fit the controller's width choice jointly (the traces + tools/draftcal_fit.py give
+  per-round, per-width IS estimates), or try t only on chat-like requests.
+Data: results/draftcal/*.txt; traces on aidator ~/w2traces (not in git).

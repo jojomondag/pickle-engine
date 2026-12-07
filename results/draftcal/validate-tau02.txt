@@ -1,0 +1,18 @@
+stock trace seeds 1-24: realised tok/round 2.9058, IS stock 2.9075, IS predicted at t=0.2 3.0359
+tau=0.2 trace seeds 1-24: realised tok/round 2.9428  (rounds 33808 vs stock 34124)
+stock mean T 4.516 T dist [0.0, 0.001, 0.245, 0.171, 0.232, 0.041, 0.043, 0.02, 0.247] accept/draft 0.5421
+tau0.2 mean T 4.912 T dist [0.0, 0.001, 0.087, 0.19, 0.375, 0.017, 0.028, 0.004, 0.298] accept/draft 0.4966
+tau trace: spec rounds with q holding every draft: 33325 of 33325
+stored q sums: min 1.000000 max 1.000000; mean top-1 q tau 0.964 vs stock 0.851
+real_chat realised stock 2.3686  tau 2.3724  (+0.16%)
+real_code realised stock 2.9962  tau 3.0726  (+2.55%)
+real_mixed realised stock 3.9261  tau 3.9700  (+1.12%)
+
+by width T: stock realised | IS-pred(t=0.2) on stock rounds | tau realised
+T=2: n   8359/  2940  stock 1.4530  pred 1.4061 (-3.2%)  tau 1.4187 (-2.4%)
+T=3: n   5825/  6422  stock 2.0058  pred 2.0679 (+3.1%)  tau 1.8004 (-10.2%)
+T=4: n   7903/ 12687  stock 2.4415  pred 2.5515 (+4.5%)  tau 2.2808 (-6.6%)
+T=5: n   1416/   568  stock 3.4294  pred 3.6627 (+6.8%)  tau 3.3415 (-2.6%)
+T=6: n   1462/   945  stock 3.7073  pred 4.0230 (+8.5%)  tau 3.5651 (-3.8%)
+T=7: n    696/   146  stock 4.0158  pred 4.3427 (+8.1%)  tau 3.8562 (-4.0%)
+T=8: n   8443/ 10079  stock 5.0862  pred 5.3920 (+6.0%)  tau 4.8585 (-4.5%)

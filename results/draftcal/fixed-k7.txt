@@ -1,0 +1,5 @@
+K=7 stock: realised tok/round 3.0104 IS-stock 3.0168 IS-pred(t=0.2) 3.0583
+K=7 tau0.2: realised tok/round 3.0737 (+2.10% vs stock)
+real_chat: tok/round stock 2.3629 pred 2.3961 tau 2.4863 (+5.22%) | client tok/s stock 519.5 tau 564.8 (+8.73%)
+real_code: tok/round stock 3.1648 pred 3.2346 tau 3.2434 (+2.48%) | client tok/s stock 684.0 tau 721.3 (+5.45%)
+real_mixed: tok/round stock 4.1438 pred 4.1880 tau 4.0310 (-2.72%) | client tok/s stock 888.6 tau 882.4 (-0.70%)
