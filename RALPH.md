@@ -107,7 +107,7 @@ parts or let a deepseek_agent read them and report only what matters.
 
 Never write RALPH: DONE. The user stops the loop with `touch .ralph/stop`.
 
-## USER DECISION 2026-12-07 07:05: exactness outranks speed
+## USER DECISION 2026-12-07 ~07:01: exactness outranks speed
 
 The user decided, after reading the night's findings: "the two exactness errors must be fixed". This overrides the
 keep rule for these two items: a measured speed loss is accepted as the price, but keep it as small as it can be made.
@@ -123,7 +123,7 @@ keep rule for these two items: a measured speed loss is accepted as the price, b
 Until both are default-on in the released build, nothing describes the engine's output as exact. No other lever
 is released ahead of these two.
 
-### Correction by the user, 2026-12-07 07:15: exact AND as fast
+### Correction by the user, 2026-12-07 ~07:03: exact AND as fast
 
 The user does NOT accept a speed loss as the price: "I want the speed gains but solve the problems". So the two
 exactness items above are done only when the output is exact AND the speed metrics are not below tonight's main
