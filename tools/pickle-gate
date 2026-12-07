@@ -43,17 +43,24 @@ ROW = np.dtype([("item", "<i4"), ("pos", "<i4"), ("target", "<i4"), ("lse", "<f4
                 ("ids", "<i4", K), ("vals", "<f4", K), ("gath", "<f4", K)])
 CKPT = Path(os.environ.get("PICKLE_CKPT", Path.home() / "Work/basalt-test/ckpt"))
 MODEL = os.environ.get("PICKLE_MODEL_DIR", str(CKPT / "Qwen4-35B-A3B-OpenUncensored-NVFP4-qe"))
+HOST = os.uname().nodename
 DFLASH = os.environ.get("PICKLE_DFLASH_DIR", str(CKPT / "Qwen4-35B-A3B-Dflash2"))
 
-# numeric-lever limits (override with the env knob); justified in LIVING-ARCHITECTURE §6.1
+# numeric-lever limits (override with the env knob). Measured floor (desktop RTX 5090, 2026-12-07,
+# docs/LIVING-ARCHITECTURE.md §6.1): run-to-run and server-to-server = bit-identical; chunk-boundary
+# shift (--chunk 2048 / 3000 vs 4096) = argmax 0.9982/0.9984, top-5 0.9946/0.9941, mean KL
+# 6.5e-4/6.6e-4, max KL 0.35/0.47, PPL ratio 1.0000/1.0002, worst item (long100k) argmax 0.9746,
+# mean KL 9.5e-3. Limits sit at ~2-8x the floor's disagreement.
 LIM = {
-    "argmax_min": float(os.environ.get("PICKLE_GATE_ARGMAX_MIN", "0.97")),
-    "top5_min": float(os.environ.get("PICKLE_GATE_TOP5_MIN", "0.95")),
-    "kl_mean_max": float(os.environ.get("PICKLE_GATE_KL_MAX", "0.01")),
+    "argmax_min": float(os.environ.get("PICKLE_GATE_ARGMAX_MIN", "0.99")),
+    "top5_min": float(os.environ.get("PICKLE_GATE_TOP5_MIN", "0.98")),
+    "kl_mean_max": float(os.environ.get("PICKLE_GATE_KL_MAX", "0.005")),
     "kl_max_max": float(os.environ.get("PICKLE_GATE_KL_MAXROW", "1.0")),
-    "ppl_ratio_max": float(os.environ.get("PICKLE_GATE_PPL_MAX", "1.01")),
+    "ppl_ratio_max": float(os.environ.get("PICKLE_GATE_PPL_MAX", "1.005")),
+    "item_argmax_min": float(os.environ.get("PICKLE_GATE_ITEM_ARGMAX_MIN", "0.95")),  # every text item
+    "item_kl_mean_max": float(os.environ.get("PICKLE_GATE_ITEM_KL_MAX", "0.02")),     # every text item
     "term_eos_min": float(os.environ.get("PICKLE_GATE_EOS_MIN", "1.0")),   # share of prompts: EOS state same
-    "term_len_tol": float(os.environ.get("PICKLE_GATE_LEN_TOL", "0.25")),  # |len diff| / ref len allowed
+    "term_len_tol": float(os.environ.get("PICKLE_GATE_LEN_TOL", "0.5")),   # max |len diff| / ref len
 }
 
 
@@ -105,7 +112,7 @@ def run_term(a, out):
             except Exception:
                 time.sleep(1)
         for q in spec["prompts"]:
-            body = {"model": "qwen4", "messages": [{"role": "user", "content": q}], "max_tokens": spec["cap"],
+            body = {"model": "qwen4-35b-a3b", "messages": [{"role": "user", "content": q}], "max_tokens": spec["cap"],
                     "temperature": 0, "enable_thinking": False}
             r = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
                                        data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
@@ -158,7 +165,14 @@ def metrics(R, C):
     nll_c = C["lse"].astype(np.float64) - C["tgt"]
     bit = (R["lse"] == C["lse"]) & (R["ids"] == C["ids"]).all(1) & (R["vals"] == C["vals"]).all(1)
     am = R["ids"][:, 0] == C["ids"][:, 0]
-    return {"rows": int(len(R)), "bit_identical": int(bit.sum()), "argmax": float(am.mean()),
+    items = {}
+    for i, n in enumerate(names()):
+        sel = R["item"] == i
+        if sel.any():
+            items[n] = {"rows": int(sel.sum()), "bit_identical": int(bit[sel].sum()), "argmax": float(am[sel].mean()),
+                        "kl_mean": float(kl[sel].mean()), "kl_max": float(kl[sel].max()),
+                        "ppl_ref": float(np.exp(nll_r[sel].mean())), "ppl_cand": float(np.exp(nll_c[sel].mean()))}
+    return {"items": items, "rows": int(len(R)), "bit_identical": int(bit.sum()), "argmax": float(am.mean()),
             "argmax_rows": int(am.sum()), "top5": float(top5.mean()), "kl_mean": float(kl.mean()),
             "kl_max": float(kl.max()), "kl_p99": float(np.quantile(kl, 0.99)),
             "ppl_ref": float(np.exp(nll_r.mean())), "ppl_cand": float(np.exp(nll_c.mean())),
@@ -189,6 +203,9 @@ def verdict(m, t, exact):
         if m["kl_mean"] > LIM["kl_mean_max"]: fails.append(f"mean KL {m['kl_mean']:.2e} > {LIM['kl_mean_max']}")
         if m["kl_max"] > LIM["kl_max_max"]: fails.append(f"max KL {m['kl_max']:.3f} > {LIM['kl_max_max']}")
         if m["ppl_ratio"] > LIM["ppl_ratio_max"]: fails.append(f"PPL ratio {m['ppl_ratio']:.4f} > {LIM['ppl_ratio_max']}")
+        for n, it in m["items"].items():
+            if it["argmax"] < LIM["item_argmax_min"]: fails.append(f"{n} argmax {it['argmax']:.4f} < {LIM['item_argmax_min']}")
+            if it["kl_mean"] > LIM["item_kl_mean_max"]: fails.append(f"{n} mean KL {it['kl_mean']:.2e} > {LIM['item_kl_mean_max']}")
         if t:
             if t["same_eos_state"] < LIM["term_eos_min"] * t["prompts"]:
                 fails.append(f"EOS state same {t['same_eos_state']}/{t['prompts']}")
@@ -200,13 +217,12 @@ def verdict(m, t, exact):
 def report(R, C, tr, tc, exact, out_json=None, label=""):
     m = metrics(R, C)
     nm = names()
-    print(f"{'item':>9s} {'rows':>5s} {'bitsame':>7s} {'argmax':>7s} {'meanKL':>9s} {'maxKL':>8s}")
-    for i, n in enumerate(nm):
-        s = R["item"] == i
-        if s.any():
-            print(f"{n:>9s} {int(s.sum()):5d} {int(m['_bit'][s].sum()):7d} {m['_am'][s].mean():7.4f} "
-                  f"{m['_kl'][s].mean():9.2e} {m['_kl'][s].max():8.4f}")
-    print(f"{'all':>9s} {m['rows']:5d} {m['bit_identical']:7d} {m['argmax']:7.4f} {m['kl_mean']:9.2e} {m['kl_max']:8.4f}")
+    print(f"{'item':>9s} {'rows':>5s} {'bitsame':>7s} {'argmax':>7s} {'meanKL':>9s} {'maxKL':>8s} {'PPLref':>8s} {'PPLcand':>8s}")
+    for n, it in m["items"].items():
+        print(f"{n:>9s} {it['rows']:5d} {it['bit_identical']:7d} {it['argmax']:7.4f} {it['kl_mean']:9.2e} "
+              f"{it['kl_max']:8.4f} {it['ppl_ref']:8.3f} {it['ppl_cand']:8.3f}")
+    print(f"{'all':>9s} {m['rows']:5d} {m['bit_identical']:7d} {m['argmax']:7.4f} {m['kl_mean']:9.2e} {m['kl_max']:8.4f} "
+          f"{m['ppl_ref']:8.3f} {m['ppl_cand']:8.3f}")
     print(f"  argmax {m['argmax_rows']}/{m['rows']} = {m['argmax']:.4f}, top-5 overlap {m['top5']:.4f}, "
           f"KL mean {m['kl_mean']:.3e} p99 {m['kl_p99']:.3e} max {m['kl_max']:.3e}, "
           f"PPL ref {m['ppl_ref']:.4f} cand {m['ppl_cand']:.4f} ratio {m['ppl_ratio']:.5f}")
@@ -239,6 +255,7 @@ def main():
     ap.add_argument("--tag", default="cand")
     ap.add_argument("--exact", action="store_true", help="exact lever: require bit-identical")
     ap.add_argument("--no-term", action="store_true")
+    ap.add_argument("--json", default="", help="compare: also write the report json here")
     ap.add_argument("--out", default="", help="ref: output .bin (default results/gate/ref-<identity>.bin)")
     a = ap.parse_args()
     env_list, a.env = a.env, dict(os.environ, PATH="/opt/cuda/bin:" + os.environ.get("PATH", ""))
@@ -253,7 +270,7 @@ def main():
         tr = tc = None
         if all(os.path.exists(f + ".term.json") for f in a.files[:2]):
             tr, tc = (json.loads(Path(f + ".term.json").read_text()) for f in a.files[:2])
-        ok = report(R, C, tr, tc, a.exact)
+        ok = report(R, C, tr, tc, a.exact, a.json or None, a.tag if a.tag != "cand" else "")
         sys.exit(0 if ok else 1)
     if a.cmd == "ref":
         ident = identity()
@@ -268,8 +285,12 @@ def main():
                 "git": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True,
                                       text=True).stdout.strip(),
                 "env": {k: v for k, v in a.env.items() if k.startswith(("PICKLE_", "QW_"))}}
-        if not a.out:
-            (GATE / "REFERENCE.json").write_text(json.dumps(meta, indent=1) + "\n")
+        if not a.out:  # one frozen reference per machine (identity includes Phw)
+            rf = GATE / "REFERENCE.json"
+            allref = json.loads(rf.read_text()) if rf.exists() else {}
+            meta["host"] = HOST
+            allref[HOST] = meta
+            rf.write_text(json.dumps(allref, indent=1, sort_keys=True) + "\n")
         print(json.dumps(meta, indent=1))
         print(f"reference written in {time.time() - t0:.0f} s")
         return
@@ -277,7 +298,10 @@ def main():
     if a.ref:
         ref = Path(a.ref)
     else:
-        meta = json.loads((GATE / "REFERENCE.json").read_text())
+        allref = json.loads((GATE / "REFERENCE.json").read_text())
+        if HOST not in allref:
+            sys.exit(f"no frozen reference for host {HOST} in tests/gate/REFERENCE.json; make one with `tools/pickle-gate ref`")
+        meta = allref[HOST]
         ref = ROOT / meta["file"]
         if not ref.exists() or sha256(ref) != meta["sha256"]:
             sys.exit(f"reference {ref} missing or its sha256 differs from tests/gate/REFERENCE.json; "

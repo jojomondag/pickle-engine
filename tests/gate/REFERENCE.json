@@ -1,0 +1,15 @@
+{
+ "jojomondag": {
+  "bytes": 2977480,
+  "chunk": 4096,
+  "env": {},
+  "file": "results/gate/ref-81a35bc9ba117081.bin",
+  "git": "ab9bc4c175f5f39d60650708d584915fcf4fbe6e",
+  "host": "jojomondag",
+  "identity": "81a35bc9ba117081",
+  "rows": 7370,
+  "sha256": "28597fe2db76534ab5ff468813bfdf530d53348906c894991abcdf6fd1c937fe",
+  "spec_sha256": "27e235fdad513e3f8960e6fd058984df95ce06921b72208e21a9c158580a9922",
+  "term_sha256": "af7747e0360e95bf97e30b8255ff1b386f2e056cd19120bd6e3a62147a543a48"
+ }
+}

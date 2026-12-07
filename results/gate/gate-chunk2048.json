@@ -1,0 +1,104 @@
+{
+ "label": "chunk2048",
+ "mode": "numeric",
+ "pass": true,
+ "fails": [],
+ "dist": {
+  "items": {
+   "chat": {
+    "rows": 840,
+    "bit_identical": 840,
+    "argmax": 1.0,
+    "kl_mean": 0.0,
+    "kl_max": 0.0,
+    "ppl_ref": 8.69284150913924,
+    "ppl_cand": 8.69284150913924
+   },
+   "code": {
+    "rows": 1612,
+    "bit_identical": 1612,
+    "argmax": 1.0,
+    "kl_mean": 0.0,
+    "kl_max": 0.0,
+    "ppl_ref": 1.5978154546963403,
+    "ppl_cand": 1.5978154546963403
+   },
+   "svg": {
+    "rows": 1403,
+    "bit_identical": 1403,
+    "argmax": 1.0,
+    "kl_mean": 0.0,
+    "kl_max": 0.0,
+    "ppl_ref": 1.4525993361944867,
+    "ppl_cand": 1.4525993361944867
+   },
+   "prose": {
+    "rows": 691,
+    "bit_identical": 691,
+    "argmax": 1.0,
+    "kl_mean": 0.0,
+    "kl_max": 0.0,
+    "ppl_ref": 4.863140143080818,
+    "ppl_cand": 4.863140143080818
+   },
+   "license": {
+    "rows": 1076,
+    "bit_identical": 1076,
+    "argmax": 1.0,
+    "kl_mean": 0.0,
+    "kl_max": 0.0,
+    "ppl_ref": 1.0081674924530097,
+    "ppl_cand": 1.0081674924530097
+   },
+   "toolcall": {
+    "rows": 1236,
+    "bit_identical": 1236,
+    "argmax": 1.0,
+    "kl_mean": 0.0,
+    "kl_max": 0.0,
+    "ppl_ref": 112.24228186320681,
+    "ppl_cand": 112.24228186320681
+   },
+   "long100k": {
+    "rows": 512,
+    "bit_identical": 0,
+    "argmax": 0.974609375,
+    "kl_mean": 0.009378700453494813,
+    "kl_max": 0.34842632822477093,
+    "ppl_ref": 2.040677355583105,
+    "ppl_cand": 2.0408120619144516
+   }
+  },
+  "rows": 7370,
+  "bit_identical": 6858,
+  "argmax": 0.998236092265943,
+  "argmax_rows": 7357,
+  "top5": 0.994572591587517,
+  "kl_mean": 0.00065154608306504,
+  "kl_max": 0.34842632822477093,
+  "kl_p99": 0.018276864754333638,
+  "ppl_ref": 4.099119997798395,
+  "ppl_cand": 4.0991387950100036,
+  "ppl_ratio": 1.0000045856700022
+ },
+ "term": {
+  "prompts": 16,
+  "same_text": 16,
+  "same_eos_state": 16,
+  "same_len": 16,
+  "max_len_rel_diff": 0.0,
+  "ref_eos": 15,
+  "cand_eos": 15
+ },
+ "limits": {
+  "argmax_min": 0.99,
+  "top5_min": 0.98,
+  "kl_mean_max": 0.005,
+  "kl_max_max": 1.0,
+  "ppl_ratio_max": 1.005,
+  "item_argmax_min": 0.95,
+  "item_kl_mean_max": 0.02,
+  "term_eos_min": 1.0,
+  "term_len_tol": 0.5
+ }
+}

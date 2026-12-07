@@ -13,3 +13,5 @@ results/*.server.log
 __pycache__/
 *.pyc
 .pytest_cache/
+results/gate/cand-*
+results/gate/*.server.log
