@@ -2777,3 +2777,4 @@ your 5-run guardrail; (b) PICKLE_GREEDY_EXACT stays default OFF: whether true-ar
 re-baselining every greedy metric, since the texts change) is the user's decision, raised in the morning summary;
 (c) the greedy bench numbers are, strictly, for a head that is wrong at 0.7 % of positions: say so wherever
 "exact" is claimed. This only concerns greedy; check and state whether the sampling path uses the full head.)
+(04:1x release: tools/pickle-release (the new one) waited ~10 min on the GPU lock, then released ff66d69; :8090 is up on it with PICKLE_KV_PERSIST=1.)
