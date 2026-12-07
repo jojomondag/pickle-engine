@@ -3120,3 +3120,59 @@ win is already in the live server (started 06:29:46, PICKLE_KV_PERSIST=1). An in
 pickle-engine-integ, branch integ-morning) is merging the remaining finished branches (sup-agent-workload has a
 conflict in engine.cpp), verified on aidator with the exact gate before pushing. Still running by the user's
 earlier order: the two exactness workers (sup-exact-greedy, sup-exact-sampling), on aidator.)
+
+### Integration: what from the night is in main and live (07:21 from date)
+Integration worker (worktree pickle-engine-integ, branch integ-morning), by the user's order to merge every night win.
+Before: the release worktree (:8090, 3dd5e65) had engine sources identical to origin/main, so every engine win merged
+up to iteration 32 was already live. Only one unmerged branch was a ready win/tooling; it is merged now (main 1a9cae7).
+
+| branch | status | why |
+|---|---|---|
+| iter29-delta-prefill, iter29-draft-fwd, iter29-research, iter30-merge, iter31-turnfix, iter31-window-delta, iter31-release-gate, iter31-merge, iter32-pinned-pool, iter32-defaults (flip reverted), iter32-gate, iter32-merge, sup-noise-floor, sup-real-agent-bench, sup-fast-path, sup-kv-persist, sup-turn-fixed-cost, sup-greedy-width (switches default off) | merged before | iteration verdict tables 30-32 |
+| sup-agent-workload @ 70b1222 (contains sup-real-round-trace @ 262b467) | MERGED NOW | "Ready to merge: yes" + supervisor verdict 06:01 (tooling). One conflict in src/engine/engine.cpp (round-trace end marker vs main's greedy-exact log): both kept; PICKLE_ROUND_TRACE unset = engine unchanged |
+| iter29-coupled | not merged | DROPPED (it30: acceptance already maximal coupling) |
+| iter29-tier-hot | not merged | CONTINUE on branch (+5.2 % per step at 250K, rule < 2 %) |
+| iter30-forced-draft | not merged | real_agent +0.7 % / +0.1 %, noise (branch kept for the draft_kind mask) |
+| iter31-draft-cal | not merged | ab-real -0.42 %; needs a joint controller re-fit |
+| iter31-draft-adapt, iter32-dadapt-real | not merged | synthetic-only gain; CLOSED on real turns (< +5 %) |
+| iter32-lookup-key, sup-lookup-key | not merged | CLOSED (key is not the lever); KEY=2 loses 4 % on depth-0 real_*, depth-gated version owed |
+| sup-lookup-choice | not merged | NOT A WIN on real turns (03:43 verdict) |
+| sup-sampling-exact | not merged | finding only, superseded by the running sup-exact-sampling |
+| sup-moe-ceiling | not merged | measurement, item 9 closed |
+| sup-draft-vocab, sup-shared-expert-fold, sup-dry-thinking | not merged | levers 6/2/5 closed, "do not merge" |
+| sup-round-budget, sup-real-profile, sup-cache-miss, sup-json-accept, sup-small-prefill, sup-draft-forward | not merged | measurement / handover branches (sup-json-accept's switch reached main via sup-real-round-trace) |
+| iter28-minblocks | not merged | null test, closed |
+| iter33-small-prefill, -recall, -tooling, -turn-fixed, -research | not merged | iteration 33 still running (no verdict yet) |
+| sup-exact-greedy, sup-exact-sampling | not touched | running exactness workers |
+No branch marked KEPT / WIN / "ready to merge: yes" is missing from main now.
+
+Verification (aidator only; desktop GPU untouched, :8090 untouched): release build + tests ON, ctest 7/7 passed.
+`tools/pickle-gate check --exact --tag integ`: GATE PASS, 8010/8010 rows bit-identical to aidator's reference
+424fcb3497fd47cc, KL 0, 16/16 termination texts identical. pickle-bench integ-morning: QA 20/20, code 5/5, svg 1296,
+codegen 1073, longcode 1075, chat 637, prose 608, prefill 26460, real 857.2 (chat 703.2, code 857.0, mixed 1045.0);
+tonight's main (sup-lookup-key off x3): svg 1280-1297, codegen 1071-1073, longcode 1074-1076, chat 637, prose 608,
+prefill 26360-26465, real 848.3-857.5: inside the floor. Results: results/bench-integ-morning.json,
+results/gate/gate-integ.json. main fast-forwarded d2526c1 -> 1a9cae7, pushed.
+Bug seen: pickle-bench with PICKLE_REMOTE_DIR on a fresh remote dir has no best file there (results/ is excluded from
+the rsync), so it writes a new best-aidator.json from this one run and syncs it back, overwriting the real bests
+(restored by hand, not committed).
+
+Live server (pid 3448128, started 06:29:46, release build 3dd5e65). PICKLE_* in its environment: PICKLE_BENCH=1,
+PICKLE_KV_PERSIST=1. PICKLE_BENCH is read by no engine source (only basalt-serve's "stop" guard; it is inherited
+because tools/pickle-release exports it): no behaviour change.
+| night win | switch | state live |
+|---|---|---|
+| incremental prepare (it31) | PICKLE_PREP_INCREMENTAL, default on | ACTIVE |
+| pinned pools / refill / parallel tokenizer (it32) | PICKLE_PIN_PREALLOC, PICKLE_PIN_REFILL default on; PICKLE_TOK_THREADS auto | ACTIVE |
+| KV persistence (sup-kv-persist, it31) | PICKLE_KV_PERSIST, default OFF in the engine | ACTIVE (basalt-serve exports PICKLE_KV_PERSIST=${PICKLE_KV_PERSIST:-1}) |
+| prefill cut at the snapshot grid (it30 W1) | PICKLE_PREFILL_CUT, default = snapshot interval | ACTIVE |
+| tier-off identity QSA (it30 W4) | automatic when the RAM tier is off | ACTIVE |
+| draft context-projection overlap (it30 W2) | PICKLE_DFLASH_CTX_OVERLAP, default on | ACTIVE |
+| deterministic warmup (sup-fast-path) | PICKLE_DET_WARMUP, default off | off by design (bench-only; live keeps per-request seeds) |
+| SMALL_PREFILL, QSA_FIXED_SPLITS, SAMPLED_CONF, GREEDY_EXACT, FIRST_CONF, LOCAL_DRAFT_RNG, LOOKUP_KEY | default off | off by design (not accepted / fail the gate / pending exactness decision) |
+No switch that PROGRESS says should be on for the user is missing from basalt-serve.
+
+Owed: the merge changed src/engine/engine.cpp (PICKLE_ROUND_TRACE, default off), so main's engine sources now differ
+from the release worktree; `tools/pickle-release` is owed for bookkeeping only. With the switch off the change is
+behaviour-neutral (gate exact, bench unchanged), so a release brings the user nothing; it can ride along with the
+next real release (e.g. the exactness workers).
