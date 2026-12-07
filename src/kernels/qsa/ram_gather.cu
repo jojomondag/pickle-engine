@@ -4,8 +4,8 @@
 //
 // Kernel 1 (mark) is per-token: grid (tokens, kGatherParts); CTA (t, part) marks the touched
 // bitmap with every cold page its query's selected blocks (i == part mod kGatherParts) plus, for
-// part == 0, the tail pages [nb*4, p] resolve to. A query entirely inside the hot prefix exits at
-// once. The touched bitmap IS the set the layer's attention needs.
+// part == 0, the tail pages [nb*4, p] resolve to, unless the page sits in the VRAM ring (the
+// newest hot_pages pages). The touched bitmap IS the set the layer's attention needs.
 //
 // Kernel 2 (gather) is bitmap-driven: a FIXED grid of kGatherGrid CTAs per layer; CTA c owns the
 // touched words [c*wpc, (c+1)*wpc) and seeds its worklist with every touched cold page that is a
@@ -95,15 +95,15 @@ __global__ __launch_bounds__(kGatherThreads) void qsa_ram_gather_mark_kernel(
     if (t >= tokens) return;
     const QsaKvTier& tier = cache.tier;
     const int p = positions[t];
-    if (tier.table == nullptr || p < tier.hot_pages * kPagedKVPageSize) return;
-    pdl_wait();
+    if (tier.table == nullptr) return;
+    pdl_wait();  // append (ring claims of this step) is complete
     const ItemGeometry g = gather_items(counts, t, part, p);
     for (int i = static_cast<int>(threadIdx.x); i < g.nitems; i += kGatherThreads) {
         const int q = i < g.nblocks
                           ? block_page(selected[static_cast<std::int64_t>(t) * dims::kIndexerTopBlocks +
                                                 part + kGatherParts * i])
                           : g.q0 + (i - g.nblocks);
-        if (q >= tier.hot_pages) atomicOr(&tier.touched[q >> 5], 1u << (q & 31));
+        if (!paged_kv_ring_hot(tier, q)) atomicOr(&tier.touched[q >> 5], 1u << (q & 31));
     }
 }
 
@@ -152,7 +152,7 @@ __global__ __launch_bounds__(kGatherThreads) void qsa_ram_gather_kernel(
                     const int b = __ffs(bits) - 1;
                     bits       &= bits - 1;
                     const int q = w * 32 + b;
-                    if (q < tier.hot_pages) continue;
+                    if (paged_kv_ring_hot(tier, q)) continue;  // newest pages: VRAM ring
                     // table/owner may have been written by another CTA earlier in this launch
                     // (pass 0's gathers): __ldcg reads L2, past any stale L1 line.
                     const int s = __ldcg(&tier.table[q]);
@@ -182,7 +182,7 @@ __global__ __launch_bounds__(kGatherThreads) void qsa_ram_gather_kernel(
                 __syncthreads();
                 const int slot = slot_s;
                 const int phys = tier.hot_pages + slot;
-                const int mpag = q - tier.hot_pages;
+                const int mpag = q;  // the mirror holds every logical page at its own index
 #pragma unroll
                 for (int plane = 0; plane < 4; ++plane) {
                     const std::int64_t n   = src_run[plane] / 16;

@@ -80,14 +80,32 @@ __device__ __forceinline__ void append_k8v4_row(const __nv_bfloat16* __restrict_
     }
 }
 
-// RAM tier residency for the page `q` written by one (token, KV head) warp: hot pages (and
-// all-VRAM caches) return the identity VRAM page. A cold page that already owns its slot
-// (table[q] >= 0 and the slot's owner tag matches; owner is SLOT-indexed, table holds the
-// physical page hot+slot) is refreshed in place and returns that physical page; any other cold
-// page invalidates its table entry (forcing a re-gather before attention reads it) and returns -1
-// (mirror-only write). Only lane 0 writes the invalidation; the read is redundant across lanes.
-__device__ __forceinline__ int append_tier_vram_page(const QsaKvTier& tier, int q, int lane) {
-    if (tier.table == nullptr || q < tier.hot_pages) return q;
+// RAM tier placement of one token written by a (token, KV head) warp at page q, position
+// `position`; `first` is the launch's first position (positions of one launch are contiguous and
+// ascending: prefill chunk, decode, verify; read here as positions[0]). Every tiered token is ALSO written to the host mirror
+// (mirror page q) by the caller. Returns the VRAM physical page to write, or -1 (mirror only):
+//   * ring: page q owns ring slot r = q & (hot - 1) when it already holds it (ring[r] == q) or when
+//     the page STARTS inside this launch (q * 64 >= first, so its token at offset 0 is here and
+//     every later token of the page follows it into the slot). The offset-0 warp publishes the
+//     claim (ring[r] = q; the previous occupant -- an older page, complete in the mirror -- turns
+//     cold) and drops any stale LRU copy of q (table[q] = -1). The decision does not depend on
+//     reading the claim of this launch, so warps of the same page agree without ordering.
+//   * a page first written mid-page (after a conversation restore or a rewind past the ring) never
+//     claims: it stays cold (mirror) and is gathered/read whole from the mirror. A cold page that
+//     owns an LRU slot is refreshed in place; otherwise its table entry is invalidated.
+// All-VRAM caches (table == nullptr) return the identity page.
+__device__ __forceinline__ int append_tier_vram_page(const QsaKvTier& tier, int q, int position,
+                                                     const std::int32_t* positions, int lane) {
+    if (tier.table == nullptr) return q;  // tier off: no extra loads
+    const int first = positions[0];       // callers are past pdl_wait(): positions are settled
+    const int r     = paged_kv_ring_slot(tier, q);
+    if ((q << kPagedKVPageShift) >= first || tier.ring[r] == q) {
+        if (lane == 0 && (position & kPagedKVPageMask) == 0) {
+            tier.ring[r]  = q;
+            tier.table[q] = -1;
+        }
+        return r;
+    }
     const int s = tier.table[q];
     if (s >= 0 && tier.owner[s - tier.hot_pages] == q) return s;  // resident: refresh in place
     if (lane == 0) tier.table[q] = -1;           // force a re-gather before attention reads it
@@ -119,14 +137,14 @@ __launch_bounds__(kWarps * 32) __global__
     const auto* k_row = pdl_coherent(k) +
                         (static_cast<std::int64_t>(token) * qsa::kKvHeads + kv_head) * qsa::kHeadDim;
     const auto* v_row = pdl_coherent(v) + static_cast<std::int64_t>(token) * v_ld + kv_head * qsa::kHeadDim;
-    const int vram_page = append_tier_vram_page(tier, q, lane);
-    if (tier.table != nullptr && q >= tier.hot_pages) {
+    const int vram_page = append_tier_vram_page(tier, q, position, positions, lane);
+    if (tier.table != nullptr) {
         append_k8v4_row(k_row, v_row,
                         static_cast<std::uint8_t*>(tier.mirror_k),
                         static_cast<std::uint8_t*>(tier.mirror_v),
                         static_cast<__half*>(tier.mirror_k_scale),
                         static_cast<std::uint8_t*>(tier.mirror_v_scale),
-                        kv_head, q - tier.hot_pages, offset, lane, scratch[warp]);
+                        kv_head, q, offset, lane, scratch[warp]);
     }
     if (vram_page >= 0) {
         append_k8v4_row(k_row, v_row, cache_k, cache_v, scale_k, scale_v, kv_head, vram_page,
@@ -157,13 +175,13 @@ __launch_bounds__(kWarps * 32) __global__
     const auto* k_row = pdl_coherent(k) +
                         (static_cast<std::int64_t>(token) * qsa::kKvHeads + kv_head) * qsa::kHeadDim;
     const auto* v_row = pdl_coherent(v) + static_cast<std::int64_t>(token) * v_ld + kv_head * qsa::kHeadDim;
-    const int vram_page = append_tier_vram_page(tier, page, lane);
-    if (tier.table != nullptr && page >= tier.hot_pages) {
+    const int vram_page = append_tier_vram_page(tier, page, position, positions, lane);
+    if (tier.table != nullptr) {
         append_fp8_row(k_row, static_cast<std::uint8_t*>(tier.mirror_k),
-                       static_cast<__half*>(tier.mirror_k_scale), kv_head, page - tier.hot_pages,
+                       static_cast<__half*>(tier.mirror_k_scale), kv_head, page,
                        offset, lane);
         append_fp8_row(v_row, static_cast<std::uint8_t*>(tier.mirror_v),
-                       static_cast<__half*>(tier.mirror_v_scale), kv_head, page - tier.hot_pages,
+                       static_cast<__half*>(tier.mirror_v_scale), kv_head, page,
                        offset, lane);
     }
     if (vram_page >= 0) {
@@ -195,10 +213,10 @@ __launch_bounds__(kWarps * 32) __global__
         pdl_coherent(k) + (static_cast<std::int64_t>(token) * qsa::kKvHeads + kv_head) * qsa::kHeadDim;
     const __nv_bfloat16* v_row =
         pdl_coherent(v) + static_cast<std::int64_t>(token) * v_ld + kv_head * qsa::kHeadDim;
-    const int vram_page = append_tier_vram_page(tier, q, lane);
-    if (tier.table != nullptr && q >= tier.hot_pages) {
+    const int vram_page = append_tier_vram_page(tier, q, position, positions, lane);
+    if (tier.table != nullptr) {
         const std::int64_t dst = paged_kv_element_offset<qsa::kHeadDim, qsa::kKvHeads>(
-            q - tier.hot_pages, kv_head, offset, lane * 8);
+            q, kv_head, offset, lane * 8);
         store_vec(static_cast<__nv_bfloat16*>(tier.mirror_k) + dst, load_vec<int4>(k_row + lane * 8));
         store_vec(static_cast<__nv_bfloat16*>(tier.mirror_v) + dst, load_vec<int4>(v_row + lane * 8));
     }
@@ -242,11 +260,11 @@ __global__ __launch_bounds__(32, 8) void qsa_qk_norm_rope_kv_append_k8v8_kernel(
         const __nv_bfloat16* v_row = pdl_coherent(qkv) +
                                      static_cast<std::int64_t>(token) * qsa::kQkvLd +
                                      qsa::kValueCol + kv_head * qsa::kHeadDim;
-        const int vram_page = append_tier_vram_page(tier, page, lane);
-        if (tier.table != nullptr && page >= tier.hot_pages) {
+        const int vram_page = append_tier_vram_page(tier, page, position, positions, lane);
+        if (tier.table != nullptr) {
             append_fp8_row(v_row, static_cast<std::uint8_t*>(tier.mirror_v),
                            static_cast<__half*>(tier.mirror_v_scale), kv_head,
-                           page - tier.hot_pages, offset, lane);
+                           page, offset, lane);
         }
         if (vram_page >= 0) {
             append_fp8_row(v_row, cache_v, scale_v, kv_head, vram_page, offset, lane);
@@ -314,11 +332,11 @@ __global__ __launch_bounds__(32, 8) void qsa_qk_norm_rope_kv_append_k8v8_kernel(
         __syncwarp();
         const auto* k_row = reinterpret_cast<const __nv_bfloat16*>(s_k);
         const int page      = paged_kv_physical_page(position);
-        const int vram_page = append_tier_vram_page(tier, page, lane);
-        if (tier.table != nullptr && page >= tier.hot_pages) {
+        const int vram_page = append_tier_vram_page(tier, page, position, positions, lane);
+        if (tier.table != nullptr) {
             append_fp8_row(k_row, static_cast<std::uint8_t*>(tier.mirror_k),
                            static_cast<__half*>(tier.mirror_k_scale), kv_head,
-                           page - tier.hot_pages, position & kPagedKVPageMask, lane);
+                           page, position & kPagedKVPageMask, lane);
         }
         if (vram_page >= 0) {
             append_fp8_row(k_row, cache_k, scale_k, kv_head, vram_page,
@@ -384,9 +402,10 @@ QsaKvCache qsa_kv_cache_view(QsaKvFormat format, void* base, int32_t capacity_to
 }
 
 QsaKvCache qsa_kv_cache_tier(QsaKvCache cache, std::int32_t* table, std::int32_t* owner,
-                             std::uint32_t* cursor, int32_t hot_pages,
+                             std::uint32_t* cursor, std::int32_t* ring, int32_t hot_pages,
                              QsaKvCache mirror_view) {
     cache.tier.table       = table;
+    cache.tier.ring        = ring;
     cache.tier.owner       = owner;
     cache.tier.cursor      = cursor;
     cache.tier.hot_pages   = hot_pages;
@@ -402,7 +421,7 @@ std::size_t qsa_tier_meta_bytes(int32_t capacity_tokens, int32_t cache_pages) {
     const std::size_t cap_pages = std::size_t(std::max(capacity_tokens, 0)) / kQsaKvPageTokens;
     const std::size_t words     = (cap_pages + 31) / 32;
     return align(cap_pages * 4) + align(std::size_t(std::max(cache_pages, 0)) * 4) + align(4) +
-           2 * align(words * 4);
+           2 * align(words * 4) + align(cap_pages * 4);  // + ring [hot_pages <= cap_pages]
 }
 
 void qsa_kv_append(const QsaKvCache& cache, const __nv_bfloat16* k, const __nv_bfloat16* v,

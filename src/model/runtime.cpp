@@ -591,14 +591,10 @@ void ModelRuntime::kv_prefix_copy(int32_t tokens, int32_t stored_tokens,
     }
     const std::size_t rows   = kv_prefix_rows(tokens);
     const std::size_t stored = kv_prefix_rows(stored_tokens);
-    // RAM tier: the hot prefix copies by DMA with the device planes; the cold rows live in the
-    // pinned host mirror and copy by host memcpy (both sides are host memory there).
+    // RAM tier: the host mirror holds every row of the KV planes (the VRAM ring only duplicates
+    // the newest pages), so tiered planes copy entirely by host memcpy from/to the mirror.
     // Only KV planes (p.mirror >= 0) are tiered; block keys stay whole in VRAM.
-    const std::size_t tier_hot_rows =
-        state_->ram_mirror_device() == nullptr
-            ? rows
-            : std::min(rows, std::size_t(state_->ram_hot_pages()) *
-                                  std::size_t(kernels::kQsaKvPageTokens));
+    const std::size_t tier_hot_rows = state_->ram_mirror_device() == nullptr ? rows : 0;
     const auto devs    = state_->position_planes();
     const auto mirrors = state_->mirror_planes();
     std::size_t base         = 0;  // packed offset of the current plane in the host chunks

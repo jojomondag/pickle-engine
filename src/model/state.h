@@ -28,10 +28,11 @@ struct StateOptions {
   kernels::QsaKvFormat kv_format = kernels::QsaKvFormat::K8V8;
   bool has_mtp = true;
   bool has_dflash = false;
-  // RAM tier (PICKLE_RAM_KV): KV pages [0, hot) stay in VRAM (identity addressing); every page
-  // >= hot lives in a pinned mapped host mirror and is gathered into an LRU VRAM cache of
-  // ram_cache_tokens tokens on demand, so a context past VRAM's KV budget still runs. Bit-exact:
-  // the mirror is written by the same append kernels and the gather copies whole pages.
+  // RAM tier (PICKLE_RAM_KV): the newest ram_hot_tokens (rounded down to a power-of-two page
+  // count) stay in a VRAM ring; every page also lives in a pinned mapped host mirror, and older
+  // pages are gathered into an LRU VRAM cache of ram_cache_tokens tokens on demand, so a context
+  // past VRAM's KV budget still runs. Bit-exact: the mirror is written by the same append kernels
+  // and the gather copies whole pages.
   bool ram_tier = false;
   int32_t ram_hot_tokens = 131072;
   int32_t ram_cache_tokens = 131072;
@@ -107,8 +108,8 @@ class ModelState {
   struct PositionPlane {
     unsigned char* data;
     std::size_t bytes_per_token;
-    // RAM tier: index into mirror_planes() of this KV plane's cold rows (rows past the hot
-    // prefix live there, not in VRAM); -1 = every row is in VRAM (block keys, or tier off).
+    // RAM tier: index into mirror_planes() of this KV plane's mirror (every row lives there; the
+    // VRAM plane is not position-indexed); -1 = every row is in VRAM (block keys, or tier off).
     int mirror = -1;
   };
   [[nodiscard]] std::vector<PositionPlane> position_planes() const;
@@ -116,10 +117,10 @@ class ModelState {
   [[nodiscard]] int32_t ram_hot_pages() const noexcept { return ram_hot_pages_; }
   [[nodiscard]] int32_t ram_cache_pages() const noexcept { return ram_cache_pages_; }
   [[nodiscard]] void* ram_mirror_device() const noexcept { return ram_mirror_device_; }
-  // The mirror's cold-plane device views (host memory: page q >= hot lives at mirror page
-  // q - hot; per layer, planes in the same address order as position_planes()).
+  // The mirror's plane device views (host memory: logical page q lives at mirror page q; per
+  // layer, planes in the same address order as position_planes()).
   [[nodiscard]] std::vector<PositionPlane> mirror_planes() const;
-  // Mark every cold logical page host-only (table = -1). Called after the mirror is overwritten
+  // Mark every logical page host-only (table = -1, empty ring). Called after the mirror is overwritten
   // (conversation restore) so resident slots cannot serve stale bytes.
   void invalidate_cold_pages(cudaStream_t stream) const;
   // Debug (PICKLE_TIER_DEBUG): check the tier table/owner invariants of every layer after a

@@ -5,13 +5,14 @@
 // page p >> 6 at page offset p & 63. The PageMajor plane layout [page][head][64][Leading] is kept
 // so a real block table could be reintroduced by changing paged_kv_physical_page only.
 //
-// RAM tier (PICKLE_RAM_KV): pages [0, hot_pages) are the VRAM hot prefix (identity); every page
-// >= hot_pages lives in a pinned mapped host mirror and is gathered into a VRAM LRU cache slot on
-// demand. QsaKvTier.table maps a logical page to its physical page (-1 = host only); the physical
-// page index is the SAME index space the plane offsets use: [0, hot_pages) = hot prefix pages,
-// [hot_pages, hot_pages + cache_pages) = LRU cache slots. attention resolves every key page
-// through paged_kv_resolve_page; append writes hot pages to VRAM and cold pages to the mirror
-// (plus their resident slot when they own one).
+// RAM tier (PICKLE_RAM_KV): the NEWEST pages live in a VRAM ring of hot_pages slots (a power of
+// two); logical page q may own ring slot q & (hot_pages - 1), QsaKvTier.ring says which page
+// does. Every page is ALSO written to a pinned mapped host mirror (page q at mirror page q), so a
+// page that falls out of the ring (overwritten by page q + hot_pages) is still complete in RAM.
+// Older pages are gathered on demand into a VRAM LRU cache slot (QsaKvTier.table/owner) by the
+// gather kernel, or read zero-copy from the mirror when their slot was stolen. Physical page
+// index space of the VRAM planes: [0, hot_pages) = ring slots, [hot_pages, hot_pages +
+// cache_pages) = LRU slots. attention resolves every key page through paged_kv_resolve_page_host.
 
 #include <cuda_runtime.h>
 
@@ -32,45 +33,49 @@ __device__ __forceinline__ std::int32_t paged_kv_physical_page(std::int32_t posi
 // Residency + LRU bookkeeping of the RAM tier. `table == nullptr` means all-VRAM (identity): every
 // consumer then resolves pages with paged_kv_physical_page and never touches the other fields.
 struct QsaKvTier {
-    std::int32_t* table = nullptr;       // device [cap_pages]: logical page -> physical page (-1 host)
-    std::int32_t* owner = nullptr;        // device [cache_pages]: slot -> logical page it holds (-1 free)
+    std::int32_t* table = nullptr;       // device [cap_pages]: logical page -> LRU physical page (-1 none)
+    std::int32_t* owner = nullptr;        // device [cache_pages]: LRU slot -> logical page it holds (-1 free)
     std::uint32_t* cursor = nullptr;      // device [1]: allocation cursor (atomicAdd, wraps mod cache_pages)
-    std::int32_t hot_pages = 0;           // logical pages [0, hot) are the VRAM hot prefix
+    std::int32_t* ring = nullptr;         // device [hot_pages]: ring slot -> logical page it holds (-1 none)
+    std::int32_t hot_pages = 0;           // ring slots (power of two): the newest pages stay in VRAM
     std::int32_t cache_pages = 0;         // LRU slot count (VRAM pages [hot, hot + cache))
     std::int32_t cap_pages = 0;           // total logical pages (capacity / 64)
     std::uint32_t* touched = nullptr;     // device [(cap+31)/32]: cold pages this step's queries touch
     std::uint32_t* done = nullptr;        // device [(cap+31)/32]: cold pages gathered this step (per CTA)
-    // Mapped-pinned host mirror planes (device pointers; page q >= hot lives at page q - hot).
+    // Mapped-pinned host mirror planes (device pointers; logical page q lives at mirror page q).
     void* mirror_k = nullptr;
     void* mirror_v = nullptr;
     void* mirror_k_scale = nullptr;
     void* mirror_v_scale = nullptr;
 };
 
-// Physical page of `position` under the tier: identity for the hot prefix and for all-VRAM
-// caches, table[q] for cold pages (guaranteed resident when attention reads it: the gather kernel
-// runs first in the stream and covers every selected and tail page).
-__device__ __forceinline__ std::int32_t paged_kv_resolve_page(const QsaKvTier& tier,
-                                                              std::int32_t position) {
-    const std::int32_t q = position >> kPagedKVPageShift;
-    if (tier.table == nullptr || q < tier.hot_pages) return q;
-    return tier.table[q];
+// Ring slot of logical page q (hot_pages is a power of two).
+__device__ __forceinline__ std::int32_t paged_kv_ring_slot(const QsaKvTier& tier, std::int32_t q) {
+    return q & (tier.hot_pages - 1);
 }
 
-// Attention-side resolve that never reads a stolen slot: a cold page whose LRU slot is not (or no
-// longer) its own -- the chunk's touched set exceeded cache_pages, so the gather ring recycled the
-// slot before attention ran -- is read zero-copy from the pinned host mirror instead (page index
-// q - hot_pages there, `host` = true). Resident pages and the hot prefix resolve as before.
+// Is logical page q in the VRAM ring right now?
+__device__ __forceinline__ bool paged_kv_ring_hot(const QsaKvTier& tier, std::int32_t q) {
+    return tier.ring[paged_kv_ring_slot(tier, q)] == q;
+}
+
+// Attention-side resolve that never reads a stolen slot: a page in the ring resolves to its ring
+// slot; an older page that owns an LRU slot resolves to it; any other page (never gathered, or its
+// slot was recycled by the gather ring before attention ran because the chunk's touched set
+// exceeded cache_pages) is read zero-copy from the pinned host mirror (mirror page q, `host` =
+// true). All-VRAM caches (table == nullptr) resolve by identity.
 __device__ __forceinline__ std::int32_t paged_kv_resolve_page_host(const QsaKvTier& tier,
                                                                    std::int32_t position,
                                                                    bool& host) {
     const std::int32_t q = position >> kPagedKVPageShift;
     host = false;
-    if (tier.table == nullptr || q < tier.hot_pages) return q;
+    if (tier.table == nullptr) return q;
+    const std::int32_t r = paged_kv_ring_slot(tier, q);
+    if (tier.ring[r] == q) return r;
     const std::int32_t s = tier.table[q];
     if (s >= tier.hot_pages && tier.owner[s - tier.hot_pages] == q) return s;
     host = true;
-    return q - tier.hot_pages;
+    return q;
 }
 
 template <int LeadingExtent, int HeadExtent>

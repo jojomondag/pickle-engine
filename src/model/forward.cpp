@@ -383,12 +383,10 @@ void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* 
         }
     }
     // RAM tier (PICKLE_RAM_KV): gather the cold pages this step needs into VRAM before attention
-    // reads them (after selection and append, so the mirror holds every token of this step). The
-    // eager prefill skips the launch entirely while the whole chunk is inside the hot prefix;
-    // captured passes always launch and exit per query on the device.
-    if (st.kv.tier.table != nullptr &&
-        (io.pass != Pass::Prefill ||
-         io.last_position >= st.kv.tier.hot_pages * k::kPagedKVPageSize)) {
+    // reads them (after selection and append, so the mirror holds every token of this step and the
+    // ring claims of this step are published). Pages in the VRAM ring (the newest) are skipped
+    // per page on the device, so a step whose queries touch only the ring copies nothing.
+    if (st.kv.tier.table != nullptr) {
         k::qsa_ram_gather(st.kv, ws.selected, ws.counts, io.positions, T, s);
         static const bool tier_dbg = std::getenv("PICKLE_TIER_RES") != nullptr;
         if (tier_dbg) {
@@ -403,6 +401,9 @@ void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* 
             static thread_local std::vector<std::int32_t> owner;
             static thread_local std::vector<std::int32_t> selected;
             static thread_local std::vector<std::int32_t> pos;
+            static thread_local std::vector<std::int32_t> ring;
+            ring.assign(std::size_t(st.kv.tier.hot_pages), 0);
+            CUDA_CHECK(cudaMemcpy(ring.data(), st.kv.tier.ring, ring.size() * 4, cudaMemcpyDeviceToHost));
             const std::int32_t cache_pages = st.kv.tier.cache_pages;
             counts.assign(std::size_t(T), 0);
             table.assign(std::size_t(cap_pages), 0);
@@ -426,21 +427,22 @@ void Forward::qsa(const QsaWeights& w, int32_t cache, int32_t layer_idx, float* 
             for (std::uint32_t w : touched) touched_n += __builtin_popcount(static_cast<int>(w));
             std::string bad;
             const std::int32_t hot = st.kv.tier.hot_pages;
+            const auto cold = [&](std::int32_t q) { return q >= 0 && q < cap_pages && ring[std::size_t(q & (hot - 1))] != q; };
             for (std::int32_t t = 0; t < T && bad.empty(); ++t) {
                 for (std::int32_t i = 0; i < counts[t] && bad.empty(); ++i) {
                     const std::int32_t q = (selected[std::size_t(t) * dims::kIndexerTopBlocks + i]
                                             << 2) >> 6;  // block -> position -> page
-                    if (q >= hot && q < cap_pages && table[q] < 0)
+                    if (cold(q) && table[q] < 0)
                         bad = "selected page " + std::to_string(q) + " of query " + std::to_string(t) +
                               " is not resident";
-                    else if (q >= hot && q < cap_pages && owner[table[q] - hot] != q)
+                    else if (cold(q) && owner[table[q] - hot] != q)
                         bad = "selected page " + std::to_string(q) + " of query " + std::to_string(t) +
                               " slot stolen (owner=" + std::to_string(owner[table[q] - hot]) + ")";
                 }
                 const std::int32_t p = pos[t];
                 const std::int32_t nb = (io.last_position + 1) / 4;
                 for (std::int32_t q = (nb * 4) >> 6; q <= (p >> 6) && bad.empty(); ++q) {
-                    if (q >= hot && q < cap_pages && table[q] < 0)
+                    if (cold(q) && table[q] < 0)
                         bad = "tail page " + std::to_string(q) + " of query " + std::to_string(t) +
                               " is not resident";
                 }
