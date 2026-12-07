@@ -1,0 +1,421 @@
+[
+ {
+  "title": "r1-nothink (all)",
+  "requests": 48,
+  "think_requests": 0,
+  "rounds": 2001,
+  "tokens": 7804,
+  "ctx_min": 61792,
+  "ctx_max": 120094,
+  "classes": {
+   "xml": {
+    "rounds": 115,
+    "pct_rounds": 5.7,
+    "pct_time": 6.1,
+    "reached": 918,
+    "cond_acc": 0.875
+   },
+   "name": {
+    "rounds": 2,
+    "pct_rounds": 0.1,
+    "pct_time": 0.1,
+    "reached": 81,
+    "cond_acc": 0.975
+   },
+   "copy": {
+    "rounds": 444,
+    "pct_rounds": 22.2,
+    "pct_time": 22.4,
+    "reached": 4401,
+    "cond_acc": 0.899
+   },
+   "arg": {
+    "rounds": 584,
+    "pct_rounds": 29.2,
+    "pct_time": 27.1,
+    "reached": 1518,
+    "cond_acc": 0.615
+   },
+   "eot": {
+    "rounds": 15,
+    "pct_rounds": 0.7,
+    "pct_time": 0.7,
+    "reached": 45,
+    "cond_acc": 0.667
+   },
+   "none": {
+    "rounds": 841,
+    "pct_rounds": 42.0,
+    "pct_time": 43.6,
+    "reached": 0,
+    "cond_acc": null
+   }
+  },
+  "copy_available": 377,
+  "copy_why": {
+   "lookup matched, DFlash chosen": 119,
+   "no lookup match at anchor": 111,
+   "lookup chosen, proposal wrong": 59,
+   "lookup at anchor diverged before": 88
+  },
+  "copy_splice": {
+   "splice key finds it": 169,
+   "key matches a different occurrence": 69,
+   "key too short (<2 tokens match before)": 139
+  },
+  "oracles": {
+   "lookup-choice": {
+    "tok_per_round": 4.357,
+    "decode_gain_pct": 11.7,
+    "wall_saved_pct": 7.3,
+    "decode_gain_time_adjusted_pct": 9.0
+   },
+   "splice-oracle": {
+    "tok_per_round": 4.322,
+    "decode_gain_pct": 10.8,
+    "wall_saved_pct": 6.8,
+    "decode_gain_time_adjusted_pct": 8.4
+   },
+   "splice-conf": {
+    "tok_per_round": 3.938,
+    "decode_gain_pct": 1.0,
+    "wall_saved_pct": 0.7,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-xml": {
+    "tok_per_round": 4.058,
+    "decode_gain_pct": 4.1,
+    "wall_saved_pct": 2.7,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-name": {
+    "tok_per_round": 3.901,
+    "decode_gain_pct": 0.0,
+    "wall_saved_pct": 0.0,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-copy": {
+    "tok_per_round": 4.463,
+    "decode_gain_pct": 14.4,
+    "wall_saved_pct": 8.8,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-arg": {
+    "tok_per_round": 4.568,
+    "decode_gain_pct": 17.1,
+    "wall_saved_pct": 10.2,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-prose": {
+    "tok_per_round": 3.9,
+    "decode_gain_pct": 0.0,
+    "wall_saved_pct": 0.0,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-think": {
+    "tok_per_round": 3.9,
+    "decode_gain_pct": 0.0,
+    "wall_saved_pct": 0.0,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-think_end": {
+    "tok_per_round": 3.9,
+    "decode_gain_pct": 0.0,
+    "wall_saved_pct": 0.0,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-eot": {
+    "tok_per_round": 3.908,
+    "decode_gain_pct": 0.2,
+    "wall_saved_pct": 0.1,
+    "decode_gain_time_adjusted_pct": null
+   }
+  },
+  "tok_per_round": 3.9,
+  "tok_s_round_time": 886.4
+ },
+ {
+  "title": "r2-nothink (all)",
+  "requests": 48,
+  "think_requests": 0,
+  "rounds": 1237,
+  "tokens": 5372,
+  "ctx_min": 92466,
+  "ctx_max": 177132,
+  "classes": {
+   "xml": {
+    "rounds": 91,
+    "pct_rounds": 7.4,
+    "pct_time": 7.5,
+    "reached": 937,
+    "cond_acc": 0.903
+   },
+   "name": {
+    "rounds": 2,
+    "pct_rounds": 0.2,
+    "pct_time": 0.1,
+    "reached": 87,
+    "cond_acc": 0.977
+   },
+   "copy": {
+    "rounds": 376,
+    "pct_rounds": 30.4,
+    "pct_time": 29.9,
+    "reached": 3310,
+    "cond_acc": 0.886
+   },
+   "arg": {
+    "rounds": 166,
+    "pct_rounds": 13.4,
+    "pct_time": 12.7,
+    "reached": 371,
+    "cond_acc": 0.553
+   },
+   "prose": {
+    "rounds": 31,
+    "pct_rounds": 2.5,
+    "pct_time": 2.1,
+    "reached": 63,
+    "cond_acc": 0.508
+   },
+   "eot": {
+    "rounds": 8,
+    "pct_rounds": 0.6,
+    "pct_time": 0.6,
+    "reached": 41,
+    "cond_acc": 0.805
+   },
+   "none": {
+    "rounds": 563,
+    "pct_rounds": 45.5,
+    "pct_time": 47.0,
+    "reached": 0,
+    "cond_acc": null
+   }
+  },
+  "copy_available": 385,
+  "copy_why": {
+   "lookup matched, DFlash chosen": 138,
+   "lookup chosen, proposal wrong": 78,
+   "no lookup match at anchor": 63,
+   "lookup at anchor diverged before": 106
+  },
+  "copy_splice": {
+   "splice key finds it": 189,
+   "key matches a different occurrence": 77,
+   "key too short (<2 tokens match before)": 119
+  },
+  "oracles": {
+   "lookup-choice": {
+    "tok_per_round": 5.08,
+    "decode_gain_pct": 17.0,
+    "wall_saved_pct": 10.2,
+    "decode_gain_time_adjusted_pct": 13.5
+   },
+   "splice-oracle": {
+    "tok_per_round": 5.026,
+    "decode_gain_pct": 15.7,
+    "wall_saved_pct": 9.5,
+    "decode_gain_time_adjusted_pct": 13.0
+   },
+   "splice-conf": {
+    "tok_per_round": 4.403,
+    "decode_gain_pct": 1.4,
+    "wall_saved_pct": 1.0,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-xml": {
+    "tok_per_round": 4.541,
+    "decode_gain_pct": 4.6,
+    "wall_saved_pct": 3.1,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-name": {
+    "tok_per_round": 4.345,
+    "decode_gain_pct": 0.1,
+    "wall_saved_pct": 0.0,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-copy": {
+    "tok_per_round": 5.258,
+    "decode_gain_pct": 21.1,
+    "wall_saved_pct": 12.2,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-arg": {
+    "tok_per_round": 4.671,
+    "decode_gain_pct": 7.6,
+    "wall_saved_pct": 4.9,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-prose": {
+    "tok_per_round": 4.39,
+    "decode_gain_pct": 1.1,
+    "wall_saved_pct": 0.7,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-think": {
+    "tok_per_round": 4.343,
+    "decode_gain_pct": 0.0,
+    "wall_saved_pct": 0.0,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-think_end": {
+    "tok_per_round": 4.343,
+    "decode_gain_pct": 0.0,
+    "wall_saved_pct": 0.0,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-eot": {
+    "tok_per_round": 4.349,
+    "decode_gain_pct": 0.1,
+    "wall_saved_pct": 0.1,
+    "decode_gain_time_adjusted_pct": null
+   }
+  },
+  "tok_per_round": 4.343,
+  "tok_s_round_time": 939.7
+ },
+ {
+  "title": "REAL pooled nothink",
+  "requests": 96,
+  "think_requests": 0,
+  "rounds": 3238,
+  "tokens": 13176,
+  "ctx_min": 61792,
+  "ctx_max": 177132,
+  "classes": {
+   "xml": {
+    "rounds": 206,
+    "pct_rounds": 6.4,
+    "pct_time": 6.7,
+    "reached": 1855,
+    "cond_acc": 0.889
+   },
+   "name": {
+    "rounds": 4,
+    "pct_rounds": 0.1,
+    "pct_time": 0.1,
+    "reached": 168,
+    "cond_acc": 0.976
+   },
+   "copy": {
+    "rounds": 820,
+    "pct_rounds": 25.3,
+    "pct_time": 25.4,
+    "reached": 7711,
+    "cond_acc": 0.894
+   },
+   "arg": {
+    "rounds": 750,
+    "pct_rounds": 23.2,
+    "pct_time": 21.4,
+    "reached": 1889,
+    "cond_acc": 0.603
+   },
+   "prose": {
+    "rounds": 31,
+    "pct_rounds": 1.0,
+    "pct_time": 0.8,
+    "reached": 63,
+    "cond_acc": 0.508
+   },
+   "eot": {
+    "rounds": 23,
+    "pct_rounds": 0.7,
+    "pct_time": 0.6,
+    "reached": 86,
+    "cond_acc": 0.733
+   },
+   "none": {
+    "rounds": 1404,
+    "pct_rounds": 43.4,
+    "pct_time": 45.0,
+    "reached": 0,
+    "cond_acc": null
+   }
+  },
+  "copy_available": 762,
+  "copy_why": {
+   "lookup matched, DFlash chosen": 257,
+   "no lookup match at anchor": 174,
+   "lookup chosen, proposal wrong": 137,
+   "lookup at anchor diverged before": 194
+  },
+  "copy_splice": {
+   "splice key finds it": 358,
+   "key matches a different occurrence": 146,
+   "key too short (<2 tokens match before)": 258
+  },
+  "oracles": {
+   "lookup-choice": {
+    "tok_per_round": 4.633,
+    "decode_gain_pct": 13.9,
+    "wall_saved_pct": 8.5,
+    "decode_gain_time_adjusted_pct": 10.9
+   },
+   "splice-oracle": {
+    "tok_per_round": 4.591,
+    "decode_gain_pct": 12.8,
+    "wall_saved_pct": 8.0,
+    "decode_gain_time_adjusted_pct": 10.3
+   },
+   "splice-conf": {
+    "tok_per_round": 4.116,
+    "decode_gain_pct": 1.1,
+    "wall_saved_pct": 0.8,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-xml": {
+    "tok_per_round": 4.243,
+    "decode_gain_pct": 4.3,
+    "wall_saved_pct": 2.9,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-name": {
+    "tok_per_round": 4.071,
+    "decode_gain_pct": 0.0,
+    "wall_saved_pct": 0.0,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-copy": {
+    "tok_per_round": 4.767,
+    "decode_gain_pct": 17.1,
+    "wall_saved_pct": 10.2,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-arg": {
+    "tok_per_round": 4.607,
+    "decode_gain_pct": 13.2,
+    "wall_saved_pct": 8.2,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-prose": {
+    "tok_per_round": 4.087,
+    "decode_gain_pct": 0.4,
+    "wall_saved_pct": 0.3,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-think": {
+    "tok_per_round": 4.069,
+    "decode_gain_pct": 0.0,
+    "wall_saved_pct": 0.0,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-think_end": {
+    "tok_per_round": 4.069,
+    "decode_gain_pct": 0.0,
+    "wall_saved_pct": 0.0,
+    "decode_gain_time_adjusted_pct": null
+   },
+   "fix-eot": {
+    "tok_per_round": 4.076,
+    "decode_gain_pct": 0.2,
+    "wall_saved_pct": 0.1,
+    "decode_gain_time_adjusted_pct": null
+   }
+  },
+  "tok_per_round": 4.069,
+  "tok_s_round_time": 907.4
+ }
+]

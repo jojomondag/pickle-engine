@@ -61,6 +61,11 @@ def label_generated(ctx, gen):
     labels = [None] * len(gen)
     # pass 1: specials, thinking, and tool-call token ranges
     in_tool, segs, cur = False, [], None
+    # a tool call already opened by the prompt's first sampled token (nothink: `</think>\n\n<tool_call>`)
+    tail = ctx[-8:]
+    if TOOL in tail and TOOL_END not in tail[len(tail) - 1 - tail[::-1].index(TOOL):] and not in_think:
+        in_tool, cur = True, []
+        segs.append(cur)
     for i, t in enumerate(gen):
         if t in EOT:
             labels[i] = "eot"
@@ -379,15 +384,24 @@ def main():
     ap.add_argument("--group", type=int, default=0, help="also report per group of N consecutive requests")
     ap.add_argument("--min-ctx", type=int, default=10000)
     ap.add_argument("--json")
+    ap.add_argument("--pool", help="also report all traces pooled under this name")
+    ap.add_argument("--slice", help="FROM:TO, keep only these requests of every trace (0-based, after --min-ctx)")
     a = ap.parse_args()
     res = []
+    pooled = []
     for path in a.traces:
         reqs = load(path, a.min_ctx)
+        if a.slice:
+            f, t = (int(x) if x else None for x in a.slice.split(":"))
+            reqs = reqs[f:t]
+        pooled += reqs
         name = os.path.basename(path).replace(".trace.jsonl", "")
         res.append(report(analyse(reqs), f"{name} (all)"))
         if a.group:
             for g in range(0, len(reqs), a.group):
                 res.append(report(analyse(reqs[g:g + a.group]), f"{name} requests {g + 1}-{g + a.group}"))
+    if a.pool:
+        res.append(report(analyse(pooled), a.pool))
     if a.json:
         json.dump(res, open(a.json, "w"), indent=1)
 
