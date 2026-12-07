@@ -15,19 +15,33 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
+
+#include <pthread.h>
+#include <signal.h>
 
 namespace {
 
-std::atomic<qwengine::serve::HttpServer*> g_server{nullptr};
-
-void handle_signal(int) {
-    qwengine::serve::HttpServer* server = g_server.load();
-    if (server != nullptr) { server->stop(); }
+// SIGINT/SIGTERM are blocked in every thread (the mask is set before any thread starts) and
+// taken by one waiter thread with sigwait, so stop() runs in a normal thread context and never
+// through a pointer the main thread is about to invalidate: main joins the waiter (waking it with
+// SIGUSR1) before the server goes out of scope.
+sigset_t stop_signals() {
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGINT);
+    sigaddset(&set, SIGTERM);
+    sigaddset(&set, SIGUSR1);
+    return set;
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
+    {
+        const sigset_t set = stop_signals();
+        pthread_sigmask(SIG_BLOCK, &set, nullptr);
+    }
     qwengine::serve::ServeOptions options;
     try {
         options = qwengine::serve::parse_serve_options(argc, argv);
@@ -68,13 +82,22 @@ int main(int argc, char** argv) {
                      std::chrono::duration<double>(Clock::now() - warmup_t0).count());
         server.attach(service);
 
-        g_server.store(&server);
-        std::signal(SIGINT, handle_signal);
-        std::signal(SIGTERM, handle_signal);
+        std::thread waiter([&server, &service] {
+            const sigset_t set = stop_signals();
+            int sig = 0;
+            while (sigwait(&set, &sig) == 0) {
+                if (sig != SIGUSR1) {
+                    service.begin_shutdown();
+                    server.stop();
+                }
+                return;
+            }
+        });
         if (!options.api_key.empty()) logger->info("bearer API key required");
 
         const bool ok = server.listen();
-        g_server.store(nullptr);
+        pthread_kill(waiter.native_handle(), SIGUSR1);
+        waiter.join();
         if (!ok) {
             logger->error("listen failed on {}:{}", options.host, options.port);
             return 1;
@@ -82,11 +105,9 @@ int main(int argc, char** argv) {
         logger->info("server stopped");
         return 0;
     } catch (const qwengine::StartupError& error) {
-        g_server.store(nullptr);
         logger->critical("startup failed: {}", error.what());
         return error.exit_code();
     } catch (const std::exception& exception) {
-        g_server.store(nullptr);
         logger->critical("{}", exception.what());
         return 1;
     }

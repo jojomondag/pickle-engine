@@ -208,13 +208,11 @@ GenerationOutcome GenerationService::run(PreparedRequest& prepared, const Stream
                                          std::function<bool()> is_cancelled) {
     std::unique_ptr<ServiceOutputSink> output_sink;
     if (sink != nullptr) { output_sink = std::make_unique<ServiceOutputSink>(*sink); }
-    qwengine::CancellationView cancellation;
-    if (is_cancelled || (sink != nullptr && sink->is_cancelled)) {
-        cancellation = qwengine::CancellationView([external = std::move(is_cancelled), sink]() {
-            return (external && external()) ||
+    qwengine::CancellationView cancellation(
+        [external = std::move(is_cancelled), sink, down = shutting_down_]() {
+            return down->load(std::memory_order_acquire) || (external && external()) ||
                    (sink != nullptr && sink->is_cancelled && sink->is_cancelled());
         });
-    }
     qwengine::GenerationResult result;
     try {
         result = prepared.generation.wait(output_sink.get(), cancellation);
