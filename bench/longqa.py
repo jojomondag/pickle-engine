@@ -81,6 +81,72 @@ PARAS = [
 ]
 
 
+# ---------------------------------------------------------------- non-repetitive filler (--filler src)
+# Real, varied text: this repo's own C++/CUDA sources (src/, no private data), split into blank-line
+# separated chunks and shuffled with a fixed seed, so no paragraph repeats until the corpus (~1.9M
+# chars, ~500K tokens) is used up. Facts are planted at fixed depths of the filler.
+SRC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+DEPTH_FACTS = [  # (label, sentence, question, needles, depth fraction of the filler)
+    ("d10", "Fact A: the lighthouse keeper's cat is called Mimsy.",
+     "What is the cat's name in fact A, planted somewhere in the text above? Answer with just the name.",
+     ["mimsy"], 0.10),
+    ("d25", "Fact B: the keeper's daughter is named Vanora Trelawney.",
+     "What is the daughter's name in fact B, planted somewhere in the text above? Answer with just the name.",
+     ["trelawney", "vanora"], 0.25),
+    ("d50", "Fact C: the spare lens crate is stored in cellar bay 5562.",
+     "Which cellar bay holds the spare lens crate in fact C, planted somewhere in the text above? "
+     "Answer with just the number.", ["5562"], 0.50),
+    ("d75", "Fact D: the supply ship's radio callsign is Kestrel-November-49.",
+     "What is the supply ship's radio callsign in fact D, planted somewhere in the text above? "
+     "Answer with just the callsign.", ["kestrel", "november"], 0.75),
+]
+SRC_TAIL_FACT = "Fact T: the final entry number is 90210."
+SRC_TAIL_Q = "What is the final entry number on the last line of the text above? Answer with just the number."
+SRC_HEADER = ("Below is a long, shuffled collection of source-code excerpts from a GPU inference engine. "
+              "Four short plain-English facts (Fact A to Fact D) are hidden at different places in it; "
+              "you will be asked about them afterwards.\n\n")
+SRC_FOOTER = ("\n\nThat is the whole text. Answer the question from memory of the text above.\n")
+_SRC_CHUNKS = None
+
+
+def src_chunks():
+    global _SRC_CHUNKS
+    if _SRC_CHUNKS is None:
+        import random
+        chunks = []
+        for root, _dirs, files in sorted(os.walk(SRC_DIR)):
+            for f in sorted(files):
+                if f.endswith((".cpp", ".h", ".cu", ".cuh")):
+                    text = open(os.path.join(root, f), errors="replace").read()
+                    chunks += [c.strip("\n") for c in text.split("\n\n") if c.strip()]
+        random.Random(1234).shuffle(chunks)
+        _SRC_CHUNKS = chunks
+    return _SRC_CHUNKS
+
+
+def src_filler_for(chars):
+    out, n = [], 0
+    chunks = src_chunks()
+    i = 0
+    while n < chars:
+        c = chunks[i % len(chunks)]
+        out.append(c); n += len(c) + 2; i += 1
+    return "\n\n".join(out)[:chars]
+
+
+def build_prompt_src(filler_chars):
+    """Facts A-D at 10/25/50/75 % of the shuffled source filler (between chunks), fact T last."""
+    filler = src_filler_for(filler_chars)
+    parts, last = [], 0
+    for _label, sentence, _q, _n, depth in DEPTH_FACTS:
+        cut = filler.find("\n\n", int(len(filler) * depth))
+        cut = cut if cut > 0 else int(len(filler) * depth)
+        parts.append(filler[last:cut] + "\n\n" + sentence)
+        last = cut
+    parts.append(filler[last:])
+    return SRC_HEADER + "".join(parts) + "\n\n" + SRC_TAIL_FACT + SRC_FOOTER
+
+
 # ---------------------------------------------------------------- prompts
 def filler_for(chars):
     """~chars of real prose, paragraphs rotated per block so the repetition is not exact."""
@@ -231,7 +297,8 @@ def measure_ratio(a):
     """tokens/char from two probes of the same text at different sizes (server's own count)."""
     res = []
     for chars in (4000, 48000):
-        p = HEADER + filler_for(chars) + FOOTER
+        p = (SRC_HEADER + src_filler_for(chars) + SRC_FOOTER) if a.filler == "src" else \
+            (HEADER + filler_for(chars) + FOOTER)
         _, n = ask_plain(a.port, p, mt=2)
         res.append((len(p), n))
     (c1, n1), (c2, n2) = res
@@ -253,14 +320,17 @@ def run_tier(a, tier_on, ctx, prompt, target):
         if prompt is None:  # first tier up: size the prompt in real tokens from this server
             ratio, probes = measure_ratio(a)
             filler_chars = max(4000, int(round((target - 260) / ratio)))
-            prompt = build_prompt(filler_chars)
+            prompt = build_prompt_src(filler_chars) if a.filler == "src" else build_prompt(filler_chars)
             rec["ratio"] = ratio
             rec["probes"] = probes
             rec["chars"] = len(prompt)
             print(f"  probes {probes} -> {ratio:.4f} tok/char; prompt {len(prompt)} chars "
                   f"(~{int(len(prompt) * ratio)} tokens), 5 facts in the first ~200 tokens, "
                   f"control fact on the last line", flush=True)
-        rows = FACTS + [("mid", MID_FACT, MID_Q, MID_NEEDLE), ("tail", TAIL_FACT, TAIL_Q, TAIL_NEEDLE)]
+        if a.filler == "src":
+            rows = [f[:4] for f in DEPTH_FACTS] + [("tail", SRC_TAIL_FACT, SRC_TAIL_Q, TAIL_NEEDLE)]
+        else:
+            rows = FACTS + [("mid", MID_FACT, MID_Q, MID_NEEDLE), ("tail", TAIL_FACT, TAIL_Q, TAIL_NEEDLE)]
         for label, _sentence, question, needles in rows:
             q = prompt + "\n\n" + question
             try:
@@ -276,7 +346,7 @@ def run_tier(a, tier_on, ctx, prompt, target):
                                  "completion_tokens": r["completion_tokens"]})
         got = [f for f in rec["facts"] if f["hit"] is not None]
         rec["prompt_tokens"] = max([f["prompt_tokens"] for f in rec["facts"] if f.get("prompt_tokens")] or [0])
-        rec["early_hits"] = sum(1 for f in got if f["hit"] and f["label"].startswith("fact"))
+        rec["early_hits"] = sum(1 for f in got if f["hit"] and f["label"].startswith(("fact", "d")))
         rec["mid_hit"] = next((f["hit"] for f in got if f["label"] == "mid"), None)
         rec["tail_hit"] = next((f["hit"] for f in got if f["label"] == "tail"), None)
         ttfts = [f["ttft"] for f in got if f.get("ttft") is not None]
@@ -337,6 +407,9 @@ def main():
     ap.add_argument("--startup-timeout", type=int, default=1200)
     ap.add_argument("--tiers", default="on,off", help="which runs, in order: on,off | on | off")
     ap.add_argument("--skip-probe", action="store_true", help="assume both tiers start at --ctx")
+    ap.add_argument("--filler", choices=["prose", "src"], default="prose",
+                    help="prose: rotated lighthouse paragraphs, facts at the top (easy); src: shuffled "
+                         "repo sources (non-repetitive), facts at 10/25/50/75 %% depth (harder)")
     a = ap.parse_args()
     os.makedirs(OUTDIR, exist_ok=True)
     a.binary = os.path.abspath(a.binary)
@@ -385,15 +458,16 @@ def main():
               flush=True)
 
     # ------------------------------------------------------------ table + json
-    print("\n| tier | ctx | prompt_tok | fact 1 | fact 2 | fact 3 | fact 4 | fact 5 | mid | tail | early | prefill tok/s | ttft s | warm ttft s | decode tok/s |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    labels = [f[0] for f in (DEPTH_FACTS if a.filler == "src" else FACTS)]
+    print("\n| tier | ctx | prompt_tok | " + " | ".join(labels) + " | mid | tail | hits | prefill tok/s | ttft s | warm ttft s | decode tok/s |")
+    print("|---|---|---|" + "---|" * len(labels) + "---|---|---|---|---|---|---|")
     for r in results:
         if r.get("error"):
             print(f"| {r['tier']} | {r['ctx']} | - | OOM/FAILED: {r['error']} | | | | | | | | | |")
             continue
         by = {f["label"]: f for f in r["facts"]}
         cells = []
-        for label, *_ in FACTS:
+        for label in labels:
             f = by.get(label, {})
             cells.append("hit" if f.get("hit") else ("miss" if f.get("hit") is not None else "fail"))
         tail_cell = "hit" if r["tail_hit"] else ("miss" if r["tail_hit"] is not None else "fail")
