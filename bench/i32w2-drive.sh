@@ -1,0 +1,56 @@
+#!/bin/bash
+# i32-w2 driver on aidator: guardrail benches, ab-real, logit dumps. Each GPU job takes/releases the lock itself.
+cd ~/Work/pickle-engine-i32-w2
+export PATH=/opt/cuda/bin:$HOME/.local/bin:$PATH
+L=results/i32-w2-drive.log
+log(){ echo "$(date +%T) $*" >> $L; }
+S=$PWD/build/apps/qwengine-serve
+P=$PWD/build/apps/qwengine-profile
+CK=$HOME/Work/basalt-test/ckpt
+stage=${1:-all}
+if [[ $stage == all || $stage == bench ]]; then
+for i in 1 2 3 4 5; do
+  for side in off A B AB; do
+    envs=""
+    [[ $side == A ]] && envs="PICKLE_QSA_FIXED_SPLITS=1"
+    [[ $side == B ]] && envs="PICKLE_SMALL_PREFILL=1"
+    [[ $side == AB ]] && envs="PICKLE_QSA_FIXED_SPLITS=1 PICKLE_SMALL_PREFILL=1"
+    log "bench $side$i start ($envs)"
+    env $envs PICKLE_HOST= bench/pickle-bench i32-w2-$side$i > results/i32-w2-$side$i.out 2>&1
+    log "bench $side$i rc=$?"
+  done
+done
+fi
+if [[ $stage == all || $stage == ab ]]; then
+for side in A B AB; do
+  envs=()
+  [[ $side == A || $side == AB ]] && envs+=(--env-b PICKLE_QSA_FIXED_SPLITS=1)
+  [[ $side == B || $side == AB ]] && envs+=(--env-b PICKLE_SMALL_PREFILL=1)
+  log "ab-real off-vs-$side start"
+  python3 bench/ab-real.py --a $S --b $S "${envs[@]}" --seeds 8 --rounds 4 --tag i32-w2-real-$side --first-server-timeout 1100 > results/i32-w2-real-$side.out 2>&1
+  log "ab-real $side rc=$?"
+done
+log "ab-real agent B start"
+python3 bench/ab-real.py --a $S --b $S --env-b PICKLE_SMALL_PREFILL=1 --workload agent --agent-depth 100000 --seeds 4 --rounds 4 --tag i32-w2-agent-B --first-server-timeout 1100 > results/i32-w2-agent-B.out 2>&1
+log "ab-real agent B rc=$?"
+fi
+if [[ $stage == all || $stage == logit ]]; then
+dump(){ name=$1; sweep=$2; shift 2
+  log "logit $name start"
+  env "$@" flock $HOME/.pickle-gpu.lock timeout 900 $P --model-dir $CK/Qwen4-35B-A3B-OpenUncensored-NVFP4-qe --dflash-dir $CK/Qwen4-35B-A3B-Dflash2 \
+    --ctx 131072 --prefill-chunk 4096 --pos 100000 --text results/i32-w2-text.txt --delta-sweep $sweep \
+    --logit-dump /tmp/i32w2-$name.bin > results/i32-w2-logitdump-$name.txt 2>&1
+  log "logit $name rc=$?"; }
+SW=8,16,24,48,64,128,256,400
+dump off $SW PICKLE_X=0
+dump off2 $SW PICKLE_X=0
+dump B $SW PICKLE_SMALL_PREFILL=1
+dump A $SW PICKLE_QSA_FIXED_SPLITS=1
+dump AB $SW PICKLE_QSA_FIXED_SPLITS=1 PICKLE_SMALL_PREFILL=1
+dump rechunk 8,16,16,8,48,64,128,256,400 PICKLE_X=0
+for n in off2 B A AB rechunk; do python3 bench/logit_compare.py /tmp/i32w2-off.bin /tmp/i32w2-$n.bin --chunks $SW > results/i32-w2-logitcompare-off-$n.txt 2>&1; done
+python3 bench/logit_compare.py /tmp/i32w2-rechunk.bin /tmp/i32w2-B.bin --chunks $SW > results/i32-w2-logitcompare-rechunk-B.txt 2>&1
+rm -f /tmp/i32w2-*.bin /tmp/i32w2-*.bin.state
+log "logit done"
+fi
+log "DONE $stage"
