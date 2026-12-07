@@ -1,0 +1,69 @@
+load 2.48 2.80 2.98
+big read 4 GiB, 4 blocks/SM: 2.438 ms  1761.5 GB/s
+big read 4 GiB, 8 blocks/SM: 2.436 ms  1763.1 GB/s
+big read 4 GiB, 16 blocks/SM: 2.433 ms  1765.5 GB/s
+40 x 4.7 MB slices (graph): 0.145 ms = 3.62 us/kernel  1297.8 GB/s
+40 x 9.4 MB slices (graph): 0.249 ms = 6.24 us/kernel  1507.4 GB/s
+40 x 13.5 MB slices (graph): 0.342 ms = 8.54 us/kernel  1580.9 GB/s
+40 x 20.0 MB slices (graph): 0.487 ms = 12.17 us/kernel  1643.0 GB/s
+40 x 30.0 MB slices (graph): 0.714 ms = 17.85 us/kernel  1680.6 GB/s
+40 x 45.0 MB slices (graph): 1.050 ms = 26.26 us/kernel  1713.8 GB/s
+load 2.48 2.80 2.98
+== dummy rc=0 load 2.64 2.82 2.98
+CUDA-graph T=1 decode: 2734.61 us/step (365.68 tok/s)
+CUDA-graph T=2 verify+DFlash2: 2946.85 us/step (339.35 steps/s)
+CUDA-graph T=3 verify+DFlash2: 3181.52 us/step (314.32 steps/s)
+CUDA-graph T=4 verify+DFlash2: 3327.86 us/step (300.49 steps/s)
+CUDA-graph T=5 verify+DFlash2: 3632.56 us/step (275.29 steps/s)
+CUDA-graph T=6 verify+DFlash2: 3829.25 us/step (261.15 steps/s)
+CUDA-graph T=7 verify+DFlash2: 4003.78 us/step (249.76 steps/s)
+CUDA-graph T=8 verify+DFlash2: 4246.01 us/step (235.52 steps/s)
+MOE-BW T=1 uniq_experts/layer=8.00 | up 296.96 us/40L 377.49 MB 1271.17 GB/s | down 159.04 us/40L 188.74 MB 1186.77 GB/s
+=== Serialized Stage Breakdown (T=1, pos=1500, avg over 5 iters) ===
+  13_moe_up_x40                  375.9 us (  8.1%)
+  14_moe_down_x40                324.5 us (  7.0%)
+  SUM (serialized)              4667.1 us (214.3 steps/s)
+MOE-BW T=2 uniq_experts/layer=11.03 | up 376.38 us/40L 520.22 MB 1382.16 GB/s | down 215.58 us/40L 260.11 MB 1206.55 GB/s
+=== Serialized Stage Breakdown (T=2, pos=1500, avg over 5 iters) ===
+  13_moe_up_x40                  458.1 us (  9.3%)
+  14_moe_down_x40                372.7 us (  7.5%)
+  SUM (serialized)              4937.3 us (202.5 steps/s)
+MOE-BW T=4 uniq_experts/layer=13.65 | up 450.30 us/40L 644.09 MB 1430.34 GB/s | down 259.78 us/40L 322.04 MB 1239.70 GB/s
+=== Serialized Stage Breakdown (T=4, pos=1500, avg over 5 iters) ===
+  13_moe_up_x40                  533.4 us ( 10.2%)
+  14_moe_down_x40                415.1 us (  8.0%)
+  SUM (serialized)              5213.2 us (191.8 steps/s)
+MOE-BW T=8 uniq_experts/layer=14.93 | up 490.91 us/40L 704.25 MB 1434.57 GB/s | down 286.30 us/40L 352.12 MB 1229.90 GB/s
+=== Serialized Stage Breakdown (T=8, pos=1500, avg over 5 iters) ===
+  13_moe_up_x40                  578.4 us (  9.9%)
+  14_moe_down_x40                449.0 us (  7.7%)
+  SUM (serialized)              5826.1 us (171.6 steps/s)
+== varied rc=0 load 3.14 2.93 3.02
+CUDA-graph T=1 decode: 2726.82 us/step (366.73 tok/s)
+CUDA-graph T=2 verify+DFlash2: 2952.09 us/step (338.74 steps/s)
+CUDA-graph T=3 verify+DFlash2: 3198.73 us/step (312.62 steps/s)
+CUDA-graph T=4 verify+DFlash2: 3339.36 us/step (299.46 steps/s)
+CUDA-graph T=5 verify+DFlash2: 3631.56 us/step (275.36 steps/s)
+CUDA-graph T=6 verify+DFlash2: 3829.22 us/step (261.15 steps/s)
+CUDA-graph T=7 verify+DFlash2: 3986.65 us/step (250.84 steps/s)
+CUDA-graph T=8 verify+DFlash2: 4252.87 us/step (235.14 steps/s)
+MOE-BW T=1 uniq_experts/layer=8.00 | up 295.39 us/40L 377.49 MB 1277.92 GB/s | down 159.30 us/40L 188.74 MB 1184.86 GB/s
+=== Serialized Stage Breakdown (T=1, pos=1500, avg over 5 iters) ===
+  13_moe_up_x40                  374.7 us (  8.0%)
+  14_moe_down_x40                327.9 us (  7.0%)
+  SUM (serialized)              4705.5 us (212.5 steps/s)
+MOE-BW T=2 uniq_experts/layer=14.43 | up 460.26 us/40L 680.66 MB 1478.87 GB/s | down 269.82 us/40L 340.33 MB 1261.30 GB/s
+=== Serialized Stage Breakdown (T=2, pos=1500, avg over 5 iters) ===
+  13_moe_up_x40                  545.9 us ( 10.9%)
+  14_moe_down_x40                425.8 us (  8.5%)
+  SUM (serialized)              5027.6 us (198.9 steps/s)
+MOE-BW T=4 uniq_experts/layer=22.12 | up 675.33 us/40L 1043.99 MB 1545.90 GB/s | down 389.73 us/40L 521.99 MB 1339.38 GB/s
+=== Serialized Stage Breakdown (T=4, pos=1500, avg over 5 iters) ===
+  13_moe_up_x40                  764.7 us ( 13.5%)
+  14_moe_down_x40                564.2 us ( 10.0%)
+  SUM (serialized)              5657.6 us (176.8 steps/s)
+MOE-BW T=8 uniq_experts/layer=38.35 | up 1103.62 us/40L 1809.58 MB 1639.68 GB/s | down 626.02 us/40L 904.79 MB 1445.31 GB/s
+=== Serialized Stage Breakdown (T=8, pos=1500, avg over 5 iters) ===
+  13_moe_up_x40                 1196.5 us ( 17.5%)
+  14_moe_down_x40                839.4 us ( 12.3%)
+  SUM (serialized)              6835.6 us (146.3 steps/s)
