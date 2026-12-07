@@ -94,9 +94,11 @@ void HttpServer::run_stats_reporter() {
         const auto prefill   = current.computed_prefill_tokens - previous.computed_prefill_tokens;
         const auto decode    = current.committed_decode_tokens - previous.committed_decode_tokens;
         if ((prefill != 0 || decode != 0) && seconds > 0.0) {
-            logger_->info("stats prefill {:.1f} tok/s decode {:.1f} tok/s ple-lookups {} waiting {}",
+            logger_->info("stats prefill {:.1f} tok/s decode {:.1f} tok/s ple-lookups {} waiting {} "
+                          "prep-cache {} hits {:.1f} MiB",
                           prefill / seconds, decode / seconds, current.ple_lookups,
-                          current.waiting_requests);
+                          current.waiting_requests, current.prep_cache_hits,
+                          current.prep_cache_bytes / 1048576.0);
         }
         previous      = current;
         previous_time = now;

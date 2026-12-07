@@ -23,7 +23,7 @@ what is slow). The research watch finds what *could* be fast.
 
 | Advance | Source | Verdict | Lever / where |
 |---|---|---|---|
-| Numeric gates vs a frozen reference (KL/argmax/PPL + EOS-termination + vocab audit) | SEIS 2610.04646 | **implemented** | `LIVING-ARCHITECTURE.md` §6, `PICKLE_GATE` |
+| Numeric gates vs a frozen reference (KL/argmax/PPL + EOS-termination + vocab audit) | SEIS 2610.04646 | **designed, NOT implemented** (iter31 W4: no `PICKLE_GATE` code, no frozen reference, no KL/argmax/PPL/EOS tool; only `PICKLE_LOGIT_DUMP` first-token logits exist) | `LIVING-ARCHITECTURE.md` §6 |
 | Canonical state identity (6-part hash) | RSInfer 2612.05815 | **implemented** | `tools/pickle-identity`, every result |
 | Action ladder r0–r6 + binding modes | RSInfer | **implemented** | commit convention, `LIVING-ARCHITECTURE.md` §8 |
 | Token-yield-by-bucket speculative policy | SEIS | **implemented** | `SpeculationController`'s YieldTable, `PICKLE_SPEC_YIELD` (default on) |

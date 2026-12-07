@@ -1,0 +1,9 @@
+logit-fingerprint: sum=1.7952988458e+04 argmax=32868 max=24.4858
+CUDA-graph T=1 decode: 3049.53 us/step (327.92 tok/s)
+CUDA-graph T=2 verify+DFlash2: 3401.32 us/step (294.00 steps/s)
+CUDA-graph T=3 verify+DFlash2: 3793.69 us/step (263.60 steps/s)
+CUDA-graph T=4 verify+DFlash2: 4102.81 us/step (243.74 steps/s)
+CUDA-graph T=5 verify+DFlash2: 4498.14 us/step (222.31 steps/s)
+CUDA-graph T=6 verify+DFlash2: 4769.55 us/step (209.66 steps/s)
+CUDA-graph T=7 verify+DFlash2: 5055.72 us/step (197.80 steps/s)
+CUDA-graph T=8 verify+DFlash2: 5391.45 us/step (185.48 steps/s)

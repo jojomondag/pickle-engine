@@ -1,0 +1,11 @@
+sk4096 delta-sweep pos 100020 reps 5
+sk4096 delta T=16 prefill+first median 9.83 ms (min 9.35)  windows x2 median 9.74 ms (min 9.19)
+sk4096 delta T=24 prefill+first median 14.08 ms (min 13.41)  windows x3 median 14.35 ms (min 13.81)
+sk4096 delta T=32 prefill+first median 14.22 ms (min 14.01)  windows x4 median 18.87 ms (min 18.57)
+sk4096 delta T=48 prefill+first median 15.74 ms (min 15.17)  windows x6 median 28.18 ms (min 28.15)
+sk4096 delta T=64 prefill+first median 16.91 ms (min 16.47)  windows x8 median 37.71 ms (min 37.23)
+sk4096 delta T=128 prefill+first median 21.95 ms (min 21.93)  windows x16 median 75.43 ms (min 75.35)
+sk4096 delta T=256 prefill+first median 31.04 ms (min 30.61)  windows x32 median 151.46 ms (min 151.07)
+sk4096 delta T=512 prefill+first median 51.00 ms (min 50.98)  windows x64 median 303.36 ms (min 301.36)
+sk4096 delta T=1024 prefill+first median 84.75 ms (min 84.18)  windows x128 median 603.87 ms (min 602.44)
+sk4096 delta T=2000 prefill+first median 160.22 ms (min 159.97)  windows x250 median 1185.52 ms (min 1179.35)
