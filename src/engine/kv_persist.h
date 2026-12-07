@@ -50,6 +50,9 @@ struct PersistMeta {
 // this user and grants nothing to group/others.
 bool private_dir_ok(const std::filesystem::path& dir, std::string* why);
 
+// Removes temp files a killed save left next to `path` (<name>.tmp.*). Returns how many.
+int remove_stale_temp(const std::filesystem::path& path);
+
 // kv_chunks hold the kv_bytes stream in chunks of chunk_bytes; entry_data[i] holds entries[i].bytes.
 // Gives up (removing the temp file) once `deadline` has passed.
 bool write_persist_file(const std::filesystem::path& path, const PersistMeta& meta,

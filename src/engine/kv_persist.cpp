@@ -76,6 +76,16 @@ bool private_dir_ok(const std::filesystem::path& dir, std::string* why) {
     return true;
 }
 
+int remove_stale_temp(const std::filesystem::path& path) {
+    int n = 0;
+    std::error_code ec;
+    const std::string prefix = path.filename().string() + ".tmp.";
+    for (const auto& e : std::filesystem::directory_iterator(path.parent_path(), ec)) {
+        if (e.path().filename().string().starts_with(prefix) && std::filesystem::remove(e.path(), ec)) ++n;
+    }
+    return n;
+}
+
 bool write_persist_file(const std::filesystem::path& path, const PersistMeta& meta,
                         std::span<const void* const> kv_chunks, std::size_t chunk_bytes,
                         std::span<const void* const> entry_data, std::string* error,

@@ -11,6 +11,7 @@
 
 #include "core/model_dims.h"
 #include "engine/conversation_cache.h"
+#include "engine/kv_persist.h"
 #include "engine/session.h"
 #include "engine/speculation.h"
 #include "model/runtime.h"
@@ -433,15 +434,23 @@ void Engine::Impl::start_runtime() {
     if (kv_persist_env() == nullptr) {
         // Switch off: a conversation left from an earlier run must not linger on disk.
         std::error_code ec;
-        if (const auto path = kv_persist_path(); !path.empty() && std::filesystem::remove(path, ec)) {
-            spdlog::info("kv persist: off, removed {}", path.string());
+        if (const auto path = kv_persist_path(); !path.empty()) {
+            if (std::filesystem::remove(path, ec)) spdlog::info("kv persist: off, removed {}", path.string());
+            engine::remove_stale_temp(path);
         }
     }
     if (kv_persist_env() != nullptr && conversations_ && kv_persist_path().empty()) {
         spdlog::warn("kv persist: no private per-user directory (HOME unset), persistence disabled");
     } else if (kv_persist_env() != nullptr && conversations_) {
         try {
-            kv_identity_ = kv_identity();
+            const auto t_id = std::chrono::steady_clock::now();
+            kv_identity_    = kv_identity();
+            spdlog::info("kv persist: identity in {:.0f} ms", std::chrono::duration<double, std::milli>(
+                                                                  std::chrono::steady_clock::now() - t_id)
+                                                                  .count());
+            if (const int n = engine::remove_stale_temp(kv_persist_path()); n > 0) {
+                spdlog::info("kv persist: removed {} temp file(s) of an interrupted save", n);
+            }
             conversations_->load_file(kv_persist_path(), kv_identity_, *rt_);
         } catch (const std::exception& error) {
             spdlog::warn("kv persist: load failed: {}", error.what());
