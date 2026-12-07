@@ -2765,3 +2765,15 @@ Verdict:
 - To get under 0.5 %, calibrate the proxy per CTA, or store a per-token error bound. The digit CTA's systematic
   over-estimate is what makes most ranges fire, so a lower bound there needs a smaller DELTA. Then TOP4 + EXACT with
   DELTA 6-8 is the candidate.
+
+(03:48, supervising session, verdict on sup-greedy-width @ 2c236da (follow-up): the greedy head's miss is a
+SCREENING miss: 48 of 6555 positions (0.73 %) where the true top token was not in the candidate set, by 0.01-4.7
+logits. PICKLE_GREEDY_EXACT=1 (rescore only the screen ranges whose bound comes within 10 logits of the winner) +
+PICKLE_QSA_FIXED_SPLITS=1 give 32/32 texts identical to a full-vocabulary reference at T=1/3/4/5/7/8, adaptive,
+fresh servers, 1st vs 5th request, with drafts still injected. Cost: +0.75 % per T=8 step on identical text
+(target was < 0.5 %); the 10-logit bound is empirical (observed max 6.6), not proven. FOR THE LOOP: (a)
+PICKLE_QSA_FIXED_SPLITS=1 costs +0.1 % and removes one source of width dependence: candidate for default after
+your 5-run guardrail; (b) PICKLE_GREEDY_EXACT stays default OFF: whether true-argmax greedy is worth 0.75 % (and
+re-baselining every greedy metric, since the texts change) is the user's decision, raised in the morning summary;
+(c) the greedy bench numbers are, strictly, for a head that is wrong at 0.7 % of positions: say so wherever
+"exact" is claimed. This only concerns greedy; check and state whether the sampling path uses the full head.)
