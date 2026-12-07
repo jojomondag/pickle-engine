@@ -114,7 +114,7 @@ tools/pickle-gate compare REF.bin CAND.bin     # offline, no GPU
   `PICKLE_DET_WARMUP=1`): EOS state, token count and text hash per prompt.
 - **Frozen reference:** one per machine (the identity includes `Phw`), listed in
   `tests/gate/REFERENCE.json` (host → file, sha256, identity, git, chunk); the files are
-  `results/gate/ref-<identity>.bin` (3.24 MB, in git) + `.term.json`. `check` refuses a reference
+  `tests/gate/ref/ref-<identity>.bin` (3.24 MB each, in git; under tests/ so `bench/on-aidator`, which skips results/, ships it) + `.term.json`. `check` refuses a reference
   whose sha256 differs. Regenerate only when a candidate is promoted: `tools/pickle-gate ref` on
   the promoted build, commit the new file + `REFERENCE.json`.
 - **Cost:** one `check` = one profile launch (dump 18 s, ~23 s wall) + one server launch (~8 s)

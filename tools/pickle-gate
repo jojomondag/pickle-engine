@@ -3,6 +3,8 @@
 against a FROZEN REFERENCE on a fixed text set. Prints PASS/FAIL with the numbers.
 
   tools/pickle-gate ref                 write the frozen reference from this build + env
+                                        (tests/gate/ref/ref-<identity>.bin, listed per host in
+                                        tests/gate/REFERENCE.json)
   tools/pickle-gate check [--exact]     candidate (this build + env/--env) vs the reference
   tools/pickle-gate compare REF CAND    offline: two dumps (+ their .term.json if present)
 
@@ -275,7 +277,10 @@ def main():
         sys.exit(0 if ok else 1)
     if a.cmd == "ref":
         ident = identity()
-        out = Path(a.out) if a.out else gdir / f"ref-{ident}.bin"
+        # frozen references live in tests/gate/ref/ (rsynced to aidator by bench/on-aidator, which
+        # skips results/); candidate dumps and reports go to results/gate/
+        (GATE / "ref").mkdir(exist_ok=True)
+        out = Path(a.out) if a.out else GATE / "ref" / f"ref-{ident}.bin"
         run_dump(a, out)
         if not a.no_term:
             run_term(a, str(out) + ".term.json")
