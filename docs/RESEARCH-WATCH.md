@@ -168,6 +168,11 @@ agent turns: oracle best-of(DFlash, lookup) +31-37 % tokens, splice lookup after
     windows win. Effort medium, risk low (bit-identical KV is checkable). Coordinate with iter29 W1
     (`iter29-delta-prefill`). Sources: Strata `program/generate.cpp:20903`, Basalt `qfn_slots.cpp:337`.
 
+12. ~~Better lookup key (several occurrences)~~ **closed iter32**: best realisable rule +1.1-2.2 % time-adjusted on real turns; hindsight best-of-8 +2.5-3.1 %. The gap is the lookup-vs-DFlash choice and mid-block copies, not the key.
+13. ~~Selector-head draft adaptation (item 8, head-only)~~ **closed iter32 for real turns**: +1.9-2.8 % tokens/round at best (TV loss); the synthetic-trained head is -10..-12 % on real turns. Item 8 survives only as body-level training.
+14. **DFlash candidate recall on free argument text** (iter32 W4+W5): the true token is in the 16 candidates only 61-63 % of the time there (25 % of slots). Test offline on real dumps: recall at 32/64 candidates and what a body-level fine-tune gains; build only if >= +5 % tokens/round ESTIMATED on held-out real turns.
+15. **Mid-block copy splice**: 39-40 % of copy rejections have the copy starting inside the block; score with tools/lookup_key_oracle.py first.
+
 When the queue empties, the loop does a **research scan**: web-search the sources above for a
 new advance, log it in the ledger, add its lever to the queue. Then keep going.
 
