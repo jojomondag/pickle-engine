@@ -2863,3 +2863,9 @@ levers on both machines; it still overstates structure levers (~2.5x) and unders
 so the FINAL verdict on a draft lever stays the real-turn replay on the desktop (baseline 3.943 / 4.069). Measured
 on the desktop only: one sync to aidator was refused by the permission system and was not retried, so the aidator
 numbers are owed (the loop's own bench path can produce them).)
+
+(06:07, supervising session: both GPU queues were down to one job and only one supervisor worker was
+running, so a new one started: worktree pickle-engine-sup2, branch sup-lookup-key: why copies from the prompt are
+missed by the lookup on the user's real turns (no key match / wrong occurrence / lost to DFlash / too short), then
+a better key behind a switch, judged on the real-turn replay against 3.943 / 4.069 tokens per round. Deadline
+07:30. Running supervisor workers: sup3 (sampling exactness), sup2 (this one).)
