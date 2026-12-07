@@ -43,7 +43,14 @@ A desktop confirmation counts only if it is > 5 % and the same sign as aidator's
 | Bench on the desktop (Track B / force) | `PICKLE_HOST= bench/pickle-bench <tag>` |
 | Run any GPU command on aidator | `bench/on-aidator '<cmd>'` |
 | Profile on aidator | `bench/on-aidator 'qwengine-profile --kv4 ...'` |
+| Bench a candidate switch (gated with the same env) | `bench/pickle-bench --env PICKLE_X=1 <tag>` |
+| Numeric gate by hand / re-baseline after a promoted numeric change | `bench/on-aidator 'tools/pickle-gate check'` / `'tools/pickle-gate ref'` (docs/LIVING-ARCHITECTURE.md §6.2) |
 | Restart Track B | `tmux new-session -d -s desktop-night bench/desktop-night.sh` |
+
+pickle-bench runs ctest + the numeric gate (`gate:` lines, `"gate"` in the result json; `PICKLE_GATE=0`
+skips it) and merges the best file per metric locally (`tools/best_merge.py`: never lowers a best, never
+from a run with QA < 19, code < 4 or a gate FAIL). Each worktree benches in its own aidator checkout
+(`Work/<worktree dir>`, override `PICKLE_REMOTE_DIR`), so parallel workers never build each other's code.
 
 Hard rule: the desktop's GPU runs the model server (8090). The loop never puts GPU work
 on the desktop except Track B's own bench cycle (which stops + restarts the server).
