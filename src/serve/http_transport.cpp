@@ -2,6 +2,7 @@
 // See NOTICE.
 #include "serve/http_transport.h"
 
+#include "serve/fast_json.h"
 #include "serve/openai_common.h"
 #include "serve/request_validation.h"
 
@@ -10,6 +11,10 @@
 #    include <sys/socket.h>
 #endif
 
+#include <spdlog/spdlog.h>
+
+#include <cstdlib>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -31,6 +36,38 @@ void set_socket_option(socket_t socket, int level, int option, const T& value) n
 } // namespace
 
 RequestJson parse_json_body(const httplib::Request& request) {
+    // PICKLE_FAST_JSON=0 turns the fast exact parser off (serve/fast_json.h); PICKLE_FAST_JSON_CHECK=1
+    // parses every body with both and logs any difference (the nlohmann result is used then).
+    static const bool fast = [] {
+        const char* v = std::getenv("PICKLE_FAST_JSON");
+        return v == nullptr || *v == '\0' || std::atoi(v) != 0;
+    }();
+    static const bool check = [] {
+        const char* v = std::getenv("PICKLE_FAST_JSON_CHECK");
+        return v != nullptr && std::atoi(v) != 0;
+    }();
+    if (fast) {
+        std::optional<RequestJson> parsed = fast_parse_json(request.body);
+        if (parsed && !check) return std::move(*parsed);
+        if (check) {
+            RequestJson ref;
+            try {
+                ref = RequestJson::parse(request.body);
+            } catch (const std::exception&) {
+                if (parsed) spdlog::error("fast json check: fast parser accepted invalid JSON ({} B)",
+                                          request.body.size());
+                bad_request("request body is not valid JSON");
+            }
+            if (!parsed) {
+                spdlog::info("fast json check: fallback ({} B)", request.body.size());
+            } else if (json_identical(*parsed, ref)) {
+                spdlog::info("fast json check: identical ({} B)", request.body.size());
+            } else {
+                spdlog::error("fast json check: MISMATCH ({} B)", request.body.size());
+            }
+            return ref;
+        }
+    }
     try {
         return RequestJson::parse(request.body);
     } catch (const std::exception&) { bad_request("request body is not valid JSON"); }
