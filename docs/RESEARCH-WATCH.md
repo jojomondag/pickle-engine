@@ -23,8 +23,8 @@ what is slow). The research watch finds what *could* be fast.
 
 | Advance | Source | Verdict | Lever / where |
 |---|---|---|---|
-| Numeric gates vs a frozen reference (KL/argmax/PPL + EOS-termination + vocab audit) | SEIS 2610.04646 | **designed, NOT implemented** (iter31 W4: no `PICKLE_GATE` code, no frozen reference, no KL/argmax/PPL/EOS tool; only `PICKLE_LOGIT_DUMP` first-token logits exist) | `LIVING-ARCHITECTURE.md` §6 |
-| Canonical state identity (6-part hash) | RSInfer 2612.05815 | **implemented** | `tools/pickle-identity`, every result |
+| Numeric gates vs a frozen reference (KL/argmax/PPL + EOS-termination + vocab audit) | SEIS 2610.04646 | **implemented on branch `iter32-gate` (iter32 W3), not yet in pickle-bench**: `tools/pickle-gate` + `qwengine-profile --gate`; 8010 teacher-forced rows (7370 prefill: chat/code/SVG/prose/tool-JSON/100K-depth; 640 decode-path T=1), per-machine frozen top-32 reference, termination via a real server, ~30 s per check. Floor: run-to-run bit-identical; chunk shift argmax 0.998, mean KL 6.9e-4. Wrong checkpoint FAILs (argmax 0.918), `PICKLE_SMALL_PREFILL=1` FAILs (argmax 0.959). Vocab audit still manual | `LIVING-ARCHITECTURE.md` §6 |
+| Canonical state identity (6-part hash) | RSInfer 2612.05815 | **implemented; fixed iter32 W3** (now hashes engine sources only + a source-derived knob whitelist; docs/PROGRESS commits and PICKLE_BENCH/HOST no longer change it) | `tools/pickle-identity`, every result |
 | Action ladder r0–r6 + binding modes | RSInfer | **implemented** | commit convention, `LIVING-ARCHITECTURE.md` §8 |
 | Token-yield-by-bucket speculative policy | SEIS | **implemented** | `SpeculationController`'s YieldTable, `PICKLE_SPEC_YIELD` (default on) |
 | Branching topology + sync | SEIS | **implemented** | Track A (aidator) + Track B (desktop) + merge to main |
@@ -167,6 +167,11 @@ agent turns: oracle best-of(DFlash, lookup) +31-37 % tokens, splice lookup after
     measure prefill time vs T (16, 32, 64, 128, 400) at 100K depth against T/8 verify rounds; build only where
     windows win. Effort medium, risk low (bit-identical KV is checkable). Coordinate with iter29 W1
     (`iter29-delta-prefill`). Sources: Strata `program/generate.cpp:20903`, Basalt `qfn_slots.cpp:337`.
+
+12. ~~Better lookup key (several occurrences)~~ **closed iter32**: best realisable rule +1.1-2.2 % time-adjusted on real turns; hindsight best-of-8 +2.5-3.1 %. The gap is the lookup-vs-DFlash choice and mid-block copies, not the key.
+13. ~~Selector-head draft adaptation (item 8, head-only)~~ **closed iter32 for real turns**: +1.9-2.8 % tokens/round at best (TV loss); the synthetic-trained head is -10..-12 % on real turns. Item 8 survives only as body-level training.
+14. **DFlash candidate recall on free argument text** (iter32 W4+W5): the true token is in the 16 candidates only 61-63 % of the time there (25 % of slots). Test offline on real dumps: recall at 32/64 candidates and what a body-level fine-tune gains; build only if >= +5 % tokens/round ESTIMATED on held-out real turns.
+15. **Mid-block copy splice**: 39-40 % of copy rejections have the copy starting inside the block; score with tools/lookup_key_oracle.py first.
 
 When the queue empties, the loop does a **research scan**: web-search the sources above for a
 new advance, log it in the ledger, add its lever to the queue. Then keep going.

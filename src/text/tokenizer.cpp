@@ -10,12 +10,14 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <queue>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -823,6 +825,22 @@ bool append_ordinary_text(BoundaryEncodedText& encoded, std::string_view text,
     return true;
 }
 
+// Threads for encoding long texts (PICKLE_TOK_THREADS, default 8, 1 = sequential). Ordinary
+// text between two added tokens is encoded independently of everything around it, so the
+// pieces of a long prompt can be encoded in parallel and concatenated with identical ids.
+unsigned tokenize_threads() {
+    static const unsigned n = [] {
+        unsigned v = 8;
+        if (const char* e = std::getenv("PICKLE_TOK_THREADS"); e != nullptr && *e) {
+            v = static_cast<unsigned>(std::strtoul(e, nullptr, 10));
+        }
+        const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+        return std::max(1u, std::min({v, hw, 32u}));
+    }();
+    return n;
+}
+constexpr std::size_t kParallelEncodeMinBytes = std::size_t(64) << 10;
+
 } // namespace
 
 Tokenizer::Tokenizer(TokenizerResources resources) {
@@ -932,6 +950,109 @@ BoundaryEncodedText Tokenizer::encode_with_boundaries(
         return encoded;
     }
 
+    // Long texts: encode the ordinary segments that carry no requested boundary on several
+    // threads first; the sequential pass below then appends those ids instead of encoding the
+    // segment itself (same segments, same order, so the result is identical).
+    std::vector<std::optional<std::vector<int>>> pre;
+    std::size_t pre_cursor = 0;
+    if (options.parallel && text.size() >= kParallelEncodeMinBytes && tokenize_threads() > 1) {
+        struct Segment {
+            std::size_t begin = 0, end = 0, token_end = 0;
+        };
+        std::vector<Segment> segments;
+        std::size_t seg_begin = 0;
+        for (std::size_t p = 0; p < text.size();) {
+            const AddedToken* hit = nullptr;
+            for (const std::size_t index :
+                 added_token_candidates_[static_cast<unsigned char>(text[p])]) {
+                const AddedToken& token = added_tokens_[index];
+                if (token.content.size() <= text.size() - p &&
+                    text.compare(p, token.content.size(), token.content) == 0 &&
+                    !text::overlaps(literal_spans, p, p + token.content.size())) {
+                    hit = &token;
+                    break;
+                }
+            }
+            if (hit == nullptr) {
+                ++p;
+                continue;
+            }
+            segments.push_back(Segment{seg_begin, p, p + hit->content.size()});
+            p         = p + hit->content.size();
+            seg_begin = p;
+        }
+        segments.push_back(Segment{seg_begin, text.size(), text.size()});
+        // A segment is plain when no requested boundary falls in [begin, token_end].
+        std::vector<std::size_t> work;
+        std::size_t bcur = 0, total = 0;
+        for (std::size_t i = 0; i < segments.size(); ++i) {
+            const Segment& sg = segments[i];
+            while (bcur < boundaries.size() && boundaries[bcur].offset < sg.begin) ++bcur;
+            const bool touched =
+                bcur < boundaries.size() && boundaries[bcur].offset <= sg.token_end;
+            if (!touched && sg.end > sg.begin) {
+                work.push_back(i);
+                total += sg.end - sg.begin;
+            }
+        }
+        if (total >= kParallelEncodeMinBytes) {
+            pre.resize(segments.size());
+            const unsigned nthreads = tokenize_threads();
+            std::vector<std::size_t> cuts{0};  // contiguous, byte-balanced ranges of `work`
+            std::size_t acc = 0;
+            for (std::size_t w = 0; w < work.size(); ++w) {
+                const Segment& sg = segments[work[w]];
+                acc += sg.end - sg.begin;
+                if (acc * nthreads >= total * cuts.size() && cuts.size() < nthreads) {
+                    cuts.push_back(w + 1);
+                }
+            }
+            if (cuts.back() != work.size()) cuts.push_back(work.size());
+            std::vector<char> failed(cuts.size(), 0);
+            const auto run = [&](std::size_t part) {
+                try {
+                    for (std::size_t w = cuts[part]; w < cuts[part + 1]; ++w) {
+                        const Segment& sg = segments[work[w]];
+                        const std::string_view piece = text.substr(sg.begin, sg.end - sg.begin);
+                        std::string storage;
+                        std::string_view normalized = piece;
+                        if (normalize_nfc_) {
+                            storage    = uni::normalize_nfc(piece);
+                            normalized = storage;
+                        }
+                        std::vector<int> ids;
+                        ids.reserve(normalized.size() / 3 + 8);
+                        append_normalized_bpe_ids(ids, normalized, bpe_merge_rules_,
+                                                  byte_token_ids_,
+                                                  ignore_merges_ ? &vocab_token_to_id_ : nullptr,
+                                                  std::numeric_limits<std::size_t>::max());
+                        pre[work[w]] = std::move(ids);
+                    }
+                } catch (...) {
+                    failed[part] = 1;  // the sequential pass encodes (and reports) it itself
+                }
+            };
+            std::vector<std::thread> threads;
+            for (std::size_t part = 1; part + 1 < cuts.size(); ++part) threads.emplace_back(run, part);
+            if (cuts.size() > 1) run(0);
+            for (auto& t : threads) t.join();
+            for (std::size_t part = 0; part + 1 < cuts.size(); ++part) {
+                if (!failed[part]) continue;
+                for (std::size_t w = cuts[part]; w < cuts[part + 1]; ++w) pre[work[w]].reset();
+            }
+        }
+    }
+    const auto append_segment = [&](std::size_t begin, std::size_t end) {
+        const std::size_t index = pre_cursor++;
+        if (index < pre.size() && pre[index] &&
+            encoded.input_ids.size() + pre[index]->size() < options.max_tokens) {
+            encoded.input_ids.insert(encoded.input_ids.end(), pre[index]->begin(),
+                                     pre[index]->end());
+            return true;
+        }
+        return append_ordinary(begin, end);
+    };
+
     std::size_t ordinary_begin = 0;
     std::size_t pos            = 0;
     while (pos < text.size()) {
@@ -952,7 +1073,7 @@ BoundaryEncodedText Tokenizer::encode_with_boundaries(
             continue;
         }
 
-        if (!append_ordinary(ordinary_begin, pos)) { return encoded; }
+        if (!append_segment(ordinary_begin, pos)) { return encoded; }
 
         const std::size_t token_end       = pos + match_token->content.size();
         const std::size_t stable_frontier = encoded.input_ids.size();
@@ -974,7 +1095,7 @@ BoundaryEncodedText Tokenizer::encode_with_boundaries(
         pos            = token_end;
         ordinary_begin = pos;
     }
-    (void)append_ordinary(ordinary_begin, text.size());
+    (void)append_segment(ordinary_begin, text.size());
     return encoded;
 }
 

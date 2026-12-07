@@ -1,0 +1,18 @@
+{"cap": 256, "prompts": [
+ "What is the capital of France? Answer in one sentence.",
+ "Name three primary colors.",
+ "Translate 'good morning' into Spanish, French and German.",
+ "Write a haiku about autumn leaves.",
+ "What is 17 multiplied by 23? Give only the number.",
+ "Explain in two sentences what a hash table is.",
+ "Write a Python function that returns the factorial of n.",
+ "List the planets of the solar system in order from the sun.",
+ "What does HTTP stand for?",
+ "Give me a one-line SQL query that counts the rows in a table named users.",
+ "Summarize the plot of Romeo and Juliet in three sentences.",
+ "Write a JSON object describing a book with title, author and year.",
+ "Is 97 a prime number? Answer yes or no and explain briefly.",
+ "Suggest a name for a small coffee shop.",
+ "Convert 100 degrees Fahrenheit to Celsius.",
+ "Write a short SVG of a red circle on a white background."
+]}

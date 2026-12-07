@@ -684,6 +684,86 @@ void test_history_thinking() {
 // Incremental prompt preparation (PICKLE_PREP_INCREMENTAL): over many synthetic agent conversations
 // grown turn by turn, the cached-prefix path must give the same ids, text, answer end and reasoning
 // start as the full render + tokenize, and it must actually be taken.
+// Long texts are encoded on several threads (segments between added tokens); the ids, the
+// boundary results and max_tokens truncation must equal the one-thread encoding exactly.
+void test_parallel_encode_if_present() {
+    const std::filesystem::path tok_dir = tokenizer_dir();
+    if (!std::filesystem::exists(tok_dir / "tokenizer.json")) {
+        std::cout << "  parallel encode skipped (set QWENGINE_TEST_TOKENIZER_DIR)\n";
+        return;
+    }
+    auto fe = text::Frontend::load(tok_dir, text::FrontendOptions{{}, 262144});
+    const text::Tokenizer& tok = fe.tokenizer();
+    std::mt19937 rng(424242);
+    const auto pick = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+    const std::vector<std::string> words = {"alpha", "beta", " gamma", "\n", "<|im_start|>", "</think>",
+                                            "<think>", "<tool_call>", "{\"a\": 1}", "  ", "u\u0308ber", "😀",
+                                            "<|im_end|>", "def f(x):\n    return x", "\t", "tool", "   \n\n",
+                                            "123456", "Ünïcödé", "e\u0301", "<|endoftext|>", "x"};
+    int cases = 0;
+    for (int c = 0; c < 24; ++c) {
+        std::string t;
+        const int n = 20000 + pick(40000);
+        for (int i = 0; i < n; ++i) t += words[std::size_t(pick(int(words.size())))];
+        std::vector<std::size_t> bounds;
+        if (c % 3 != 0) {
+            for (int k = 0; k < 1 + c % 4; ++k) bounds.push_back(std::size_t(pick(int(t.size()))));
+        }
+        std::vector<text::ByteSpan> spans;
+        if (c % 4 == 1) {
+            std::size_t at = 0;
+            for (int k = 0; k < 5; ++k) {
+                const std::size_t b = at + std::size_t(pick(int(t.size() / 6)));
+                const std::size_t e = b + 1 + std::size_t(pick(200));
+                if (e >= t.size()) break;
+                spans.push_back({b, e});
+                at = e + 1;
+            }
+        }
+        text::EncodeOptions par, seq;
+        seq.parallel = false;
+        if (c % 5 == 2) par.max_tokens = seq.max_tokens = std::size_t(1000 + pick(50000));
+        const auto a = tok.encode_with_boundaries(t, bounds, par, spans);
+        const auto b = tok.encode_with_boundaries(t, bounds, seq, spans);
+        require(a.input_ids == b.input_ids, "parallel encode: ids differ");
+        require(a.boundaries.size() == b.boundaries.size(), "parallel encode: boundary count differs");
+        for (std::size_t i = 0; i < a.boundaries.size(); ++i) {
+            require(a.boundaries[i].exact_frontier == b.boundaries[i].exact_frontier &&
+                        a.boundaries[i].stable_frontier == b.boundaries[i].stable_frontier,
+                    "parallel encode: boundary differs");
+        }
+        ++cases;
+    }
+    {   // timing on a ~0.5 MB prompt-like text (messages between added tokens)
+        std::string t;
+        while (t.size() < 520000) {
+            t += "<|im_start|>tool\n<tool_response>\n";
+            const int n = 200 + pick(1500);
+            for (int i = 0; i < n; ++i) t += words[std::size_t(pick(5)) + 13];
+            t += "\n</tool_response><|im_end|>\n";
+        }
+        text::EncodeOptions seq;
+        seq.parallel     = false;
+        const auto time_of = [&](const text::EncodeOptions& o, std::vector<int>& out) {
+            double best = 1e9;
+            for (int r = 0; r < 5; ++r) {
+                const auto t0 = std::chrono::steady_clock::now();
+                out = tok.encode_with_boundaries(t, {}, o, {}).input_ids;
+                best = std::min(best, std::chrono::duration<double, std::milli>(
+                                          std::chrono::steady_clock::now() - t0).count());
+            }
+            return best;
+        };
+        std::vector<int> a, b;
+        const double tp = time_of(text::EncodeOptions{}, a);
+        const double ts = time_of(seq, b);
+        require(a == b, "parallel encode: ids differ on the timing text");
+        std::cout << "  parallel encode " << t.size() << " bytes, " << a.size() << " tokens: "
+                  << tp << " ms vs " << ts << " ms on one thread\n";
+    }
+    std::cout << "  parallel encode ok (" << cases << " long texts identical to one thread)\n";
+}
+
 void test_incremental_prepare_if_present() {
     const std::filesystem::path tok_dir = tokenizer_dir();
     if (!std::filesystem::exists(tok_dir / "tokenizer.json")) {
@@ -1050,6 +1130,7 @@ int main() {
     test_kv_persist_file();
     test_loop_guard_session_if_present();
     test_qwen4_frontend_if_present();
+    test_parallel_encode_if_present();
     test_incremental_prepare_if_present();
     test_incremental_prepare_review_if_present();
     std::cout << "PASS\n";

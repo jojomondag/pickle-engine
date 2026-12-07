@@ -191,6 +191,10 @@ PreparedPrompt::operator bool() const noexcept { return impl_ != nullptr; }
 // ---------------------------------------------------------------------------------------------
 // Engine::Impl
 
+namespace {
+class PinnedRefiller;
+}
+
 class Engine::Impl {
 public:
     explicit Impl(EngineOptions engine_options);
@@ -232,6 +236,8 @@ private:
     std::unique_ptr<engine::SpeculationController> controller_;
     std::unique_ptr<engine::SessionStore> sessions_;
     std::unique_ptr<engine::ConversationCache> conversations_;  // null when disabled
+    std::unique_ptr<PinnedRefiller> refill_;  // null when PICKLE_PIN_REFILL=0 or no cache
+    void top_up_pinned();
     text::PromptLookup lookup_;
     std::uint64_t key_switch_rounds_ = 0;  // PICKLE_LOOKUP_KEY=2 switches (diagnostic)
     std::uint64_t splice_rounds_ = 0;  // PICKLE_SPLICE_SAMPLED rounds that spliced a lookup tail
@@ -335,6 +341,160 @@ std::string dir_identity(const std::filesystem::path& dir) {
     return std::to_string(fnv1a(all));
 }
 
+bool pin_prealloc_enabled() {
+    const char* v = std::getenv("PICKLE_PIN_PREALLOC");
+    return v == nullptr || v[0] != '0';
+}
+
+// Pinned buffers allocated on a helper thread at start-up (see start_runtime).
+struct PinnedPrealloc {
+    struct Plan {
+        std::size_t snap_bytes = 0;
+        std::size_t store      = 0;  // SessionStore snapshot buffers
+        std::size_t spare      = 0;  // ConversationCache spare snapshot buffers
+        std::size_t chunks     = 0;  // ConversationCache KV chunks (kChunkBytes)
+    };
+    std::vector<std::unique_ptr<PinnedHostBuffer>> store, spare, chunks;
+    std::size_t bytes = 0;
+    double ms         = 0.0;
+    std::string error;
+
+    // Builds the buffers on `threads` threads (mmap + page faults in parallel, registration
+    // serialised in the driver). Order of the result vectors is irrelevant.
+    static PinnedPrealloc run(const Plan& plan, int device, unsigned threads) {
+        PinnedPrealloc out;
+        const auto t0 = std::chrono::steady_clock::now();
+        struct Job {
+            std::vector<std::unique_ptr<PinnedHostBuffer>>* into;
+            std::size_t bytes;
+        };
+        std::vector<Job> jobs;
+        // Engine-critical first: SessionStore buffers, then KV chunks, then spare snapshots.
+        for (std::size_t i = 0; i < plan.store && plan.snap_bytes > 0; ++i) jobs.push_back({&out.store, plan.snap_bytes});
+        for (std::size_t i = 0; i < plan.chunks; ++i)
+            jobs.push_back({&out.chunks, engine::ConversationCache::kChunkBytes});
+        for (std::size_t i = 0; i < plan.spare && plan.snap_bytes > 0; ++i) jobs.push_back({&out.spare, plan.snap_bytes});
+        std::atomic<std::size_t> next{0};
+        std::atomic<bool> stop{false};
+        std::mutex mu;
+        const auto worker = [&] {
+            if (cudaSetDevice(device) != cudaSuccess) {
+                std::lock_guard lock(mu);
+                if (out.error.empty()) out.error = "cudaSetDevice failed";
+                stop = true;
+                return;
+            }
+            for (std::size_t j = next++; j < jobs.size() && !stop; j = next++) {
+                try {
+                    auto buffer = std::make_unique<PinnedHostBuffer>(PinnedHostBuffer::Registered{},
+                                                                     jobs[j].bytes);
+                    std::lock_guard lock(mu);
+                    jobs[j].into->push_back(std::move(buffer));
+                    out.bytes += jobs[j].bytes;
+                } catch (const std::exception& error) {
+                    std::lock_guard lock(mu);
+                    if (out.error.empty()) out.error = error.what();  // the rest is pinned lazily
+                    stop = true;
+                }
+            }
+        };
+        std::vector<std::thread> pool;
+        for (unsigned t = 1; t < std::max(1u, threads); ++t) pool.emplace_back(worker);
+        worker();
+        for (auto& t : pool) t.join();
+        out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
+                     .count();
+        return out;
+    }
+};
+
+// Tops up the conversation cache's pools and the SessionStore's free snapshot buffers on a
+// helper thread (PICKLE_PIN_REFILL, default on), so pinning never runs on the engine thread
+// between requests (ConversationCache::reserve did, and every allocation in progress when the
+// next request arrived delayed it). Buffers are built with PinnedHostBuffer(Registered): the
+// pages are faulted in outside the driver and only the registration runs in it.
+class PinnedRefiller {
+public:
+    explicit PinnedRefiller(int device) : device_(device), thread_([this] { loop(); }) {}
+    ~PinnedRefiller() {
+        {
+            std::lock_guard lock(mu_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        thread_.join();
+    }
+    // Asks for `chunks` more KV chunks and `snaps` more snapshot buffers of `snap_bytes` than
+    // the engine holds now (what it has not harvested yet counts as held).
+    void want(std::size_t chunks, std::size_t snaps, std::size_t snap_bytes) {
+        {
+            std::lock_guard lock(mu_);
+            const std::size_t have_c = ready_chunks_.size() + (busy_ == Kind::Chunk ? 1 : 0);
+            const std::size_t have_s = ready_snaps_.size() + (busy_ == Kind::Snap ? 1 : 0);
+            want_chunks_ = chunks > have_c ? chunks - have_c : 0;
+            want_snaps_  = snaps > have_s ? snaps - have_s : 0;
+            snap_bytes_  = snap_bytes;
+        }
+        cv_.notify_all();
+    }
+    void harvest(std::vector<std::unique_ptr<PinnedHostBuffer>>& chunks,
+                 std::vector<std::unique_ptr<PinnedHostBuffer>>& snaps) {
+        std::lock_guard lock(mu_);
+        for (auto& b : ready_chunks_) chunks.push_back(std::move(b));
+        for (auto& b : ready_snaps_) snaps.push_back(std::move(b));
+        ready_chunks_.clear();
+        ready_snaps_.clear();
+    }
+    [[nodiscard]] std::size_t built() const noexcept { return built_.load(); }
+
+private:
+    enum class Kind { None, Chunk, Snap };
+    void loop() {
+        const bool device_ok = cudaSetDevice(device_) == cudaSuccess;
+        std::unique_lock lock(mu_);
+        for (;;) {
+            cv_.wait(lock, [this] { return stop_ || want_chunks_ > 0 || want_snaps_ > 0; });
+            if (stop_ || !device_ok) return;
+            // Snapshot buffers first: the SessionStore needs one for every new snapshot.
+            const Kind kind        = want_snaps_ > 0 ? Kind::Snap : Kind::Chunk;
+            const std::size_t size = kind == Kind::Snap ? snap_bytes_
+                                                        : engine::ConversationCache::kChunkBytes;
+            if (kind == Kind::Snap) --want_snaps_; else --want_chunks_;
+            busy_ = kind;
+            lock.unlock();
+            std::unique_ptr<PinnedHostBuffer> buffer;
+            try {
+                buffer = std::make_unique<PinnedHostBuffer>(PinnedHostBuffer::Registered{}, size);
+            } catch (const std::exception& error) {
+                spdlog::warn("pinned refill: allocation failed: {}", error.what());
+            }
+            lock.lock();
+            busy_ = Kind::None;
+            if (!buffer) {
+                want_chunks_ = want_snaps_ = 0;  // the engine falls back to lazy pinning
+                continue;
+            }
+            ++built_;
+            (kind == Kind::Snap ? ready_snaps_ : ready_chunks_).push_back(std::move(buffer));
+        }
+    }
+
+    int device_;
+    std::mutex mu_;
+    std::condition_variable cv_;
+    bool stop_ = false;
+    Kind busy_ = Kind::None;
+    std::size_t want_chunks_ = 0, want_snaps_ = 0, snap_bytes_ = 0;
+    std::vector<std::unique_ptr<PinnedHostBuffer>> ready_chunks_, ready_snaps_;
+    std::atomic<std::size_t> built_{0};
+    std::thread thread_;
+};
+
+bool pin_refill_enabled() {
+    const char* v = std::getenv("PICKLE_PIN_REFILL");
+    return v == nullptr || v[0] != '0';
+}
+
 const char* kv_persist_env() {
     const char* v = std::getenv("PICKLE_KV_PERSIST");
     return v != nullptr && v[0] != '\0' && v[0] != '0' ? v : nullptr;
@@ -416,6 +576,43 @@ void Engine::Impl::start_runtime() {
     ro.read_threads = options.read_threads;
 
     rt_     = std::make_unique<model::ModelRuntime>(ro);
+    // Pinned pools allocated ahead of time on a helper thread while the graphs warm up: the
+    // SessionStore's snapshot buffers (one per slot) and the conversation cache's KV chunks and
+    // spare snapshot buffers for a conversation of the full context. Without it they are pinned
+    // lazily on the engine thread (~17 ms per snapshot buffer), which costs the first ~10 turns
+    // of every conversation 10-40 ms each.
+    std::future<PinnedPrealloc> prealloc;
+    if (pin_prealloc_enabled()) {
+        PinnedPrealloc::Plan plan;
+        plan.snap_bytes = rt_->snapshot_bytes();
+        plan.store      = options.snapshots;
+        if (options.conversation_cache_gib > 0.0) {
+            const auto budget = static_cast<std::size_t>(options.conversation_cache_gib *
+                                                         double(1ull << 30));
+            plan.spare        = options.snapshots;
+            const std::size_t chunk = engine::ConversationCache::kChunkBytes;
+            std::size_t chunks =
+                rt_->state().ram_mirror_device() != nullptr
+                    ? 0
+                    : (rt_->kv_prefix_bytes(ro.max_context) + chunk - 1) / chunk;
+            const std::size_t spare_bytes = plan.spare * plan.snap_bytes;
+            if (spare_bytes > budget) {
+                plan.spare = 0;
+                chunks     = std::min(chunks, budget / chunk);
+            } else {
+                chunks = std::min(chunks, (budget - spare_bytes) / chunk);
+            }
+            plan.chunks = chunks;
+        }
+        const int device = options.device;
+        unsigned threads = 8;
+        if (const char* e = std::getenv("PICKLE_PIN_PREALLOC_THREADS"); e != nullptr && *e) {
+            threads = static_cast<unsigned>(std::max(1L, std::strtol(e, nullptr, 10)));
+        }
+        prealloc = std::async(std::launch::async, [plan, device, threads] {
+            return PinnedPrealloc::run(plan, device, threads);
+        });
+    }
     runner_ = std::make_unique<model::StepRunner>(*rt_, options.use_cuda_graph, mtp,
                                                   /*logit_diagnostics=*/false, dflash);
     runner_->warmup_graphs();
@@ -438,6 +635,25 @@ void Engine::Impl::start_runtime() {
         conversations_ = std::make_unique<engine::ConversationCache>(
             static_cast<std::size_t>(options.conversation_cache_gib * double(1ull << 30)));
     }
+    if (prealloc.valid()) {
+        const auto t_wait = Clock::now();
+        PinnedPrealloc pinned = prealloc.get();
+        const double wait_ms =
+            std::chrono::duration<double, std::milli>(Clock::now() - t_wait).count();
+        const std::size_t store_n = pinned.store.size();
+        const std::size_t spare_n = pinned.spare.size();
+        const std::size_t chunk_n = pinned.chunks.size();
+        for (auto& b : sessions_->add_free(std::move(pinned.store))) pinned.spare.push_back(std::move(b));
+        if (conversations_) {
+            conversations_->add_pool(std::move(pinned.chunks), std::move(pinned.spare));
+        }
+        spdlog::info("pinned prealloc: {} snapshot + {} spare buffers of {:.1f} MiB, {} KV chunks, "
+                     "{:.2f} GiB in {:.0f} ms (start waited {:.0f} ms){}{}",
+                     store_n, spare_n, double(rt_->snapshot_bytes()) / double(1 << 20), chunk_n,
+                     double(pinned.bytes) / double(1ull << 30), pinned.ms, wait_ms,
+                     pinned.error.empty() ? "" : "; stopped early: ", pinned.error);
+    }
+    if (conversations_ && pin_refill_enabled()) refill_ = std::make_unique<PinnedRefiller>(options.device);
     if (kv_persist_env() == nullptr) {
         // Switch off: a conversation left from an earlier run must not linger on disk.
         std::error_code ec;
@@ -494,6 +710,7 @@ void Engine::Impl::run(std::promise<void>* ready) {
     try {
         start_runtime();
     } catch (...) {
+        refill_.reset();
         runner_.reset();
         rt_.reset();
         ready->set_exception(std::current_exception());
@@ -512,12 +729,19 @@ void Engine::Impl::run(std::promise<void>* ready) {
             active  = true;
             current = request;
         }
+        if (refill_) top_up_pinned();
         try {
             process(*request);
         } catch (...) {
             request->fail(std::current_exception());
         }
-        if (conversations_) {
+        if (refill_) {
+            try {
+                top_up_pinned();
+            } catch (const std::exception& error) {
+                spdlog::warn("pinned refill failed: {}", error.what());
+            }
+        } else if (conversations_) {
             try {
                 conversations_->reserve(*rt_, *sessions_, [this] {
                     std::lock_guard lock(mu);
@@ -551,8 +775,22 @@ void Engine::Impl::run(std::promise<void>* ready) {
             spdlog::warn("kv persist: save failed: {}", error.what());
         }
     }
+    refill_.reset();
     runner_.reset();
     rt_.reset();
+}
+
+void Engine::Impl::top_up_pinned() {
+    std::vector<std::unique_ptr<PinnedHostBuffer>> chunks, snaps;
+    refill_->harvest(chunks, snaps);
+    if (!snaps.empty()) snaps = sessions_->add_free(std::move(snaps));
+    if (!chunks.empty() || !snaps.empty()) {
+        conversations_->add_pool(std::move(chunks), std::move(snaps));
+    }
+    const auto need       = conversations_->shortfall(*rt_, *sessions_);
+    const std::size_t own = std::size_t(sessions_->occupied()) + sessions_->free_buffers();
+    const std::size_t store_need = own < sessions_->slots() ? sessions_->slots() - own : 0;
+    refill_->want(need.chunks, need.spares + store_need, rt_->snapshot_bytes());
 }
 
 std::string Engine::Impl::kv_identity() const {
@@ -825,6 +1063,25 @@ void Engine::Impl::process(RequestState& rq) {
         local_.prefill_seconds += result.timings.prefill_seconds;
 
         TokenId anchor = step.licensed[0];
+        // PICKLE_GREEDY_PROBE=1 (diagnostic, sup-greedy-width): one line per generated position
+        // with the width of the pass that produced it, the chosen token and the full-head top-2.
+        const auto probe_log = [&](const model::StepResult& sr, std::int32_t first_pos, int width) {
+            for (int j = 0; j < sr.count; ++j) {
+                std::uint32_t b1 = 0;
+                std::memcpy(&b1, &sr.probe_v[j][0], sizeof(b1));
+                spdlog::info("gprobe p={} T={} j={} c={} a={} {:.5f} b={} {:.5f} x={:08x} m={:08x} "
+                             "in={} rc={} rg={} pt={:.4f} bd={:.4f} er={:.4f} f={}",
+                             first_pos + j, width, j, sr.licensed[j], sr.probe_id[j][0],
+                             sr.probe_v[j][0], sr.probe_id[j][1], sr.probe_v[j][1], b1,
+                             sr.probe_mix[j], sr.probe_inset[j], sr.probe_rank_cta[j],
+                             sr.probe_rank_glob[j], sr.probe_proxy_t[j], sr.probe_bound[j],
+                             sr.probe_err[j], sr.probe_fire[j]);
+            }
+        };
+        if (model::greedy_probe()) {
+            spdlog::info("gprobe begin n={}", n);
+            probe_log(step, rt_->position(), 0);
+        }
         seq_.push_back(anchor);
         std::array<std::int32_t, model::kStepMaxTokens> mtp_drafts{};
         std::array<float, model::kStepMaxTokens> mtp_conf{};
@@ -916,6 +1173,7 @@ void Engine::Impl::process(RequestState& rq) {
             std::fprintf(round_trace, ",\"temp\":%.3f}\n", double(rq.sampling.temperature));
         }
         const auto t_decode = Clock::now();
+        std::uint64_t fb_steps = 0, fb_rows_total = 0;  // PICKLE_GREEDY_EXACT fallback counters
         struct {
             int width      = 0;
             double seconds = 0.0;
@@ -1000,6 +1258,16 @@ void Engine::Impl::process(RequestState& rq) {
                 choice.source = engine::SpecSource::Lookup;
                 choice.k      = look_n;
                 ++key_switch_rounds_;
+            }
+            // PICKLE_PROBE_K1_AFTER=<n> (diagnostic): plain width-1 steps once n tokens are generated,
+            // so a state built by wide verify passes can be compared with one built at width 1.
+            static const long kK1After = [] {
+                const char* v = std::getenv("PICKLE_PROBE_K1_AFTER");
+                return (v != nullptr && *v) ? std::atol(v) : -1L;
+            }();
+            if (kK1After >= 0 && long(generated.size()) >= kK1After) {
+                choice.source = engine::SpecSource::None;
+                choice.k      = 0;
             }
             record_timed();
             static const bool kLookupSplice = [] {
@@ -1097,11 +1365,14 @@ void Engine::Impl::process(RequestState& rq) {
                 drafts = std::span<const std::int32_t>(look.data(), std::size_t(choice.k));
             }
 
+            const std::int32_t probe_p0 = rt_->position();
             const model::StepResult r =
                 runner_->step(anchor, drafts, choice.source == engine::SpecSource::Mtp);
             // With PICKLE_SPLICE_SAMPLED the round's width is what was verified (a splice can
             // verify more drafts than the block width chosen); otherwise the old accounting.
             const int width = kSpliceSampled ? 1 + static_cast<int>(drafts.size()) : 1 + choice.k;
+            if (r.fb_rows > 0) { ++fb_steps; fb_rows_total += r.fb_rows; }
+            if (model::greedy_probe()) probe_log(r, probe_p0 + 1, int(drafts.size()) + 1);
             ++local_.decode_steps;
             local_.committed_decode_tokens += static_cast<std::uint64_t>(r.count);
             timed = {width, r.seconds};
@@ -1211,6 +1482,10 @@ void Engine::Impl::process(RequestState& rq) {
         if (round_trace) {
             std::fprintf(round_trace, "{\"end\":1}\n");
             std::fflush(round_trace);
+        }
+        if (fb_steps > 0 || std::getenv("PICKLE_GREEDY_EXACT") != nullptr) {
+            spdlog::info("greedy exact: {} of {} steps rescored {} screen ranges (~1461 tokens each)",
+                         fb_steps, result.speculative.rounds, fb_rows_total);
         }
         if (spec_stats) {
             std::string line;

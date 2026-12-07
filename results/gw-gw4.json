@@ -1,0 +1,1032 @@
+{
+ "prompts": [
+  "chat",
+  "svg",
+  "codegen",
+  "prose",
+  "chat#5",
+  "qa00",
+  "qa01",
+  "qa02",
+  "qa03",
+  "qa04",
+  "qa05",
+  "qa06",
+  "qa07",
+  "qa08",
+  "qa09",
+  "qa10",
+  "qa11",
+  "qa12",
+  "qa13",
+  "qa14",
+  "qa15",
+  "qa16",
+  "qa17",
+  "qa18",
+  "qa19",
+  "code0",
+  "code1",
+  "code2",
+  "code3",
+  "code4",
+  "svg#last"
+ ],
+ "configs": {
+  "k0": {
+   "env": {
+    "PICKLE_GREEDY_NO_INJECT": "1",
+    "PICKLE_QSA_FIXED_SPLITS": "1",
+    "PICKLE_SPEC_K": "0",
+    "PICKLE_GREEDY_PROBE": "1"
+   },
+   "rows": {
+    "chat": {
+     "text": "So here's the deal \u2014 it all comes down to how sunlight interacts with the gases in our atmosphere.\n\nSunlight looks white, but it's actually a mix of all colors. Each color has a different wavelength \u2014 blue and violet light travel in short, tight waves, while red and orange light travel in longer, looser waves.\n\nWhen sunlight hits Earth's atmosphere, it slams into nitrogen and oxygen molecules. Shorter wavelengths (blues and violets) scatter way more easily off those tiny molecules \u2014 this is called **Rayleigh scattering**. So when you look at basically any part of the sky during the day, you're seeing all that scattered blue light bouncing around in every direction. That's why it looks blue everywhere you look.\n\nNow here's where sunsets come in. When the sun is low on the horizon \u2014 sunrise or sunset \u2014 the light has to travel through way more atmosphere to reach your eyes. Think about it: you're looking through a much thicker slice of air than when the sun is overhead. All that extra atmosphere scatters and filters out the blues and greens long before the light reaches you. What's left? The longer wavelengths \u2014 reds, oranges, and pinks. That's why sunsets glow warm.\n\nSo basically: same light, different path length through the atmosphere. More atmosphere = more blue scattered away = redder sun.\n\nAnd fun bonus \u2014 that's also why volcanic eruptions or wildfire smoke can make sunsets extra dramatic. More particles in the air = even more blue gets stripped out, leaving intense reds and purples.",
+     "tokens": 324,
+     "sha": "751a9008d9db"
+    },
+    "svg": {
+     "text": "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 500 450\">\n  <!-- Ground -->\n  <line x1=\"20\" y1=\"385\" x2=\"480\" y2=\"385\" stroke=\"#888\" stroke-width=\"2\"/>\n\n  <!-- === BICYCLE === -->\n  <!-- Rear wheel -->\n  <circle cx=\"160\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"160\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"160\" y1=\"293\" x2=\"160\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"108\" y1=\"345\" x2=\"212\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"123\" y1=\"308\" x2=\"197\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"197\" y1=\"308\" x2=\"123\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Front wheel -->\n  <circle cx=\"360\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"360\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"360\" y1=\"293\" x2=\"360\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"308\" y1=\"345\" x2=\"412\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"323\" y1=\"308\" x2=\"397\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"397\" y1=\"308\" x2=\"323\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Chain stay (rear axle to bottom bracket) -->\n  <line x1=\"160\" y1=\"345\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Seat stay (rear axle to seat tube top) -->\n  <line x1=\"160\" y1=\"345\" x2=\"225\" y2=\"265\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Down tube -->\n  <line x1=\"255\" y1=\"330\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Top tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Head tube -->\n  <line x1=\"330\" y1=\"275\" x2=\"340\" y2=\"300\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Fork -->\n  <line x1=\"340\" y1=\"300\" x2=\"360\" y2=\"345\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Handlebars -->\n  <line x1=\"318\" y1=\"262\" x2=\"342\" y2=\"262\" stroke=\"#333\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n  <line x1=\"330\" y1=\"275\" x2=\"330\" y2=\"262\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Seat post -->\n  <line x1=\"225\" y1=\"265\" x2=\"220\" y2=\"245\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat -->\n  <ellipse cx=\"220\" cy=\"242\" rx=\"18\" ry=\"6\" fill=\"#333\"/>\n\n  <!-- Pedal cranks -->\n  <line x1=\"255\" y1=\"330\" x2=\"242\" y2=\"350\" stroke=\"#333\" stroke-width=\"3\"/>\n  <line x1=\"255\" y1=\"330\" x2=\"268\" y2=\"310\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Pedals -->\n  <rect x=\"232\" y=\"348\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n  <rect x=\"262\" y=\"307\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n\n  <!-- === PELICAN === -->\n  <!-- Tail feathers -->\n  <polygon points=\"195,220 175,200 185,215 170,205 182,218 168,212 180,225\" fill=\"#ddd\" stroke=\"#bbb\" stroke-width=\"1\"/>\n\n  <!-- Body -->\n  <ellipse cx=\"235\" cy=\"210\" rx=\"48\" ry=\"35\" fill=\"#f5f0e0\" stroke=\"#ccc\" stroke-width=\"1.5\" transform=\"rotate(-10,235,210)\"/>\n\n  <!-- Belly highlight -->\n  <ellipse cx=\"238\" cy=\"218\" rx=\"30\" ry=\"20\" fill=\"#faf5e",
+     "tokens": 1500,
+     "sha": "89be4276e63b"
+    },
+    "codegen": {
+     "text": "# Complete Python Command-Line Todo App\n\n```python\n#!/usr/bin/env python3\n\"\"\"A simple command-line todo app with JSON file storage.\"\"\"\n\nimport argparse\nimport json\nimport os\nimport sys\nfrom datetime import datetime\n\nTODO_FILE = \"todos.json\"\n\n\n# \u2500\u2500\u2500 Data Helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef load_todos():\n    \"\"\"Load todos from the JSON file. Returns an empty list if file doesn't exist.\"\"\"\n    if not os.path.exists(TODO_FILE):\n        return []\n    try:\n        with open(TODO_FILE, \"r\") as f:\n            return json.load(f)\n    except json.JSONDecodeError:\n        print(f\"Warning: {TODO_FILE} was corrupted. Starting fresh.\")\n        return []\n\n\ndef save_todos(todos):\n    \"\"\"Save todos to the JSON file.\"\"\"\n    with open(TODO_FILE, \"w\") as f:\n        json.dump(todos, f, indent=2)\n\n\ndef get_next_id(todos):\n    \"\"\"Return the next available ID.\"\"\"\n    if not todos:\n        return 1\n    return max(todo[\"id\"] for todo in todos) + 1\n\n\n# \u2500\u2500\u2500 Commands \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef add_todo(description, priority=\"medium\"):\n    \"\"\"Add a new todo item.\"\"\"\n    if not description.strip():\n        print(\"Error: Description cannot be empty.\")\n        sys.exit(1)\n\n    todos = load_todos()\n    todo = {\n        \"id\": get_next_id(todos),\n        \"description\": description.strip(),\n        \"done\": False,\n        \"priority\": priority,\n        \"created_at\": datetime.now().strftime(\"%Y-%m-%d %H:%M:%S\"),\n        \"completed_at\": None,\n    }\n    todos.append(todo)\n    save_todos(todos)\n    print(f\"\u2705 Added todo #{todo['id']}: \\\"{todo['description']}\\\" [{priority} priority]\")\n\n\ndef list_todos(show_done=True):\n    \"\"\"List all todo items.\"\"\"\n    todos = load_todos()\n\n    if not show_done:\n        todos = [t for t in todos if not t[\"done\"]]\n\n    if not todos:\n        print(\"\ud83d\udced No todos found.\")\n        return\n\n    # Sort: undone first, then by priority (high > medium > low)\n    priority_order = {\"high\": 0, \"medium\": 1, \"low\": 2}\n    todos.sort(key=lambda t: (t[\"done\"], priority_order.get(t[\"priority\"], 1)))\n\n    print(f\"\\n{'ID':<5} {'Status':<8} {'Priority':<9} {'Description':<30} {'Created'}\")\n    print(\"\u2500\" * 80)\n    for todo in todos:\n        status = \"\u2714 Done\" if todo[\"done\"] else \"\u25cb Open\"\n        print(\n            f\"{todo['id']:<5} {status:<8} {todo['priority']:<9} \"\n            f\"{todo['description']:<30} {todo['created_at']}\"\n        )\n    print(f\"\\nTotal: {len(todos)} todo(s)\\n\")\n\n\ndef done_todo(todo_id):\n    \"\"\"Mark a todo as done.\"\"\"\n    todos = load_todos()\n    for todo in todos:\n        if todo[\"id\"] == todo_id:\n            if todo[\"done\"]:\n                print(f\"\u2139\ufe0f  Todo #{todo_id} is already marked as done.\")\n                return\n            todo[\"done\"] = True\n            todo[\"completed_at\"] = datetime.now().strftime(\"%Y-%m-%d %H:%M:%S\")\n            save_todos(todos)\n            print(f\"\u2705 Marked todo #{todo_id} as done: \\\"{todo['description']}\\\"\")\n            return\n    print(f\"\u274c Todo #{todo_id} not found.\")\n    sys.exit(1)\n\n\ndef delete_todo(todo_id):\n    \"\"\"Delete a todo by ID.\"\"\"\n    todos = load_todos()\n    for i, todo in enumerate(todos):\n        if todo[\"id\"] == todo_id:\n            removed = todos.pop(i)\n            save_todos(todos)\n            print(f\"\ud83d\uddd1\ufe0f  Deleted todo #{todo_id}: \\\"{removed['description']}\\\"\")\n            return\n    print(f\"\u274c Todo #{todo_id} not found.\")\n    sys.exit(1)\n\n\n# \u2500\u2500\u2500 CLI Argument Parsing \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef build_parser():\n    \"\"\"Build the argument parser with subcommands.\"\"\"\n    parser = argparse.ArgumentParser(\n        prog=\"todo\",\n        description=\"\ud83d\udcdd A simple command-line todo app.\",\n    )\n    subparsers = parser.add_subparsers(dest=\"command\", help=\"Available commands\")\n\n    # --- add ---\n    add_parser = subparsers.add_parser(\"add\", help=\"Add a new todo\")\n    add_parser.add_argument(\"description\", help=\"Description of the todo\")\n    add_parser.add_argument(\n        \"-p\", \"--priority\",\n        choices=[\"low\", \"medium\", \"high\"],\n        default=\"medium\",\n        help=\"Priority level (default: medium)\",\n    )\n\n    # --- list ---\n    list_parser = subparsers.add_parser(\"list\", help=\"List all todos\")\n    list_parser.add_argument(\n        \"--open-only\",\n        action=\"store_true\",\n        help=\"Show only open (undone) todos",
+     "tokens": 1200,
+     "sha": "1245fd22a301"
+    },
+    "prose": {
+     "text": "# The Bottle at Low Tide\n\nThe storm had scoured the beach clean by morning. Edmure found the bottle where the tide line met the dune grass, half-buried in foam-stripped kelp. It was an old thing\u2014amber glass, green at the neck where salt had encrusted the threads into a white mineral crust.\n\nHe carried it up the cliff path to the lighthouse because that was where he kept everything that mattered. Not the logbooks or the lamp mechanism or the radio. The things that mattered were the ones the sea delivered.\n\nInside his kitchen, he set it on the table under the window where he could watch the light rotate across the water. The cork was swollen tight, sealed by however many years it had drifted. He worked a butter knife beneath the edge and levered it free with a soft pop that smelled of brine and time.\n\nThe paper inside was a single sheet, folded into eighths. The ink had bloomed and bled in places, but the handwriting was legible\u2014deliberate, unhurried, each letter formed with the care of someone who had time to spare.\n\n*My name is Solene. I am writing this from the east side of the island, in the room above the chandlery. The keeper's light is visible from my window at night, and I have learned its rhythm. Three seconds dark, three seconds bright. It means someone is here. It means someone tends to it.*\n\n*If you find this, you are the keeper now, or you will be. I wanted you to know that I was here. That I noticed. That the light meant something to me.*\n\nEdmure read it twice. Then he set it down and looked out the window at the lamp turning, turning, its beam sweeping the dark water in its patient arc.\n\nHe'd been on the island eleven years. Before that, mainland cities\u2014Glasgow, then London, then a flat with too many neighbors and not enough sky. The posting here had been permanent by unspoken agreement. No one else wanted it. The supply boat came every three weeks in fair weather. The silence was total, the kind that pressed against your eardrums like water against a diver's mask.\n\nHe'd never received a letter. Not one. His mother had written twice in the first year, then stopped. His sister sent a Christmas card in the second year, then stopped. The silence, it turned out, was reciprocal.\n\nSolene. He said the name aloud in the empty kitchen. It sounded like someone who had chosen to be here, not assigned. The chandlery was on the east side\u2014abandoned for years, its windows boarded, its roof sagging like a tired back. He'd walked past it a hundred times without thinking.\n\nHe picked up the paper again. *I have learned its rhythm.* She had been watching the light the way he watched everything\u2014too closely, with the hunger of someone who needed beauty to exist somewhere within reach.\n\nThe next morning he walked to the chandlery. The door was swollen in its frame, but he forced it with his shoulder. Inside: shelves bare, a counter dusted with pigeon droppings, and upstairs\u2014a room with a window facing west. Toward the lighthouse. The boards had been removed from this window from the inside. Someone had stood here, night after night, watching.\n\nHe cleaned the room that week. He found nothing else of hers\u2014no note, no keepsake, no proof beyond the bottle and the window's orientation. Perhaps she'd been a painter who left with her easel. Perhaps a widow who'd stayed a season and moved on. Perhaps she was dead, and the bottle was her only surviving sentence.\n\nBut the room was his now. He moved his logbooks up there. He read Solene's message each night before bed, then set it where the window caught the beam\u2014so the light touched her words every three seconds, the way she had once watched his flame.\n\nThree seconds dark. Three seconds bright.\n\nSomeone is here. Someone tends to it.\n\nHe tended it still.",
+     "tokens": 867,
+     "sha": "63a9f40765ab"
+    },
+    "chat#5": {
+     "text": "So here's the deal \u2014 it all comes down to how sunlight interacts with the gases in our atmosphere.\n\nSunlight looks white, but it's actually a mix of all colors. Each color has a different wavelength \u2014 blue and violet light travel in short, tight waves, while red and orange light travel in longer, looser waves.\n\nWhen sunlight hits Earth's atmosphere, it slams into nitrogen and oxygen molecules. Shorter wavelengths (blues and violets) scatter way more easily off those tiny molecules \u2014 this is called **Rayleigh scattering**. So when you look at basically any part of the sky during the day, you're seeing all that scattered blue light bouncing around in every direction. That's why it looks blue everywhere you look.\n\nNow here's where sunsets come in. When the sun is low on the horizon \u2014 sunrise or sunset \u2014 the light has to travel through way more atmosphere to reach your eyes. Think about it: you're looking through a much thicker slice of air than when the sun is overhead. All that extra atmosphere scatters and filters out the blues and greens long before the light reaches you. What's left? The longer wavelengths \u2014 reds, oranges, and pinks. That's why sunsets glow warm.\n\nSo basically: same light, different path length through the atmosphere. More atmosphere = more blue scattered away = redder sun.\n\nAnd fun bonus \u2014 that's also why volcanic eruptions or wildfire smoke can make sunsets extra dramatic. More particles in the air = even more blue gets stripped out, leaving intense reds and purples.",
+     "tokens": 324,
+     "sha": "751a9008d9db"
+    },
+    "qa00": {
+     "text": "391",
+     "tokens": 4,
+     "sha": "4c629c4c3401"
+    },
+    "qa01": {
+     "text": "1024",
+     "tokens": 5,
+     "sha": "128351137a9c"
+    },
+    "qa02": {
+     "text": "36",
+     "tokens": 3,
+     "sha": "fc074d501302"
+    },
+    "qa03": {
+     "text": "10000",
+     "tokens": 6,
+     "sha": "8a12a315082a"
+    },
+    "qa04": {
+     "text": "Canberra.",
+     "tokens": 4,
+     "sha": "5d310b17841a"
+    },
+    "qa05": {
+     "text": "The chemical symbol for gold is **Au**, which comes from its Latin name, *aurum*.",
+     "tokens": 21,
+     "sha": "ff738b30b28f"
+    },
+    "qa06": {
+     "text": "**Orwell**",
+     "tokens": 5,
+     "sha": "f07c43aaff90"
+    },
+    "qa07": {
+     "text": "**Jupiter** is the largest planet in our solar system. It's a gas giant with a diameter of about 139,820 km (86,881 miles) \u2014 roughly 11 times wider than Earth. Jupiter is so massive that it could contain over 1,300 Earths.",
+     "tokens": 70,
+     "sha": "e765c68e9275"
+    },
+    "qa08": {
+     "text": "World War II ended in **1945**. In Europe, the war concluded on May 8, 1945 (V-E Day), when Germany surrendered. In the Pacific, the war ended on September 2, 1945 (V-J Day), when Japan formally surrendered aboard the USS Missouri.",
+     "tokens": 68,
+     "sha": "d5490aaf1665"
+    },
+    "qa09": {
+     "text": "Water boils at **212\u00b0F** at sea level.",
+     "tokens": 14,
+     "sha": "52234f5c4b67"
+    },
+    "qa10": {
+     "text": "Stockholm",
+     "tokens": 3,
+     "sha": "c62ff645db3e"
+    },
+    "qa11": {
+     "text": "**5**\n\n(The ball costs 5 cents and the bat costs $1.05, so the difference is $1.00 and the total is $1.10.)",
+     "tokens": 40,
+     "sha": "f2d2efd9deae"
+    },
+    "qa12": {
+     "text": "42",
+     "tokens": 3,
+     "sha": "92cfceb39d57"
+    },
+    "qa13": {
+     "text": "**Yes.**\n\nThis follows from the transitive property: if every bloop is a razzie, and every razzie is a lazzie, then every bloop must also be a lazzie.",
+     "tokens": 46,
+     "sha": "640438318ea5"
+    },
+    "qa14": {
+     "text": "8",
+     "tokens": 2,
+     "sha": "fe5dbbcea5ce"
+    },
+    "qa15": {
+     "text": "13",
+     "tokens": 3,
+     "sha": "bd307a3ec329"
+    },
+    "qa16": {
+     "text": "Plants absorb **carbon dioxide (CO\u2082)** from the air for photosynthesis. They take it in through tiny pores on their leaves called **stomata**, and use it along with water and light energy to produce glucose and oxygen.",
+     "tokens": 49,
+     "sha": "c46c1987a1b2"
+    },
+    "qa17": {
+     "text": "366",
+     "tokens": 4,
+     "sha": "b00168585f7b"
+    },
+    "qa18": {
+     "text": "\"I like to read books.\" (or \"I enjoy reading books.\")",
+     "tokens": 15,
+     "sha": "bb59d5883c0e"
+    },
+    "qa19": {
+     "text": "The derivative of $x^3$ with respect to $x$ is:\n\n$$\\frac{d}{dx}(x^3) = 3x^2$$\n\nThis follows directly from the **power rule**, which states that for any real number $n$:\n\n$$\\frac{d}{dx}(x^n) = n \\cdot x^{n-1}$$\n\nApplying it with $n = 3$:\n\n$$\\frac{d}{dx}(x^3) = 3 \\cdot x^{3-1} = 3x^2$$",
+     "tokens": 122,
+     "sha": "f322ec12726c"
+    },
+    "code0": {
+     "text": "```python\ndef is_prime(n):\n    if n < 2:\n        return False\n    if n < 4:\n        return True\n    if n % 2 == 0 or n % 3 == 0:\n        return False\n    i = 5\n    while i * i <= n:\n        if n % i == 0 or n % (i + 2) == 0:\n            return False\n        i += 6\n    return True\n```",
+     "tokens": 109,
+     "sha": "6263e29278f6"
+    },
+    "code1": {
+     "text": "```python\ndef reverse_words(s):\n    return ' '.join(s.split()[::-1])\n```",
+     "tokens": 23,
+     "sha": "a3d75517c352"
+    },
+    "code2": {
+     "text": "```python\ndef fib(n):\n    if n <= 0:\n        return 0\n    if n == 1:\n        return 1\n    a, b = 0, 1\n    for _ in range(2, n + 1):\n        a, b = b, a + b\n    return b\n```",
+     "tokens": 76,
+     "sha": "65324af7dc50"
+    },
+    "code3": {
+     "text": "```python\ndef count_vowels(s):\n    return sum(1 for ch in s if ch.lower() in 'aeiou')\n```",
+     "tokens": 32,
+     "sha": "d8582f3d2147"
+    },
+    "code4": {
+     "text": "```python\ndef flatten(lst):\n    for item in lst:\n        if isinstance(item, list):\n            yield from flatten(item)\n        else:\n            yield item\n    return list(flatten(lst))\n```\n\nWait \u2014 that won't work cleanly with `yield from` and then returning. Here's the corrected version:\n\n```python\ndef flatten(lst):\n    result = []\n    for item in lst:\n        if isinstance(item, list):\n            result.extend(flatten(item))\n        else:\n            result.append(item)\n    return result\n```",
+     "tokens": 123,
+     "sha": "569d34a79c28"
+    },
+    "svg#last": {
+     "text": "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 500 450\">\n  <!-- Ground -->\n  <line x1=\"20\" y1=\"385\" x2=\"480\" y2=\"385\" stroke=\"#888\" stroke-width=\"2\"/>\n\n  <!-- === BICYCLE === -->\n  <!-- Rear wheel -->\n  <circle cx=\"160\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"160\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"160\" y1=\"293\" x2=\"160\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"108\" y1=\"345\" x2=\"212\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"123\" y1=\"308\" x2=\"197\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"197\" y1=\"308\" x2=\"123\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Front wheel -->\n  <circle cx=\"360\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"360\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"360\" y1=\"293\" x2=\"360\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"308\" y1=\"345\" x2=\"412\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"323\" y1=\"308\" x2=\"397\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"397\" y1=\"308\" x2=\"323\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Chain stay (rear axle to bottom bracket) -->\n  <line x1=\"160\" y1=\"345\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Seat stay (rear axle to seat tube top) -->\n  <line x1=\"160\" y1=\"345\" x2=\"225\" y2=\"265\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Down tube -->\n  <line x1=\"255\" y1=\"330\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Top tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Head tube -->\n  <line x1=\"330\" y1=\"275\" x2=\"340\" y2=\"300\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Fork -->\n  <line x1=\"340\" y1=\"300\" x2=\"360\" y2=\"345\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Handlebars -->\n  <line x1=\"318\" y1=\"262\" x2=\"342\" y2=\"262\" stroke=\"#333\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n  <line x1=\"330\" y1=\"275\" x2=\"330\" y2=\"262\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Seat post -->\n  <line x1=\"225\" y1=\"265\" x2=\"220\" y2=\"245\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat -->\n  <ellipse cx=\"220\" cy=\"242\" rx=\"18\" ry=\"6\" fill=\"#333\"/>\n\n  <!-- Pedal cranks -->\n  <line x1=\"255\" y1=\"330\" x2=\"242\" y2=\"350\" stroke=\"#333\" stroke-width=\"3\"/>\n  <line x1=\"255\" y1=\"330\" x2=\"268\" y2=\"310\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Pedals -->\n  <rect x=\"232\" y=\"348\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n  <rect x=\"262\" y=\"307\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n\n  <!-- === PELICAN === -->\n  <!-- Tail feathers -->\n  <polygon points=\"195,220 175,200 185,215 170,205 182,218 168,212 180,225\" fill=\"#ddd\" stroke=\"#bbb\" stroke-width=\"1\"/>\n\n  <!-- Body -->\n  <ellipse cx=\"235\" cy=\"210\" rx=\"48\" ry=\"35\" fill=\"#f5f0e0\" stroke=\"#ccc\" stroke-width=\"1.5\" transform=\"rotate(-10,235,210)\"/>\n\n  <!-- Belly highlight -->\n  <ellipse cx=\"238\" cy=\"218\" rx=\"30\" ry=\"20\" fill=\"#faf5e",
+     "tokens": 1500,
+     "sha": "89be4276e63b"
+    }
+   },
+   "seconds": 21.0
+  },
+  "k1": {
+   "env": {
+    "PICKLE_GREEDY_NO_INJECT": "1",
+    "PICKLE_QSA_FIXED_SPLITS": "1",
+    "PICKLE_SPEC_K": "1",
+    "PICKLE_GREEDY_PROBE": "1"
+   },
+   "rows": {
+    "chat": {
+     "text": "So here's the deal \u2014 it all comes down to how sunlight interacts with the gases in our atmosphere.\n\nSunlight looks white, but it's actually a mix of all colors. Each color has a different wavelength \u2014 blue and violet light travel in short, tight waves, while red and orange light travel in longer, looser waves.\n\nWhen sunlight hits Earth's atmosphere, it slams into nitrogen and oxygen molecules. Shorter wavelengths (blues and violets) scatter way more easily off those tiny molecules \u2014 this is called **Rayleigh scattering**. So when you look at basically any part of the sky during the day, you're seeing all that scattered blue light bouncing around in every direction. That's why it looks blue everywhere you look.\n\nNow here's where sunsets come in. When the sun is low on the horizon \u2014 sunrise or sunset \u2014 the light has to travel through way more atmosphere to reach your eyes. Think about it: you're looking through a much thicker slice of air than when the sun is overhead. All that extra atmosphere scatters and filters out the blues and greens long before the light reaches you. What's left? The longer wavelengths \u2014 reds, oranges, and pinks. That's why sunsets glow warm.\n\nSo basically: same light, different path length through the atmosphere. More atmosphere = more blue scattered away = redder sun.\n\nAnd fun bonus \u2014 that's also why volcanic eruptions or wildfire smoke can make sunsets extra dramatic. More particles in the air = even more blue gets stripped out, leaving intense reds and purples.",
+     "tokens": 324,
+     "sha": "751a9008d9db"
+    },
+    "svg": {
+     "text": "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 500 450\">\n  <!-- Ground -->\n  <line x1=\"20\" y1=\"385\" x2=\"480\" y2=\"385\" stroke=\"#888\" stroke-width=\"2\"/>\n\n  <!-- === BICYCLE === -->\n  <!-- Rear wheel -->\n  <circle cx=\"160\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"160\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"160\" y1=\"293\" x2=\"160\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"108\" y1=\"345\" x2=\"212\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"123\" y1=\"308\" x2=\"197\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"197\" y1=\"308\" x2=\"123\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Front wheel -->\n  <circle cx=\"360\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"360\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"360\" y1=\"293\" x2=\"360\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"308\" y1=\"345\" x2=\"412\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"323\" y1=\"308\" x2=\"397\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"397\" y1=\"308\" x2=\"323\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Chain stay (rear axle to bottom bracket) -->\n  <line x1=\"160\" y1=\"345\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Seat stay (rear axle to seat tube top) -->\n  <line x1=\"160\" y1=\"345\" x2=\"225\" y2=\"265\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Down tube -->\n  <line x1=\"255\" y1=\"330\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Top tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Head tube -->\n  <line x1=\"330\" y1=\"275\" x2=\"340\" y2=\"300\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Fork -->\n  <line x1=\"340\" y1=\"300\" x2=\"360\" y2=\"345\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Handlebars -->\n  <line x1=\"318\" y1=\"262\" x2=\"342\" y2=\"262\" stroke=\"#333\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n  <line x1=\"330\" y1=\"275\" x2=\"330\" y2=\"262\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Seat post -->\n  <line x1=\"225\" y1=\"265\" x2=\"220\" y2=\"245\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat -->\n  <ellipse cx=\"220\" cy=\"242\" rx=\"18\" ry=\"6\" fill=\"#333\"/>\n\n  <!-- Pedal cranks -->\n  <line x1=\"255\" y1=\"330\" x2=\"242\" y2=\"350\" stroke=\"#333\" stroke-width=\"3\"/>\n  <line x1=\"255\" y1=\"330\" x2=\"268\" y2=\"310\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Pedals -->\n  <rect x=\"232\" y=\"348\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n  <rect x=\"262\" y=\"307\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n\n  <!-- === PELICAN === -->\n  <!-- Tail feathers -->\n  <polygon points=\"195,220 175,200 185,215 170,205 182,218 168,212 180,225\" fill=\"#ddd\" stroke=\"#bbb\" stroke-width=\"1\"/>\n\n  <!-- Body -->\n  <ellipse cx=\"235\" cy=\"210\" rx=\"48\" ry=\"35\" fill=\"#f5f0e0\" stroke=\"#ccc\" stroke-width=\"1.5\" transform=\"rotate(-10,235,210)\"/>\n\n  <!-- Belly highlight -->\n  <ellipse cx=\"238\" cy=\"218\" rx=\"30\" ry=\"20\" fill=\"#faf5e",
+     "tokens": 1500,
+     "sha": "89be4276e63b"
+    },
+    "codegen": {
+     "text": "# Complete Python Command-Line Todo App\n\n```python\n#!/usr/bin/env python3\n\"\"\"A simple command-line todo app with JSON file storage.\"\"\"\n\nimport argparse\nimport json\nimport os\nimport sys\nfrom datetime import datetime\n\nTODO_FILE = \"todos.json\"\n\n\n# \u2500\u2500\u2500 Data Helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef load_todos():\n    \"\"\"Load todos from the JSON file. Returns an empty list if file doesn't exist.\"\"\"\n    if not os.path.exists(TODO_FILE):\n        return []\n    try:\n        with open(TODO_FILE, \"r\") as f:\n            return json.load(f)\n    except json.JSONDecodeError:\n        print(f\"Warning: {TODO_FILE} was corrupted. Starting fresh.\")\n        return []\n\n\ndef save_todos(todos):\n    \"\"\"Save todos to the JSON file.\"\"\"\n    with open(TODO_FILE, \"w\") as f:\n        json.dump(todos, f, indent=2)\n\n\ndef get_next_id(todos):\n    \"\"\"Return the next available ID.\"\"\"\n    if not todos:\n        return 1\n    return max(todo[\"id\"] for todo in todos) + 1\n\n\n# \u2500\u2500\u2500 Commands \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef add_todo(description, priority=\"medium\"):\n    \"\"\"Add a new todo item.\"\"\"\n    if not description.strip():\n        print(\"Error: Description cannot be empty.\")\n        sys.exit(1)\n\n    todos = load_todos()\n    todo = {\n        \"id\": get_next_id(todos),\n        \"description\": description.strip(),\n        \"done\": False,\n        \"priority\": priority,\n        \"created_at\": datetime.now().strftime(\"%Y-%m-%d %H:%M:%S\"),\n        \"completed_at\": None,\n    }\n    todos.append(todo)\n    save_todos(todos)\n    print(f\"\u2705 Added todo #{todo['id']}: \\\"{todo['description']}\\\" [{priority} priority]\")\n\n\ndef list_todos(show_done=True):\n    \"\"\"List all todo items.\"\"\"\n    todos = load_todos()\n\n    if not show_done:\n        todos = [t for t in todos if not t[\"done\"]]\n\n    if not todos:\n        print(\"\ud83d\udced No todos found.\")\n        return\n\n    # Sort: undone first, then by priority (high > medium > low)\n    priority_order = {\"high\": 0, \"medium\": 1, \"low\": 2}\n    todos.sort(key=lambda t: (t[\"done\"], priority_order.get(t[\"priority\"], 1)))\n\n    print(f\"\\n{'ID':<5} {'Status':<8} {'Priority':<9} {'Description':<30} {'Created'}\")\n    print(\"\u2500\" * 80)\n    for todo in todos:\n        status = \"\u2714 Done\" if todo[\"done\"] else \"\u25cb Open\"\n        print(\n            f\"{todo['id']:<5} {status:<8} {todo['priority']:<9} \"\n            f\"{todo['description']:<30} {todo['created_at']}\"\n        )\n    print(f\"\\nTotal: {len(todos)} todo(s)\\n\")\n\n\ndef done_todo(todo_id):\n    \"\"\"Mark a todo as done.\"\"\"\n    todos = load_todos()\n    for todo in todos:\n        if todo[\"id\"] == todo_id:\n            if todo[\"done\"]:\n                print(f\"\u2139\ufe0f  Todo #{todo_id} is already marked as done.\")\n                return\n            todo[\"done\"] = True\n            todo[\"completed_at\"] = datetime.now().strftime(\"%Y-%m-%d %H:%M:%S\")\n            save_todos(todos)\n            print(f\"\u2705 Marked todo #{todo_id} as done: \\\"{todo['description']}\\\"\")\n            return\n    print(f\"\u274c Todo #{todo_id} not found.\")\n    sys.exit(1)\n\n\ndef delete_todo(todo_id):\n    \"\"\"Delete a todo by ID.\"\"\"\n    todos = load_todos()\n    for i, todo in enumerate(todos):\n        if todo[\"id\"] == todo_id:\n            removed = todos.pop(i)\n            save_todos(todos)\n            print(f\"\ud83d\uddd1\ufe0f  Deleted todo #{todo_id}: \\\"{removed['description']}\\\"\")\n            return\n    print(f\"\u274c Todo #{todo_id} not found.\")\n    sys.exit(1)\n\n\n# \u2500\u2500\u2500 CLI Argument Parsing \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef build_parser():\n    \"\"\"Build the argument parser with subcommands.\"\"\"\n    parser = argparse.ArgumentParser(\n        prog=\"todo\",\n        description=\"\ud83d\udcdd A simple command-line todo app.\",\n    )\n    subparsers = parser.add_subparsers(dest=\"command\", help=\"Available commands\")\n\n    # --- add ---\n    add_parser = subparsers.add_parser(\"add\", help=\"Add a new todo\")\n    add_parser.add_argument(\"description\", help=\"Description of the todo\")\n    add_parser.add_argument(\n        \"-p\", \"--priority\",\n        choices=[\"low\", \"medium\", \"high\"],\n        default=\"medium\",\n        help=\"Priority level (default: medium)\",\n    )\n\n    # --- list ---\n    list_parser = subparsers.add_parser(\"list\", help=\"List all todos\")\n    list_parser.add_argument(\n        \"--open-only\",\n        action=\"store_true\",\n        help=\"Show only open (undone) todos",
+     "tokens": 1200,
+     "sha": "1245fd22a301"
+    },
+    "prose": {
+     "text": "# The Bottle at Low Tide\n\nThe storm had scoured the beach clean by morning. Edmure found the bottle where the tide line met the dune grass, half-buried in foam-stripped kelp. It was an old thing\u2014amber glass, green at the neck where salt had encrusted the threads into a white mineral crust.\n\nHe carried it up the cliff path to the lighthouse because that was where he kept everything that mattered. Not the logbooks or the lamp mechanism or the radio. The things that mattered were the ones the sea delivered.\n\nInside his kitchen, he set it on the table under the window where he could watch the light rotate across the water. The cork was swollen tight, sealed by however many years it had drifted. He worked a butter knife beneath the edge and levered it free with a soft pop that smelled of brine and time.\n\nThe paper inside was a single sheet, folded into eighths. The ink had bloomed and bled in places, but the handwriting was legible\u2014deliberate, unhurried, each letter formed with the care of someone who had time to spare.\n\n*My name is Solene. I am writing this from the east side of the island, in the room above the chandlery. The keeper's light is visible from my window at night, and I have learned its rhythm. Three seconds dark, three seconds bright. It means someone is here. It means someone tends to it.*\n\n*If you find this, you are the keeper now, or you will be. I wanted you to know that I was here. That I noticed. That the light meant something to me.*\n\nEdmure read it twice. Then he set it down and looked out the window at the lamp turning, turning, its beam sweeping the dark water in its patient arc.\n\nHe'd been on the island eleven years. Before that, mainland cities\u2014Glasgow, then London, then a flat with too many neighbors and not enough sky. The posting here had been permanent by unspoken agreement. No one else wanted it. The supply boat came every three weeks in fair weather. The silence was total, the kind that pressed against your eardrums like water against a diver's mask.\n\nHe'd never received a letter. Not one. His mother had written twice in the first year, then stopped. His sister sent a Christmas card in the second year, then stopped. The silence, it turned out, was reciprocal.\n\nSolene. He said the name aloud in the empty kitchen. It sounded like someone who had chosen to be here, not assigned. The chandlery was on the east side\u2014abandoned for years, its windows boarded, its roof sagging like a tired back. He'd walked past it a hundred times without thinking.\n\nHe picked up the paper again. *I have learned its rhythm.* She had been watching the light the way he watched everything\u2014too closely, with the hunger of someone who needed beauty to exist somewhere within reach.\n\nThe next morning he walked to the chandlery. The door was swollen in its frame, but he forced it with his shoulder. Inside: shelves bare, a counter dusted with pigeon droppings, and upstairs\u2014a room with a window facing west. Toward the lighthouse. The boards had been removed from this window from the inside. Someone had stood here, night after night, watching.\n\nHe cleaned the room that week. He found nothing else of hers\u2014no note, no keepsake, no proof beyond the bottle and the window's orientation. Perhaps she'd been a painter who left with her easel. Perhaps a widow who'd stayed a season and moved on. Perhaps she was dead, and the bottle was her only surviving sentence.\n\nBut the room was his now. He moved his logbooks up there. He read Solene's message each night before bed, then set it where the window caught the beam\u2014so the light touched her words every three seconds, the way she had once watched his flame.\n\nThree seconds dark. Three seconds bright.\n\nSomeone is here. Someone tends to it.\n\nHe tended it still.",
+     "tokens": 867,
+     "sha": "63a9f40765ab"
+    },
+    "chat#5": {
+     "text": "So here's the deal \u2014 it all comes down to how sunlight interacts with the gases in our atmosphere.\n\nSunlight looks white, but it's actually a mix of all colors. Each color has a different wavelength \u2014 blue and violet light travel in short, tight waves, while red and orange light travel in longer, looser waves.\n\nWhen sunlight hits Earth's atmosphere, it slams into nitrogen and oxygen molecules. Shorter wavelengths (blues and violets) scatter way more easily off those tiny molecules \u2014 this is called **Rayleigh scattering**. So when you look at basically any part of the sky during the day, you're seeing all that scattered blue light bouncing around in every direction. That's why it looks blue everywhere you look.\n\nNow here's where sunsets come in. When the sun is low on the horizon \u2014 sunrise or sunset \u2014 the light has to travel through way more atmosphere to reach your eyes. Think about it: you're looking through a much thicker slice of air than when the sun is overhead. All that extra atmosphere scatters and filters out the blues and greens long before the light reaches you. What's left? The longer wavelengths \u2014 reds, oranges, and pinks. That's why sunsets glow warm.\n\nSo basically: same light, different path length through the atmosphere. More atmosphere = more blue scattered away = redder sun.\n\nAnd fun bonus \u2014 that's also why volcanic eruptions or wildfire smoke can make sunsets extra dramatic. More particles in the air = even more blue gets stripped out, leaving intense reds and purples.",
+     "tokens": 324,
+     "sha": "751a9008d9db"
+    },
+    "qa00": {
+     "text": "391",
+     "tokens": 4,
+     "sha": "4c629c4c3401"
+    },
+    "qa01": {
+     "text": "1024",
+     "tokens": 5,
+     "sha": "128351137a9c"
+    },
+    "qa02": {
+     "text": "36",
+     "tokens": 3,
+     "sha": "fc074d501302"
+    },
+    "qa03": {
+     "text": "10000",
+     "tokens": 6,
+     "sha": "8a12a315082a"
+    },
+    "qa04": {
+     "text": "Canberra.",
+     "tokens": 4,
+     "sha": "5d310b17841a"
+    },
+    "qa05": {
+     "text": "The chemical symbol for gold is **Au**, which comes from its Latin name, *aurum*.",
+     "tokens": 21,
+     "sha": "ff738b30b28f"
+    },
+    "qa06": {
+     "text": "**Orwell**",
+     "tokens": 5,
+     "sha": "f07c43aaff90"
+    },
+    "qa07": {
+     "text": "**Jupiter** is the largest planet in our solar system. It's a gas giant with a diameter of about 139,820 km (86,881 miles) \u2014 roughly 11 times wider than Earth. Jupiter is so massive that it could contain over 1,300 Earths.",
+     "tokens": 70,
+     "sha": "e765c68e9275"
+    },
+    "qa08": {
+     "text": "World War II ended in **1945**. In Europe, the war concluded on May 8, 1945 (V-E Day), when Germany surrendered. In the Pacific, the war ended on September 2, 1945 (V-J Day), when Japan formally surrendered aboard the USS Missouri.",
+     "tokens": 68,
+     "sha": "d5490aaf1665"
+    },
+    "qa09": {
+     "text": "Water boils at **212\u00b0F** at sea level.",
+     "tokens": 14,
+     "sha": "52234f5c4b67"
+    },
+    "qa10": {
+     "text": "Stockholm",
+     "tokens": 3,
+     "sha": "c62ff645db3e"
+    },
+    "qa11": {
+     "text": "**5**\n\n(The ball costs 5 cents and the bat costs $1.05, so the difference is $1.00 and the total is $1.10.)",
+     "tokens": 40,
+     "sha": "f2d2efd9deae"
+    },
+    "qa12": {
+     "text": "42",
+     "tokens": 3,
+     "sha": "92cfceb39d57"
+    },
+    "qa13": {
+     "text": "**Yes.**\n\nThis follows from the transitive property: if every bloop is a razzie, and every razzie is a lazzie, then every bloop must also be a lazzie.",
+     "tokens": 46,
+     "sha": "640438318ea5"
+    },
+    "qa14": {
+     "text": "8",
+     "tokens": 2,
+     "sha": "fe5dbbcea5ce"
+    },
+    "qa15": {
+     "text": "13",
+     "tokens": 3,
+     "sha": "bd307a3ec329"
+    },
+    "qa16": {
+     "text": "Plants absorb **carbon dioxide (CO\u2082)** from the air for photosynthesis. They take it in through tiny pores on their leaves called **stomata**, and use it along with water and light energy to produce glucose and oxygen.",
+     "tokens": 49,
+     "sha": "c46c1987a1b2"
+    },
+    "qa17": {
+     "text": "366",
+     "tokens": 4,
+     "sha": "b00168585f7b"
+    },
+    "qa18": {
+     "text": "\"I like to read books.\" (or \"I enjoy reading books.\")",
+     "tokens": 15,
+     "sha": "bb59d5883c0e"
+    },
+    "qa19": {
+     "text": "The derivative of $x^3$ with respect to $x$ is:\n\n$$\\frac{d}{dx}(x^3) = 3x^2$$\n\nThis follows directly from the **power rule**, which states that for any real number $n$:\n\n$$\\frac{d}{dx}(x^n) = n \\cdot x^{n-1}$$\n\nApplying it with $n = 3$:\n\n$$\\frac{d}{dx}(x^3) = 3 \\cdot x^{3-1} = 3x^2$$",
+     "tokens": 122,
+     "sha": "f322ec12726c"
+    },
+    "code0": {
+     "text": "```python\ndef is_prime(n):\n    if n < 2:\n        return False\n    if n < 4:\n        return True\n    if n % 2 == 0 or n % 3 == 0:\n        return False\n    i = 5\n    while i * i <= n:\n        if n % i == 0 or n % (i + 2) == 0:\n            return False\n        i += 6\n    return True\n```",
+     "tokens": 109,
+     "sha": "6263e29278f6"
+    },
+    "code1": {
+     "text": "```python\ndef reverse_words(s):\n    return ' '.join(s.split()[::-1])\n```",
+     "tokens": 23,
+     "sha": "a3d75517c352"
+    },
+    "code2": {
+     "text": "```python\ndef fib(n):\n    if n <= 0:\n        return 0\n    if n == 1:\n        return 1\n    a, b = 0, 1\n    for _ in range(2, n + 1):\n        a, b = b, a + b\n    return b\n```",
+     "tokens": 76,
+     "sha": "65324af7dc50"
+    },
+    "code3": {
+     "text": "```python\ndef count_vowels(s):\n    return sum(1 for ch in s if ch.lower() in 'aeiou')\n```",
+     "tokens": 32,
+     "sha": "d8582f3d2147"
+    },
+    "code4": {
+     "text": "```python\ndef flatten(lst):\n    for item in lst:\n        if isinstance(item, list):\n            yield from flatten(item)\n        else:\n            yield item\n    return list(flatten(lst))\n```\n\nWait \u2014 that won't work cleanly with `yield from` and then returning. Here's the corrected version:\n\n```python\ndef flatten(lst):\n    result = []\n    for item in lst:\n        if isinstance(item, list):\n            result.extend(flatten(item))\n        else:\n            result.append(item)\n    return result\n```",
+     "tokens": 123,
+     "sha": "569d34a79c28"
+    },
+    "svg#last": {
+     "text": "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 500 450\">\n  <!-- Ground -->\n  <line x1=\"20\" y1=\"385\" x2=\"480\" y2=\"385\" stroke=\"#888\" stroke-width=\"2\"/>\n\n  <!-- === BICYCLE === -->\n  <!-- Rear wheel -->\n  <circle cx=\"160\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"160\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"160\" y1=\"293\" x2=\"160\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"108\" y1=\"345\" x2=\"212\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"123\" y1=\"308\" x2=\"197\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"197\" y1=\"308\" x2=\"123\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Front wheel -->\n  <circle cx=\"360\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"360\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"360\" y1=\"293\" x2=\"360\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"308\" y1=\"345\" x2=\"412\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"323\" y1=\"308\" x2=\"397\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"397\" y1=\"308\" x2=\"323\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Chain stay (rear axle to bottom bracket) -->\n  <line x1=\"160\" y1=\"345\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Seat stay (rear axle to seat tube top) -->\n  <line x1=\"160\" y1=\"345\" x2=\"225\" y2=\"265\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Down tube -->\n  <line x1=\"255\" y1=\"330\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Top tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Head tube -->\n  <line x1=\"330\" y1=\"275\" x2=\"340\" y2=\"300\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Fork -->\n  <line x1=\"340\" y1=\"300\" x2=\"360\" y2=\"345\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Handlebars -->\n  <line x1=\"318\" y1=\"262\" x2=\"342\" y2=\"262\" stroke=\"#333\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n  <line x1=\"330\" y1=\"275\" x2=\"330\" y2=\"262\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Seat post -->\n  <line x1=\"225\" y1=\"265\" x2=\"220\" y2=\"245\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat -->\n  <ellipse cx=\"220\" cy=\"242\" rx=\"18\" ry=\"6\" fill=\"#333\"/>\n\n  <!-- Pedal cranks -->\n  <line x1=\"255\" y1=\"330\" x2=\"242\" y2=\"350\" stroke=\"#333\" stroke-width=\"3\"/>\n  <line x1=\"255\" y1=\"330\" x2=\"268\" y2=\"310\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Pedals -->\n  <rect x=\"232\" y=\"348\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n  <rect x=\"262\" y=\"307\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n\n  <!-- === PELICAN === -->\n  <!-- Tail feathers -->\n  <polygon points=\"195,220 175,200 185,215 170,205 182,218 168,212 180,225\" fill=\"#ddd\" stroke=\"#bbb\" stroke-width=\"1\"/>\n\n  <!-- Body -->\n  <ellipse cx=\"235\" cy=\"210\" rx=\"48\" ry=\"35\" fill=\"#f5f0e0\" stroke=\"#ccc\" stroke-width=\"1.5\" transform=\"rotate(-10,235,210)\"/>\n\n  <!-- Belly highlight -->\n  <ellipse cx=\"238\" cy=\"218\" rx=\"30\" ry=\"20\" fill=\"#faf5e",
+     "tokens": 1500,
+     "sha": "89be4276e63b"
+    }
+   },
+   "seconds": 13.2
+  },
+  "k4": {
+   "env": {
+    "PICKLE_GREEDY_NO_INJECT": "1",
+    "PICKLE_QSA_FIXED_SPLITS": "1",
+    "PICKLE_SPEC_K": "4",
+    "PICKLE_GREEDY_PROBE": "1"
+   },
+   "rows": {
+    "chat": {
+     "text": "So here's the deal \u2014 it all comes down to how sunlight interacts with the gases in our atmosphere.\n\nSunlight looks white, but it's actually a mix of all colors. Each color has a different wavelength \u2014 blue and violet light travel in short, tight waves, while red and orange light travel in longer, looser waves.\n\nWhen sunlight hits Earth's atmosphere, it slams into nitrogen and oxygen molecules. Shorter wavelengths (blues and violets) scatter way more easily off those tiny molecules \u2014 this is called **Rayleigh scattering**. So when you look at basically any part of the sky during the day, you're seeing all that scattered blue light bouncing around in every direction. That's why it looks blue everywhere you look.\n\nNow here's where sunsets come in. When the sun is low on the horizon \u2014 sunrise or sunset \u2014 the light has to travel through way more atmosphere to reach your eyes. Think about it: you're looking through a much thicker slice of air than when the sun is overhead. All that extra atmosphere scatters and filters out the blues and greens long before the light reaches you. What's left? The longer wavelengths \u2014 reds, oranges, and pinks. That's why sunsets glow warm.\n\nSo basically: same light, different path length through the atmosphere. More atmosphere = more blue scattered away = redder sun.\n\nAnd fun bonus \u2014 that's also why volcanic eruptions or wildfire smoke can make sunsets extra dramatic. More particles in the air = even more blue gets stripped out, leaving intense reds and purples.",
+     "tokens": 324,
+     "sha": "751a9008d9db"
+    },
+    "svg": {
+     "text": "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 500 450\">\n  <!-- Ground -->\n  <line x1=\"20\" y1=\"385\" x2=\"480\" y2=\"385\" stroke=\"#888\" stroke-width=\"2\"/>\n\n  <!-- === BICYCLE === -->\n  <!-- Rear wheel -->\n  <circle cx=\"160\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"160\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"160\" y1=\"293\" x2=\"160\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"108\" y1=\"345\" x2=\"212\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"123\" y1=\"308\" x2=\"197\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"197\" y1=\"308\" x2=\"123\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Front wheel -->\n  <circle cx=\"360\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"360\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"360\" y1=\"293\" x2=\"360\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"308\" y1=\"345\" x2=\"412\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"323\" y1=\"308\" x2=\"397\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"397\" y1=\"308\" x2=\"323\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Chain stay (rear axle to bottom bracket) -->\n  <line x1=\"160\" y1=\"345\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Seat stay (rear axle to seat tube top) -->\n  <line x1=\"160\" y1=\"345\" x2=\"225\" y2=\"265\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Down tube -->\n  <line x1=\"255\" y1=\"330\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Top tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Head tube -->\n  <line x1=\"330\" y1=\"275\" x2=\"340\" y2=\"300\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Fork -->\n  <line x1=\"340\" y1=\"300\" x2=\"360\" y2=\"345\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Handlebars -->\n  <line x1=\"318\" y1=\"262\" x2=\"342\" y2=\"262\" stroke=\"#333\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n  <line x1=\"330\" y1=\"275\" x2=\"330\" y2=\"262\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Seat post -->\n  <line x1=\"225\" y1=\"265\" x2=\"220\" y2=\"245\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat -->\n  <ellipse cx=\"220\" cy=\"242\" rx=\"18\" ry=\"6\" fill=\"#333\"/>\n\n  <!-- Pedal cranks -->\n  <line x1=\"255\" y1=\"330\" x2=\"242\" y2=\"350\" stroke=\"#333\" stroke-width=\"3\"/>\n  <line x1=\"255\" y1=\"330\" x2=\"268\" y2=\"310\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Pedals -->\n  <rect x=\"232\" y=\"348\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n  <rect x=\"262\" y=\"307\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n\n  <!-- === PELICAN === -->\n  <!-- Tail feathers -->\n  <polygon points=\"195,220 175,200 185,215 170,205 182,218 168,212 180,225\" fill=\"#ddd\" stroke=\"#bbb\" stroke-width=\"1\"/>\n\n  <!-- Body -->\n  <ellipse cx=\"235\" cy=\"210\" rx=\"48\" ry=\"35\" fill=\"#f5f0e0\" stroke=\"#ccc\" stroke-width=\"1.5\" transform=\"rotate(-10,235,210)\"/>\n\n  <!-- Belly highlight -->\n  <ellipse cx=\"238\" cy=\"218\" rx=\"30\" ry=\"20\" fill=\"#faf5e",
+     "tokens": 1500,
+     "sha": "89be4276e63b"
+    },
+    "codegen": {
+     "text": "# Complete Python Command-Line Todo App\n\n```python\n#!/usr/bin/env python3\n\"\"\"A simple command-line todo app with JSON file storage.\"\"\"\n\nimport argparse\nimport json\nimport os\nimport sys\nfrom datetime import datetime\n\nTODO_FILE = \"todos.json\"\n\n\n# \u2500\u2500\u2500 Data Helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef load_todos():\n    \"\"\"Load todos from the JSON file. Returns an empty list if file doesn't exist.\"\"\"\n    if not os.path.exists(TODO_FILE):\n        return []\n    try:\n        with open(TODO_FILE, \"r\") as f:\n            return json.load(f)\n    except json.JSONDecodeError:\n        print(f\"Warning: {TODO_FILE} was corrupted. Starting fresh.\")\n        return []\n\n\ndef save_todos(todos):\n    \"\"\"Save todos to the JSON file.\"\"\"\n    with open(TODO_FILE, \"w\") as f:\n        json.dump(todos, f, indent=2)\n\n\ndef get_next_id(todos):\n    \"\"\"Return the next available ID.\"\"\"\n    if not todos:\n        return 1\n    return max(todo[\"id\"] for todo in todos) + 1\n\n\n# \u2500\u2500\u2500 Commands \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef add_todo(description, priority=\"medium\"):\n    \"\"\"Add a new todo item.\"\"\"\n    if not description.strip():\n        print(\"Error: Description cannot be empty.\")\n        sys.exit(1)\n\n    todos = load_todos()\n    todo = {\n        \"id\": get_next_id(todos),\n        \"description\": description.strip(),\n        \"done\": False,\n        \"priority\": priority,\n        \"created_at\": datetime.now().strftime(\"%Y-%m-%d %H:%M:%S\"),\n        \"completed_at\": None,\n    }\n    todos.append(todo)\n    save_todos(todos)\n    print(f\"\u2705 Added todo #{todo['id']}: \\\"{todo['description']}\\\" [{priority} priority]\")\n\n\ndef list_todos(show_done=True):\n    \"\"\"List all todo items.\"\"\"\n    todos = load_todos()\n\n    if not show_done:\n        todos = [t for t in todos if not t[\"done\"]]\n\n    if not todos:\n        print(\"\ud83d\udced No todos found.\")\n        return\n\n    # Sort: undone first, then by priority (high > medium > low)\n    priority_order = {\"high\": 0, \"medium\": 1, \"low\": 2}\n    todos.sort(key=lambda t: (t[\"done\"], priority_order.get(t[\"priority\"], 1)))\n\n    print(f\"\\n{'ID':<5} {'Status':<8} {'Priority':<9} {'Description':<30} {'Created'}\")\n    print(\"\u2500\" * 80)\n    for todo in todos:\n        status = \"\u2714 Done\" if todo[\"done\"] else \"\u25cb Open\"\n        print(\n            f\"{todo['id']:<5} {status:<8} {todo['priority']:<9} \"\n            f\"{todo['description']:<30} {todo['created_at']}\"\n        )\n    print(f\"\\nTotal: {len(todos)} todo(s)\\n\")\n\n\ndef done_todo(todo_id):\n    \"\"\"Mark a todo as done.\"\"\"\n    todos = load_todos()\n    for todo in todos:\n        if todo[\"id\"] == todo_id:\n            if todo[\"done\"]:\n                print(f\"\u2139\ufe0f  Todo #{todo_id} is already marked as done.\")\n                return\n            todo[\"done\"] = True\n            todo[\"completed_at\"] = datetime.now().strftime(\"%Y-%m-%d %H:%M:%S\")\n            save_todos(todos)\n            print(f\"\u2705 Marked todo #{todo_id} as done: \\\"{todo['description']}\\\"\")\n            return\n    print(f\"\u274c Todo #{todo_id} not found.\")\n    sys.exit(1)\n\n\ndef delete_todo(todo_id):\n    \"\"\"Delete a todo by ID.\"\"\"\n    todos = load_todos()\n    for i, todo in enumerate(todos):\n        if todo[\"id\"] == todo_id:\n            removed = todos.pop(i)\n            save_todos(todos)\n            print(f\"\ud83d\uddd1\ufe0f  Deleted todo #{todo_id}: \\\"{removed['description']}\\\"\")\n            return\n    print(f\"\u274c Todo #{todo_id} not found.\")\n    sys.exit(1)\n\n\n# \u2500\u2500\u2500 CLI Argument Parsing \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef build_parser():\n    \"\"\"Build the argument parser with subcommands.\"\"\"\n    parser = argparse.ArgumentParser(\n        prog=\"todo\",\n        description=\"\ud83d\udcdd A simple command-line todo app.\",\n    )\n    subparsers = parser.add_subparsers(dest=\"command\", help=\"Available commands\")\n\n    # --- add ---\n    add_parser = subparsers.add_parser(\"add\", help=\"Add a new todo\")\n    add_parser.add_argument(\"description\", help=\"Description of the todo\")\n    add_parser.add_argument(\n        \"-p\", \"--priority\",\n        choices=[\"low\", \"medium\", \"high\"],\n        default=\"medium\",\n        help=\"Priority level (default: medium)\",\n    )\n\n    # --- list ---\n    list_parser = subparsers.add_parser(\"list\", help=\"List all todos\")\n    list_parser.add_argument(\n        \"--open-only\",\n        action=\"store_true\",\n        help=\"Show only open (undone) todos",
+     "tokens": 1200,
+     "sha": "1245fd22a301"
+    },
+    "prose": {
+     "text": "# The Bottle at Low Tide\n\nThe storm had scoured the beach clean by morning. Edmure found the bottle where the tide line met the dune grass, half-buried in foam-stripped kelp. It was an old thing\u2014amber glass, green at the neck where salt had encrusted the threads into a white mineral crust.\n\nHe carried it up the cliff path to the lighthouse because that was where he kept everything that mattered. Not the logbooks or the lamp mechanism or the radio. The things that mattered were the ones the sea delivered.\n\nInside his kitchen, he set it on the table under the window where he could watch the light rotate across the water. The cork was swollen tight, sealed by however many years it had drifted. He worked a butter knife beneath the edge and levered it free with a soft pop that smelled of brine and time.\n\nThe paper inside was a single sheet, folded into eighths. The ink had bloomed and bled in places, but the handwriting was legible\u2014deliberate, unhurried, each letter formed with the care of someone who had time to spare.\n\n*My name is Solene. I am writing this from the east side of the island, in the room above the chandlery. The keeper's light is visible from my window at night, and I have learned its rhythm. Three seconds dark, three seconds bright. It means someone is here. It means someone tends to it.*\n\n*If you find this, you are the keeper now, or you will be. I wanted you to know that I was here. That I noticed. That the light meant something to me.*\n\nEdmure read it twice. Then he set it down and looked out the window at the lamp turning, turning, its beam sweeping the dark water in its patient arc.\n\nHe'd been on the island eleven years. Before that, mainland cities\u2014Glasgow, then London, then a flat with too many neighbors and not enough sky. The posting here had been permanent by unspoken agreement. No one else wanted it. The supply boat came every three weeks in fair weather. The silence was total, the kind that pressed against your eardrums like water against a diver's mask.\n\nHe'd never received a letter. Not one. His mother had written twice in the first year, then stopped. His sister sent a Christmas card in the second year, then stopped. The silence, it turned out, was reciprocal.\n\nSolene. He said the name aloud in the empty kitchen. It sounded like someone who had chosen to be here, not assigned. The chandlery was on the east side\u2014abandoned for years, its windows boarded, its roof sagging like a tired back. He'd walked past it a hundred times without thinking.\n\nHe picked up the paper again. *I have learned its rhythm.* She had been watching the light the way he watched everything\u2014too closely, with the hunger of someone who needed beauty to exist somewhere within reach.\n\nThe next morning he walked to the chandlery. The door was swollen in its frame, but he forced it with his shoulder. Inside: shelves bare, a counter dusted with pigeon droppings, and upstairs\u2014a room with a window facing west. Toward the lighthouse. The boards had been removed from this window from the inside. Someone had stood here, night after night, watching.\n\nHe cleaned the room that week. He found nothing else of hers\u2014no note, no keepsake, no proof beyond the bottle and the window's orientation. Perhaps she'd been a painter who left with her easel. Perhaps a widow who'd stayed a season and moved on. Perhaps she was dead, and the bottle was her only surviving sentence.\n\nBut the room was his now. He moved his logbooks up there. He read Solene's message each night before bed, then set it where the window caught the beam\u2014so the light touched her words every three seconds, the way she had once watched his flame.\n\nThree seconds dark. Three seconds bright.\n\nSomeone is here. Someone tends to it.\n\nHe tended it still.",
+     "tokens": 867,
+     "sha": "63a9f40765ab"
+    },
+    "chat#5": {
+     "text": "So here's the deal \u2014 it all comes down to how sunlight interacts with the gases in our atmosphere.\n\nSunlight looks white, but it's actually a mix of all colors. Each color has a different wavelength \u2014 blue and violet light travel in short, tight waves, while red and orange light travel in longer, looser waves.\n\nWhen sunlight hits Earth's atmosphere, it slams into nitrogen and oxygen molecules. Shorter wavelengths (blues and violets) scatter way more easily off those tiny molecules \u2014 this is called **Rayleigh scattering**. So when you look at basically any part of the sky during the day, you're seeing all that scattered blue light bouncing around in every direction. That's why it looks blue everywhere you look.\n\nNow here's where sunsets come in. When the sun is low on the horizon \u2014 sunrise or sunset \u2014 the light has to travel through way more atmosphere to reach your eyes. Think about it: you're looking through a much thicker slice of air than when the sun is overhead. All that extra atmosphere scatters and filters out the blues and greens long before the light reaches you. What's left? The longer wavelengths \u2014 reds, oranges, and pinks. That's why sunsets glow warm.\n\nSo basically: same light, different path length through the atmosphere. More atmosphere = more blue scattered away = redder sun.\n\nAnd fun bonus \u2014 that's also why volcanic eruptions or wildfire smoke can make sunsets extra dramatic. More particles in the air = even more blue gets stripped out, leaving intense reds and purples.",
+     "tokens": 324,
+     "sha": "751a9008d9db"
+    },
+    "qa00": {
+     "text": "391",
+     "tokens": 4,
+     "sha": "4c629c4c3401"
+    },
+    "qa01": {
+     "text": "1024",
+     "tokens": 5,
+     "sha": "128351137a9c"
+    },
+    "qa02": {
+     "text": "36",
+     "tokens": 3,
+     "sha": "fc074d501302"
+    },
+    "qa03": {
+     "text": "10000",
+     "tokens": 6,
+     "sha": "8a12a315082a"
+    },
+    "qa04": {
+     "text": "Canberra.",
+     "tokens": 4,
+     "sha": "5d310b17841a"
+    },
+    "qa05": {
+     "text": "The chemical symbol for gold is **Au**, which comes from its Latin name, *aurum*.",
+     "tokens": 21,
+     "sha": "ff738b30b28f"
+    },
+    "qa06": {
+     "text": "**Orwell**",
+     "tokens": 5,
+     "sha": "f07c43aaff90"
+    },
+    "qa07": {
+     "text": "**Jupiter** is the largest planet in our solar system. It's a gas giant with a diameter of about 139,820 km (86,881 miles) \u2014 roughly 11 times wider than Earth. Jupiter is so massive that it could contain over 1,300 Earths.",
+     "tokens": 70,
+     "sha": "e765c68e9275"
+    },
+    "qa08": {
+     "text": "World War II ended in **1945**. In Europe, the war concluded on May 8, 1945 (V-E Day), when Germany surrendered. In the Pacific, the war ended on September 2, 1945 (V-J Day), when Japan formally surrendered aboard the USS Missouri.",
+     "tokens": 68,
+     "sha": "d5490aaf1665"
+    },
+    "qa09": {
+     "text": "Water boils at **212\u00b0F** at sea level.",
+     "tokens": 14,
+     "sha": "52234f5c4b67"
+    },
+    "qa10": {
+     "text": "Stockholm",
+     "tokens": 3,
+     "sha": "c62ff645db3e"
+    },
+    "qa11": {
+     "text": "**5**\n\n(The ball costs 5 cents and the bat costs $1.05, so the difference is $1.00 and the total is $1.10.)",
+     "tokens": 40,
+     "sha": "f2d2efd9deae"
+    },
+    "qa12": {
+     "text": "42",
+     "tokens": 3,
+     "sha": "92cfceb39d57"
+    },
+    "qa13": {
+     "text": "**Yes.**\n\nThis follows from the transitive property: if every bloop is a razzie, and every razzie is a lazzie, then every bloop must also be a lazzie.",
+     "tokens": 46,
+     "sha": "640438318ea5"
+    },
+    "qa14": {
+     "text": "8",
+     "tokens": 2,
+     "sha": "fe5dbbcea5ce"
+    },
+    "qa15": {
+     "text": "13",
+     "tokens": 3,
+     "sha": "bd307a3ec329"
+    },
+    "qa16": {
+     "text": "Plants absorb **carbon dioxide (CO\u2082)** from the air for photosynthesis. They take it in through tiny pores on their leaves called **stomata**, and use it along with water and light energy to produce glucose and oxygen.",
+     "tokens": 49,
+     "sha": "c46c1987a1b2"
+    },
+    "qa17": {
+     "text": "366",
+     "tokens": 4,
+     "sha": "b00168585f7b"
+    },
+    "qa18": {
+     "text": "\"I like to read books.\" (or \"I enjoy reading books.\")",
+     "tokens": 15,
+     "sha": "bb59d5883c0e"
+    },
+    "qa19": {
+     "text": "The derivative of $x^3$ with respect to $x$ is:\n\n$$\\frac{d}{dx}(x^3) = 3x^2$$\n\nThis follows directly from the **power rule**, which states that for any real number $n$:\n\n$$\\frac{d}{dx}(x^n) = n \\cdot x^{n-1}$$\n\nApplying it with $n = 3$:\n\n$$\\frac{d}{dx}(x^3) = 3 \\cdot x^{3-1} = 3x^2$$",
+     "tokens": 122,
+     "sha": "f322ec12726c"
+    },
+    "code0": {
+     "text": "```python\ndef is_prime(n):\n    if n < 2:\n        return False\n    if n < 4:\n        return True\n    if n % 2 == 0 or n % 3 == 0:\n        return False\n    i = 5\n    while i * i <= n:\n        if n % i == 0 or n % (i + 2) == 0:\n            return False\n        i += 6\n    return True\n```",
+     "tokens": 109,
+     "sha": "6263e29278f6"
+    },
+    "code1": {
+     "text": "```python\ndef reverse_words(s):\n    return ' '.join(s.split()[::-1])\n```",
+     "tokens": 23,
+     "sha": "a3d75517c352"
+    },
+    "code2": {
+     "text": "```python\ndef fib(n):\n    if n <= 0:\n        return 0\n    if n == 1:\n        return 1\n    a, b = 0, 1\n    for _ in range(2, n + 1):\n        a, b = b, a + b\n    return b\n```",
+     "tokens": 76,
+     "sha": "65324af7dc50"
+    },
+    "code3": {
+     "text": "```python\ndef count_vowels(s):\n    return sum(1 for ch in s if ch.lower() in 'aeiou')\n```",
+     "tokens": 32,
+     "sha": "d8582f3d2147"
+    },
+    "code4": {
+     "text": "```python\ndef flatten(lst):\n    for item in lst:\n        if isinstance(item, list):\n            yield from flatten(item)\n        else:\n            yield item\n    return list(flatten(lst))\n```\n\nWait \u2014 that won't work cleanly with `yield from` and then returning. Here's the corrected version:\n\n```python\ndef flatten(lst):\n    result = []\n    for item in lst:\n        if isinstance(item, list):\n            result.extend(flatten(item))\n        else:\n            result.append(item)\n    return result\n```",
+     "tokens": 123,
+     "sha": "569d34a79c28"
+    },
+    "svg#last": {
+     "text": "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 500 450\">\n  <!-- Ground -->\n  <line x1=\"20\" y1=\"385\" x2=\"480\" y2=\"385\" stroke=\"#888\" stroke-width=\"2\"/>\n\n  <!-- === BICYCLE === -->\n  <!-- Rear wheel -->\n  <circle cx=\"160\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"160\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"160\" y1=\"293\" x2=\"160\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"108\" y1=\"345\" x2=\"212\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"123\" y1=\"308\" x2=\"197\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"197\" y1=\"308\" x2=\"123\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Front wheel -->\n  <circle cx=\"360\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"360\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"360\" y1=\"293\" x2=\"360\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"308\" y1=\"345\" x2=\"412\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"323\" y1=\"308\" x2=\"397\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"397\" y1=\"308\" x2=\"323\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Chain stay (rear axle to bottom bracket) -->\n  <line x1=\"160\" y1=\"345\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Seat stay (rear axle to seat tube top) -->\n  <line x1=\"160\" y1=\"345\" x2=\"225\" y2=\"265\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Down tube -->\n  <line x1=\"255\" y1=\"330\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Top tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Head tube -->\n  <line x1=\"330\" y1=\"275\" x2=\"340\" y2=\"300\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Fork -->\n  <line x1=\"340\" y1=\"300\" x2=\"360\" y2=\"345\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Handlebars -->\n  <line x1=\"318\" y1=\"262\" x2=\"342\" y2=\"262\" stroke=\"#333\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n  <line x1=\"330\" y1=\"275\" x2=\"330\" y2=\"262\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Seat post -->\n  <line x1=\"225\" y1=\"265\" x2=\"220\" y2=\"245\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat -->\n  <ellipse cx=\"220\" cy=\"242\" rx=\"18\" ry=\"6\" fill=\"#333\"/>\n\n  <!-- Pedal cranks -->\n  <line x1=\"255\" y1=\"330\" x2=\"242\" y2=\"350\" stroke=\"#333\" stroke-width=\"3\"/>\n  <line x1=\"255\" y1=\"330\" x2=\"268\" y2=\"310\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Pedals -->\n  <rect x=\"232\" y=\"348\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n  <rect x=\"262\" y=\"307\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n\n  <!-- === PELICAN === -->\n  <!-- Tail feathers -->\n  <polygon points=\"195,220 175,200 185,215 170,205 182,218 168,212 180,225\" fill=\"#ddd\" stroke=\"#bbb\" stroke-width=\"1\"/>\n\n  <!-- Body -->\n  <ellipse cx=\"235\" cy=\"210\" rx=\"48\" ry=\"35\" fill=\"#f5f0e0\" stroke=\"#ccc\" stroke-width=\"1.5\" transform=\"rotate(-10,235,210)\"/>\n\n  <!-- Belly highlight -->\n  <ellipse cx=\"238\" cy=\"218\" rx=\"30\" ry=\"20\" fill=\"#faf5e",
+     "tokens": 1500,
+     "sha": "89be4276e63b"
+    }
+   },
+   "seconds": 10.0
+  },
+  "k5": {
+   "env": {
+    "PICKLE_GREEDY_NO_INJECT": "1",
+    "PICKLE_QSA_FIXED_SPLITS": "1",
+    "PICKLE_SPEC_K": "5",
+    "PICKLE_GREEDY_PROBE": "1"
+   },
+   "rows": {
+    "chat": {
+     "text": "So here's the deal \u2014 it all comes down to how sunlight interacts with the gases in our atmosphere.\n\nSunlight looks white, but it's actually a mix of all colors. Each color has a different wavelength \u2014 blue and violet light travel in short, tight waves, while red and orange light travel in longer, looser waves.\n\nWhen sunlight hits Earth's atmosphere, it slams into nitrogen and oxygen molecules. Shorter wavelengths (blues and violets) scatter way more easily off those tiny molecules \u2014 this is called **Rayleigh scattering**. So when you look at basically any part of the sky during the day, you're seeing all that scattered blue light bouncing around in every direction. That's why it looks blue everywhere you look.\n\nNow here's where sunsets come in. When the sun is low on the horizon \u2014 sunrise or sunset \u2014 the light has to travel through way more atmosphere to reach your eyes. Think about it: you're looking through a much thicker slice of air than when the sun is overhead. All that extra atmosphere scatters and filters out the blues and greens long before the light reaches you. What's left? The longer wavelengths \u2014 reds, oranges, and pinks. That's why sunsets glow warm.\n\nSo basically: same light, different path length through the atmosphere. More atmosphere = more blue scattered away = redder sun.\n\nAnd fun bonus \u2014 that's also why volcanic eruptions or wildfire smoke can make sunsets extra dramatic. More particles in the air = even more blue gets stripped out, leaving intense reds and purples.",
+     "tokens": 324,
+     "sha": "751a9008d9db"
+    },
+    "svg": {
+     "text": "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 500 450\">\n  <!-- Ground -->\n  <line x1=\"20\" y1=\"385\" x2=\"480\" y2=\"385\" stroke=\"#888\" stroke-width=\"2\"/>\n\n  <!-- === BICYCLE === -->\n  <!-- Rear wheel -->\n  <circle cx=\"160\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"160\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"160\" y1=\"293\" x2=\"160\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"108\" y1=\"345\" x2=\"212\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"123\" y1=\"308\" x2=\"197\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"197\" y1=\"308\" x2=\"123\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Front wheel -->\n  <circle cx=\"360\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"360\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"360\" y1=\"293\" x2=\"360\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"308\" y1=\"345\" x2=\"412\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"323\" y1=\"308\" x2=\"397\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"397\" y1=\"308\" x2=\"323\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Chain stay (rear axle to bottom bracket) -->\n  <line x1=\"160\" y1=\"345\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Seat stay (rear axle to seat tube top) -->\n  <line x1=\"160\" y1=\"345\" x2=\"225\" y2=\"265\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Down tube -->\n  <line x1=\"255\" y1=\"330\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Top tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Head tube -->\n  <line x1=\"330\" y1=\"275\" x2=\"340\" y2=\"300\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Fork -->\n  <line x1=\"340\" y1=\"300\" x2=\"360\" y2=\"345\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Handlebars -->\n  <line x1=\"318\" y1=\"262\" x2=\"342\" y2=\"262\" stroke=\"#333\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n  <line x1=\"330\" y1=\"275\" x2=\"330\" y2=\"262\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Seat post -->\n  <line x1=\"225\" y1=\"265\" x2=\"220\" y2=\"245\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat -->\n  <ellipse cx=\"220\" cy=\"242\" rx=\"18\" ry=\"6\" fill=\"#333\"/>\n\n  <!-- Pedal cranks -->\n  <line x1=\"255\" y1=\"330\" x2=\"242\" y2=\"350\" stroke=\"#333\" stroke-width=\"3\"/>\n  <line x1=\"255\" y1=\"330\" x2=\"268\" y2=\"310\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Pedals -->\n  <rect x=\"232\" y=\"348\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n  <rect x=\"262\" y=\"307\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n\n  <!-- === PELICAN === -->\n  <!-- Tail feathers -->\n  <polygon points=\"195,220 175,200 185,215 170,205 182,218 168,212 180,225\" fill=\"#ddd\" stroke=\"#bbb\" stroke-width=\"1\"/>\n\n  <!-- Body -->\n  <ellipse cx=\"235\" cy=\"210\" rx=\"48\" ry=\"35\" fill=\"#f5f0e0\" stroke=\"#ccc\" stroke-width=\"1.5\" transform=\"rotate(-10,235,210)\"/>\n\n  <!-- Belly highlight -->\n  <ellipse cx=\"238\" cy=\"218\" rx=\"30\" ry=\"20\" fill=\"#faf5e",
+     "tokens": 1500,
+     "sha": "89be4276e63b"
+    },
+    "codegen": {
+     "text": "# Complete Python Command-Line Todo App\n\n```python\n#!/usr/bin/env python3\n\"\"\"A simple command-line todo app with JSON file storage.\"\"\"\n\nimport argparse\nimport json\nimport os\nimport sys\nfrom datetime import datetime\n\nTODO_FILE = \"todos.json\"\n\n\n# \u2500\u2500\u2500 Data Helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef load_todos():\n    \"\"\"Load todos from the JSON file. Returns an empty list if file doesn't exist.\"\"\"\n    if not os.path.exists(TODO_FILE):\n        return []\n    try:\n        with open(TODO_FILE, \"r\") as f:\n            return json.load(f)\n    except json.JSONDecodeError:\n        print(f\"Warning: {TODO_FILE} was corrupted. Starting fresh.\")\n        return []\n\n\ndef save_todos(todos):\n    \"\"\"Save todos to the JSON file.\"\"\"\n    with open(TODO_FILE, \"w\") as f:\n        json.dump(todos, f, indent=2)\n\n\ndef get_next_id(todos):\n    \"\"\"Return the next available ID.\"\"\"\n    if not todos:\n        return 1\n    return max(todo[\"id\"] for todo in todos) + 1\n\n\n# \u2500\u2500\u2500 Commands \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef add_todo(description, priority=\"medium\"):\n    \"\"\"Add a new todo item.\"\"\"\n    if not description.strip():\n        print(\"Error: Description cannot be empty.\")\n        sys.exit(1)\n\n    todos = load_todos()\n    todo = {\n        \"id\": get_next_id(todos),\n        \"description\": description.strip(),\n        \"done\": False,\n        \"priority\": priority,\n        \"created_at\": datetime.now().strftime(\"%Y-%m-%d %H:%M:%S\"),\n        \"completed_at\": None,\n    }\n    todos.append(todo)\n    save_todos(todos)\n    print(f\"\u2705 Added todo #{todo['id']}: \\\"{todo['description']}\\\" [{priority} priority]\")\n\n\ndef list_todos(show_done=True):\n    \"\"\"List all todo items.\"\"\"\n    todos = load_todos()\n\n    if not show_done:\n        todos = [t for t in todos if not t[\"done\"]]\n\n    if not todos:\n        print(\"\ud83d\udced No todos found.\")\n        return\n\n    # Sort: undone first, then by priority (high > medium > low)\n    priority_order = {\"high\": 0, \"medium\": 1, \"low\": 2}\n    todos.sort(key=lambda t: (t[\"done\"], priority_order.get(t[\"priority\"], 1)))\n\n    print(f\"\\n{'ID':<5} {'Status':<8} {'Priority':<9} {'Description':<30} {'Created'}\")\n    print(\"\u2500\" * 80)\n    for todo in todos:\n        status = \"\u2714 Done\" if todo[\"done\"] else \"\u25cb Open\"\n        print(\n            f\"{todo['id']:<5} {status:<8} {todo['priority']:<9} \"\n            f\"{todo['description']:<30} {todo['created_at']}\"\n        )\n    print(f\"\\nTotal: {len(todos)} todo(s)\\n\")\n\n\ndef done_todo(todo_id):\n    \"\"\"Mark a todo as done.\"\"\"\n    todos = load_todos()\n    for todo in todos:\n        if todo[\"id\"] == todo_id:\n            if todo[\"done\"]:\n                print(f\"\u2139\ufe0f  Todo #{todo_id} is already marked as done.\")\n                return\n            todo[\"done\"] = True\n            todo[\"completed_at\"] = datetime.now().strftime(\"%Y-%m-%d %H:%M:%S\")\n            save_todos(todos)\n            print(f\"\u2705 Marked todo #{todo_id} as done: \\\"{todo['description']}\\\"\")\n            return\n    print(f\"\u274c Todo #{todo_id} not found.\")\n    sys.exit(1)\n\n\ndef delete_todo(todo_id):\n    \"\"\"Delete a todo by ID.\"\"\"\n    todos = load_todos()\n    for i, todo in enumerate(todos):\n        if todo[\"id\"] == todo_id:\n            removed = todos.pop(i)\n            save_todos(todos)\n            print(f\"\ud83d\uddd1\ufe0f  Deleted todo #{todo_id}: \\\"{removed['description']}\\\"\")\n            return\n    print(f\"\u274c Todo #{todo_id} not found.\")\n    sys.exit(1)\n\n\n# \u2500\u2500\u2500 CLI Argument Parsing \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef build_parser():\n    \"\"\"Build the argument parser with subcommands.\"\"\"\n    parser = argparse.ArgumentParser(\n        prog=\"todo\",\n        description=\"\ud83d\udcdd A simple command-line todo app.\",\n    )\n    subparsers = parser.add_subparsers(dest=\"command\", help=\"Available commands\")\n\n    # --- add ---\n    add_parser = subparsers.add_parser(\"add\", help=\"Add a new todo\")\n    add_parser.add_argument(\"description\", help=\"Description of the todo\")\n    add_parser.add_argument(\n        \"-p\", \"--priority\",\n        choices=[\"low\", \"medium\", \"high\"],\n        default=\"medium\",\n        help=\"Priority level (default: medium)\",\n    )\n\n    # --- list ---\n    list_parser = subparsers.add_parser(\"list\", help=\"List all todos\")\n    list_parser.add_argument(\n        \"--open-only\",\n        action=\"store_true\",\n        help=\"Show only open (undone) todos",
+     "tokens": 1200,
+     "sha": "1245fd22a301"
+    },
+    "prose": {
+     "text": "# The Bottle at Low Tide\n\nThe storm had scoured the beach clean by morning. Edmure found the bottle where the tide line met the dune grass, half-buried in foam-stripped kelp. It was an old thing\u2014amber glass, green at the neck where salt had encrusted the threads into a white mineral crust.\n\nHe carried it up the cliff path to the lighthouse because that was where he kept everything that mattered. Not the logbooks or the lamp mechanism or the radio. The things that mattered were the ones the sea delivered.\n\nInside his kitchen, he set it on the table under the window where he could watch the light rotate across the water. The cork was swollen tight, sealed by however many years it had drifted. He worked a butter knife beneath the edge and levered it free with a soft pop that smelled of brine and time.\n\nThe paper inside was a single sheet, folded into eighths. The ink had bloomed and bled in places, but the handwriting was legible\u2014deliberate, unhurried, each letter formed with the care of someone who had time to spare.\n\n*My name is Solene. I am writing this from the east side of the island, in the room above the chandlery. The keeper's light is visible from my window at night, and I have learned its rhythm. Three seconds dark, three seconds bright. It means someone is here. It means someone tends to it.*\n\n*If you find this, you are the keeper now, or you will be. I wanted you to know that I was here. That I noticed. That the light meant something to me.*\n\nEdmure read it twice. Then he set it down and looked out the window at the lamp turning, turning, its beam sweeping the dark water in its patient arc.\n\nHe'd been on the island eleven years. Before that, mainland cities\u2014Glasgow, then London, then a flat with too many neighbors and not enough sky. The posting here had been permanent by unspoken agreement. No one else wanted it. The supply boat came every three weeks in fair weather. The silence was total, the kind that pressed against your eardrums like water against a diver's mask.\n\nHe'd never received a letter. Not one. His mother had written twice in the first year, then stopped. His sister sent a Christmas card in the second year, then stopped. The silence, it turned out, was reciprocal.\n\nSolene. He said the name aloud in the empty kitchen. It sounded like someone who had chosen to be here, not assigned. The chandlery was on the east side\u2014abandoned for years, its windows boarded, its roof sagging like a tired back. He'd walked past it a hundred times without thinking.\n\nHe picked up the paper again. *I have learned its rhythm.* She had been watching the light the way he watched everything\u2014too closely, with the hunger of someone who needed beauty to exist somewhere within reach.\n\nThe next morning he walked to the chandlery. The door was swollen in its frame, but he forced it with his shoulder. Inside: shelves bare, a counter dusted with pigeon droppings, and upstairs\u2014a room with a window facing west. Toward the lighthouse. The boards had been removed from this window from the inside. Someone had stood here, night after night, watching.\n\nHe cleaned the room that week. He found nothing else of hers\u2014no note, no keepsake, no proof beyond the bottle and the window's orientation. Perhaps she'd been a painter who left with her easel. Perhaps a widow who'd stayed a season and moved on. Perhaps she was dead, and the bottle was her only surviving sentence.\n\nBut the room was his now. He moved his logbooks up there. He read Solene's message each night before bed, then set it where the window caught the beam\u2014so the light touched her words every three seconds, the way she had once watched his flame.\n\nThree seconds dark. Three seconds bright.\n\nSomeone is here. Someone tends to it.\n\nHe tended it still.",
+     "tokens": 867,
+     "sha": "63a9f40765ab"
+    },
+    "chat#5": {
+     "text": "So here's the deal \u2014 it all comes down to how sunlight interacts with the gases in our atmosphere.\n\nSunlight looks white, but it's actually a mix of all colors. Each color has a different wavelength \u2014 blue and violet light travel in short, tight waves, while red and orange light travel in longer, looser waves.\n\nWhen sunlight hits Earth's atmosphere, it slams into nitrogen and oxygen molecules. Shorter wavelengths (blues and violets) scatter way more easily off those tiny molecules \u2014 this is called **Rayleigh scattering**. So when you look at basically any part of the sky during the day, you're seeing all that scattered blue light bouncing around in every direction. That's why it looks blue everywhere you look.\n\nNow here's where sunsets come in. When the sun is low on the horizon \u2014 sunrise or sunset \u2014 the light has to travel through way more atmosphere to reach your eyes. Think about it: you're looking through a much thicker slice of air than when the sun is overhead. All that extra atmosphere scatters and filters out the blues and greens long before the light reaches you. What's left? The longer wavelengths \u2014 reds, oranges, and pinks. That's why sunsets glow warm.\n\nSo basically: same light, different path length through the atmosphere. More atmosphere = more blue scattered away = redder sun.\n\nAnd fun bonus \u2014 that's also why volcanic eruptions or wildfire smoke can make sunsets extra dramatic. More particles in the air = even more blue gets stripped out, leaving intense reds and purples.",
+     "tokens": 324,
+     "sha": "751a9008d9db"
+    },
+    "qa00": {
+     "text": "391",
+     "tokens": 4,
+     "sha": "4c629c4c3401"
+    },
+    "qa01": {
+     "text": "1024",
+     "tokens": 5,
+     "sha": "128351137a9c"
+    },
+    "qa02": {
+     "text": "36",
+     "tokens": 3,
+     "sha": "fc074d501302"
+    },
+    "qa03": {
+     "text": "10000",
+     "tokens": 6,
+     "sha": "8a12a315082a"
+    },
+    "qa04": {
+     "text": "Canberra.",
+     "tokens": 4,
+     "sha": "5d310b17841a"
+    },
+    "qa05": {
+     "text": "The chemical symbol for gold is **Au**, which comes from its Latin name, *aurum*.",
+     "tokens": 21,
+     "sha": "ff738b30b28f"
+    },
+    "qa06": {
+     "text": "**Orwell**",
+     "tokens": 5,
+     "sha": "f07c43aaff90"
+    },
+    "qa07": {
+     "text": "**Jupiter** is the largest planet in our solar system. It's a gas giant with a diameter of about 139,820 km (86,881 miles) \u2014 roughly 11 times wider than Earth. Jupiter is so massive that it could contain over 1,300 Earths.",
+     "tokens": 70,
+     "sha": "e765c68e9275"
+    },
+    "qa08": {
+     "text": "World War II ended in **1945**. In Europe, the war concluded on May 8, 1945 (V-E Day), when Germany surrendered. In the Pacific, the war ended on September 2, 1945 (V-J Day), when Japan formally surrendered aboard the USS Missouri.",
+     "tokens": 68,
+     "sha": "d5490aaf1665"
+    },
+    "qa09": {
+     "text": "Water boils at **212\u00b0F** at sea level.",
+     "tokens": 14,
+     "sha": "52234f5c4b67"
+    },
+    "qa10": {
+     "text": "Stockholm",
+     "tokens": 3,
+     "sha": "c62ff645db3e"
+    },
+    "qa11": {
+     "text": "**5**\n\n(The ball costs 5 cents and the bat costs $1.05, so the difference is $1.00 and the total is $1.10.)",
+     "tokens": 40,
+     "sha": "f2d2efd9deae"
+    },
+    "qa12": {
+     "text": "42",
+     "tokens": 3,
+     "sha": "92cfceb39d57"
+    },
+    "qa13": {
+     "text": "**Yes.**\n\nThis follows from the transitive property: if every bloop is a razzie, and every razzie is a lazzie, then every bloop must also be a lazzie.",
+     "tokens": 46,
+     "sha": "640438318ea5"
+    },
+    "qa14": {
+     "text": "8",
+     "tokens": 2,
+     "sha": "fe5dbbcea5ce"
+    },
+    "qa15": {
+     "text": "13",
+     "tokens": 3,
+     "sha": "bd307a3ec329"
+    },
+    "qa16": {
+     "text": "Plants absorb **carbon dioxide (CO\u2082)** from the air for photosynthesis. They take it in through tiny pores on their leaves called **stomata**, and use it along with water and light energy to produce glucose and oxygen.",
+     "tokens": 49,
+     "sha": "c46c1987a1b2"
+    },
+    "qa17": {
+     "text": "366",
+     "tokens": 4,
+     "sha": "b00168585f7b"
+    },
+    "qa18": {
+     "text": "\"I like to read books.\" (or \"I enjoy reading books.\")",
+     "tokens": 15,
+     "sha": "bb59d5883c0e"
+    },
+    "qa19": {
+     "text": "The derivative of $x^3$ with respect to $x$ is:\n\n$$\\frac{d}{dx}(x^3) = 3x^2$$\n\nThis follows directly from the **power rule**, which states that for any real number $n$:\n\n$$\\frac{d}{dx}(x^n) = n \\cdot x^{n-1}$$\n\nApplying it with $n = 3$:\n\n$$\\frac{d}{dx}(x^3) = 3 \\cdot x^{3-1} = 3x^2$$",
+     "tokens": 122,
+     "sha": "f322ec12726c"
+    },
+    "code0": {
+     "text": "```python\ndef is_prime(n):\n    if n < 2:\n        return False\n    if n < 4:\n        return True\n    if n % 2 == 0 or n % 3 == 0:\n        return False\n    i = 5\n    while i * i <= n:\n        if n % i == 0 or n % (i + 2) == 0:\n            return False\n        i += 6\n    return True\n```",
+     "tokens": 109,
+     "sha": "6263e29278f6"
+    },
+    "code1": {
+     "text": "```python\ndef reverse_words(s):\n    return ' '.join(s.split()[::-1])\n```",
+     "tokens": 23,
+     "sha": "a3d75517c352"
+    },
+    "code2": {
+     "text": "```python\ndef fib(n):\n    if n <= 0:\n        return 0\n    if n == 1:\n        return 1\n    a, b = 0, 1\n    for _ in range(2, n + 1):\n        a, b = b, a + b\n    return b\n```",
+     "tokens": 76,
+     "sha": "65324af7dc50"
+    },
+    "code3": {
+     "text": "```python\ndef count_vowels(s):\n    return sum(1 for ch in s if ch.lower() in 'aeiou')\n```",
+     "tokens": 32,
+     "sha": "d8582f3d2147"
+    },
+    "code4": {
+     "text": "```python\ndef flatten(lst):\n    for item in lst:\n        if isinstance(item, list):\n            yield from flatten(item)\n        else:\n            yield item\n    return list(flatten(lst))\n```\n\nWait \u2014 that won't work cleanly with `yield from` and then returning. Here's the corrected version:\n\n```python\ndef flatten(lst):\n    result = []\n    for item in lst:\n        if isinstance(item, list):\n            result.extend(flatten(item))\n        else:\n            result.append(item)\n    return result\n```",
+     "tokens": 123,
+     "sha": "569d34a79c28"
+    },
+    "svg#last": {
+     "text": "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 500 450\">\n  <!-- Ground -->\n  <line x1=\"20\" y1=\"385\" x2=\"480\" y2=\"385\" stroke=\"#888\" stroke-width=\"2\"/>\n\n  <!-- === BICYCLE === -->\n  <!-- Rear wheel -->\n  <circle cx=\"160\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"160\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"160\" y1=\"293\" x2=\"160\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"108\" y1=\"345\" x2=\"212\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"123\" y1=\"308\" x2=\"197\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"197\" y1=\"308\" x2=\"123\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Front wheel -->\n  <circle cx=\"360\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"360\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"360\" y1=\"293\" x2=\"360\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"308\" y1=\"345\" x2=\"412\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"323\" y1=\"308\" x2=\"397\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"397\" y1=\"308\" x2=\"323\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Chain stay (rear axle to bottom bracket) -->\n  <line x1=\"160\" y1=\"345\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Seat stay (rear axle to seat tube top) -->\n  <line x1=\"160\" y1=\"345\" x2=\"225\" y2=\"265\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Down tube -->\n  <line x1=\"255\" y1=\"330\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Top tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Head tube -->\n  <line x1=\"330\" y1=\"275\" x2=\"340\" y2=\"300\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Fork -->\n  <line x1=\"340\" y1=\"300\" x2=\"360\" y2=\"345\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Handlebars -->\n  <line x1=\"318\" y1=\"262\" x2=\"342\" y2=\"262\" stroke=\"#333\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n  <line x1=\"330\" y1=\"275\" x2=\"330\" y2=\"262\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Seat post -->\n  <line x1=\"225\" y1=\"265\" x2=\"220\" y2=\"245\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat -->\n  <ellipse cx=\"220\" cy=\"242\" rx=\"18\" ry=\"6\" fill=\"#333\"/>\n\n  <!-- Pedal cranks -->\n  <line x1=\"255\" y1=\"330\" x2=\"242\" y2=\"350\" stroke=\"#333\" stroke-width=\"3\"/>\n  <line x1=\"255\" y1=\"330\" x2=\"268\" y2=\"310\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Pedals -->\n  <rect x=\"232\" y=\"348\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n  <rect x=\"262\" y=\"307\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n\n  <!-- === PELICAN === -->\n  <!-- Tail feathers -->\n  <polygon points=\"195,220 175,200 185,215 170,205 182,218 168,212 180,225\" fill=\"#ddd\" stroke=\"#bbb\" stroke-width=\"1\"/>\n\n  <!-- Body -->\n  <ellipse cx=\"235\" cy=\"210\" rx=\"48\" ry=\"35\" fill=\"#f5f0e0\" stroke=\"#ccc\" stroke-width=\"1.5\" transform=\"rotate(-10,235,210)\"/>\n\n  <!-- Belly highlight -->\n  <ellipse cx=\"238\" cy=\"218\" rx=\"30\" ry=\"20\" fill=\"#faf5e",
+     "tokens": 1500,
+     "sha": "89be4276e63b"
+    }
+   },
+   "seconds": 9.9
+  },
+  "k7": {
+   "env": {
+    "PICKLE_GREEDY_NO_INJECT": "1",
+    "PICKLE_QSA_FIXED_SPLITS": "1",
+    "PICKLE_SPEC_K": "7",
+    "PICKLE_GREEDY_PROBE": "1"
+   },
+   "rows": {
+    "chat": {
+     "text": "So here's the deal \u2014 it all comes down to how sunlight interacts with the gases in our atmosphere.\n\nSunlight looks white, but it's actually a mix of all colors. Each color has a different wavelength \u2014 blue and violet light travel in short, tight waves, while red and orange light travel in longer, looser waves.\n\nWhen sunlight hits Earth's atmosphere, it slams into nitrogen and oxygen molecules. Shorter wavelengths (blues and violets) scatter way more easily off those tiny molecules \u2014 this is called **Rayleigh scattering**. So when you look at basically any part of the sky during the day, you're seeing all that scattered blue light bouncing around in every direction. That's why it looks blue everywhere you look.\n\nNow here's where sunsets come in. When the sun is low on the horizon \u2014 sunrise or sunset \u2014 the light has to travel through way more atmosphere to reach your eyes. Think about it: you're looking through a much thicker slice of air than when the sun is overhead. All that extra atmosphere scatters and filters out the blues and greens long before the light reaches you. What's left? The longer wavelengths \u2014 reds, oranges, and pinks. That's why sunsets glow warm.\n\nSo basically: same light, different path length through the atmosphere. More atmosphere = more blue scattered away = redder sun.\n\nAnd fun bonus \u2014 that's also why volcanic eruptions or wildfire smoke can make sunsets extra dramatic. More particles in the air = even more blue gets stripped out, leaving intense reds and purples.",
+     "tokens": 324,
+     "sha": "751a9008d9db"
+    },
+    "svg": {
+     "text": "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 500 450\">\n  <!-- Ground -->\n  <line x1=\"20\" y1=\"385\" x2=\"480\" y2=\"385\" stroke=\"#888\" stroke-width=\"2\"/>\n\n  <!-- === BICYCLE === -->\n  <!-- Rear wheel -->\n  <circle cx=\"160\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"160\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"160\" y1=\"293\" x2=\"160\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"108\" y1=\"345\" x2=\"212\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"123\" y1=\"308\" x2=\"197\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"197\" y1=\"308\" x2=\"123\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Front wheel -->\n  <circle cx=\"360\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"360\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"360\" y1=\"293\" x2=\"360\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"308\" y1=\"345\" x2=\"412\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"323\" y1=\"308\" x2=\"397\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"397\" y1=\"308\" x2=\"323\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Chain stay (rear axle to bottom bracket) -->\n  <line x1=\"160\" y1=\"345\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Seat stay (rear axle to seat tube top) -->\n  <line x1=\"160\" y1=\"345\" x2=\"225\" y2=\"265\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Down tube -->\n  <line x1=\"255\" y1=\"330\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Top tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Head tube -->\n  <line x1=\"330\" y1=\"275\" x2=\"340\" y2=\"300\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Fork -->\n  <line x1=\"340\" y1=\"300\" x2=\"360\" y2=\"345\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Handlebars -->\n  <line x1=\"318\" y1=\"262\" x2=\"342\" y2=\"262\" stroke=\"#333\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n  <line x1=\"330\" y1=\"275\" x2=\"330\" y2=\"262\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Seat post -->\n  <line x1=\"225\" y1=\"265\" x2=\"220\" y2=\"245\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat -->\n  <ellipse cx=\"220\" cy=\"242\" rx=\"18\" ry=\"6\" fill=\"#333\"/>\n\n  <!-- Pedal cranks -->\n  <line x1=\"255\" y1=\"330\" x2=\"242\" y2=\"350\" stroke=\"#333\" stroke-width=\"3\"/>\n  <line x1=\"255\" y1=\"330\" x2=\"268\" y2=\"310\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Pedals -->\n  <rect x=\"232\" y=\"348\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n  <rect x=\"262\" y=\"307\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n\n  <!-- === PELICAN === -->\n  <!-- Tail feathers -->\n  <polygon points=\"195,220 175,200 185,215 170,205 182,218 168,212 180,225\" fill=\"#ddd\" stroke=\"#bbb\" stroke-width=\"1\"/>\n\n  <!-- Body -->\n  <ellipse cx=\"235\" cy=\"210\" rx=\"48\" ry=\"35\" fill=\"#f5f0e0\" stroke=\"#ccc\" stroke-width=\"1.5\" transform=\"rotate(-10,235,210)\"/>\n\n  <!-- Belly highlight -->\n  <ellipse cx=\"238\" cy=\"218\" rx=\"30\" ry=\"20\" fill=\"#faf5e",
+     "tokens": 1500,
+     "sha": "89be4276e63b"
+    },
+    "codegen": {
+     "text": "# Complete Python Command-Line Todo App\n\n```python\n#!/usr/bin/env python3\n\"\"\"A simple command-line todo app with JSON file storage.\"\"\"\n\nimport argparse\nimport json\nimport os\nimport sys\nfrom datetime import datetime\n\nTODO_FILE = \"todos.json\"\n\n\n# \u2500\u2500\u2500 Data Helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef load_todos():\n    \"\"\"Load todos from the JSON file. Returns an empty list if file doesn't exist.\"\"\"\n    if not os.path.exists(TODO_FILE):\n        return []\n    try:\n        with open(TODO_FILE, \"r\") as f:\n            return json.load(f)\n    except json.JSONDecodeError:\n        print(f\"Warning: {TODO_FILE} was corrupted. Starting fresh.\")\n        return []\n\n\ndef save_todos(todos):\n    \"\"\"Save todos to the JSON file.\"\"\"\n    with open(TODO_FILE, \"w\") as f:\n        json.dump(todos, f, indent=2)\n\n\ndef get_next_id(todos):\n    \"\"\"Return the next available ID.\"\"\"\n    if not todos:\n        return 1\n    return max(todo[\"id\"] for todo in todos) + 1\n\n\n# \u2500\u2500\u2500 Commands \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef add_todo(description, priority=\"medium\"):\n    \"\"\"Add a new todo item.\"\"\"\n    if not description.strip():\n        print(\"Error: Description cannot be empty.\")\n        sys.exit(1)\n\n    todos = load_todos()\n    todo = {\n        \"id\": get_next_id(todos),\n        \"description\": description.strip(),\n        \"done\": False,\n        \"priority\": priority,\n        \"created_at\": datetime.now().strftime(\"%Y-%m-%d %H:%M:%S\"),\n        \"completed_at\": None,\n    }\n    todos.append(todo)\n    save_todos(todos)\n    print(f\"\u2705 Added todo #{todo['id']}: \\\"{todo['description']}\\\" [{priority} priority]\")\n\n\ndef list_todos(show_done=True):\n    \"\"\"List all todo items.\"\"\"\n    todos = load_todos()\n\n    if not show_done:\n        todos = [t for t in todos if not t[\"done\"]]\n\n    if not todos:\n        print(\"\ud83d\udced No todos found.\")\n        return\n\n    # Sort: undone first, then by priority (high > medium > low)\n    priority_order = {\"high\": 0, \"medium\": 1, \"low\": 2}\n    todos.sort(key=lambda t: (t[\"done\"], priority_order.get(t[\"priority\"], 1)))\n\n    print(f\"\\n{'ID':<5} {'Status':<8} {'Priority':<9} {'Description':<30} {'Created'}\")\n    print(\"\u2500\" * 80)\n    for todo in todos:\n        status = \"\u2714 Done\" if todo[\"done\"] else \"\u25cb Open\"\n        print(\n            f\"{todo['id']:<5} {status:<8} {todo['priority']:<9} \"\n            f\"{todo['description']:<30} {todo['created_at']}\"\n        )\n    print(f\"\\nTotal: {len(todos)} todo(s)\\n\")\n\n\ndef done_todo(todo_id):\n    \"\"\"Mark a todo as done.\"\"\"\n    todos = load_todos()\n    for todo in todos:\n        if todo[\"id\"] == todo_id:\n            if todo[\"done\"]:\n                print(f\"\u2139\ufe0f  Todo #{todo_id} is already marked as done.\")\n                return\n            todo[\"done\"] = True\n            todo[\"completed_at\"] = datetime.now().strftime(\"%Y-%m-%d %H:%M:%S\")\n            save_todos(todos)\n            print(f\"\u2705 Marked todo #{todo_id} as done: \\\"{todo['description']}\\\"\")\n            return\n    print(f\"\u274c Todo #{todo_id} not found.\")\n    sys.exit(1)\n\n\ndef delete_todo(todo_id):\n    \"\"\"Delete a todo by ID.\"\"\"\n    todos = load_todos()\n    for i, todo in enumerate(todos):\n        if todo[\"id\"] == todo_id:\n            removed = todos.pop(i)\n            save_todos(todos)\n            print(f\"\ud83d\uddd1\ufe0f  Deleted todo #{todo_id}: \\\"{removed['description']}\\\"\")\n            return\n    print(f\"\u274c Todo #{todo_id} not found.\")\n    sys.exit(1)\n\n\n# \u2500\u2500\u2500 CLI Argument Parsing \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef build_parser():\n    \"\"\"Build the argument parser with subcommands.\"\"\"\n    parser = argparse.ArgumentParser(\n        prog=\"todo\",\n        description=\"\ud83d\udcdd A simple command-line todo app.\",\n    )\n    subparsers = parser.add_subparsers(dest=\"command\", help=\"Available commands\")\n\n    # --- add ---\n    add_parser = subparsers.add_parser(\"add\", help=\"Add a new todo\")\n    add_parser.add_argument(\"description\", help=\"Description of the todo\")\n    add_parser.add_argument(\n        \"-p\", \"--priority\",\n        choices=[\"low\", \"medium\", \"high\"],\n        default=\"medium\",\n        help=\"Priority level (default: medium)\",\n    )\n\n    # --- list ---\n    list_parser = subparsers.add_parser(\"list\", help=\"List all todos\")\n    list_parser.add_argument(\n        \"--open-only\",\n        action=\"store_true\",\n        help=\"Show only open (undone) todos",
+     "tokens": 1200,
+     "sha": "1245fd22a301"
+    },
+    "prose": {
+     "text": "# The Bottle at Low Tide\n\nThe storm had scoured the beach clean by morning. Edmure found the bottle where the tide line met the dune grass, half-buried in foam-stripped kelp. It was an old thing\u2014amber glass, green at the neck where salt had encrusted the threads into a white mineral crust.\n\nHe carried it up the cliff path to the lighthouse because that was where he kept everything that mattered. Not the logbooks or the lamp mechanism or the radio. The things that mattered were the ones the sea delivered.\n\nInside his kitchen, he set it on the table under the window where he could watch the light rotate across the water. The cork was swollen tight, sealed by however many years it had drifted. He worked a butter knife beneath the edge and levered it free with a soft pop that smelled of brine and time.\n\nThe paper inside was a single sheet, folded into eighths. The ink had bloomed and bled in places, but the handwriting was legible\u2014deliberate, unhurried, each letter formed with the care of someone who had time to spare.\n\n*My name is Solene. I am writing this from the east side of the island, in the room above the chandlery. The keeper's light is visible from my window at night, and I have learned its rhythm. Three seconds dark, three seconds bright. It means someone is here. It means someone tends to it.*\n\n*If you find this, you are the keeper now, or you will be. I wanted you to know that I was here. That I noticed. That the light meant something to me.*\n\nEdmure read it twice. Then he set it down and looked out the window at the lamp turning, turning, its beam sweeping the dark water in its patient arc.\n\nHe'd been on the island eleven years. Before that, mainland cities\u2014Glasgow, then London, then a flat with too many neighbors and not enough sky. The posting here had been permanent by unspoken agreement. No one else wanted it. The supply boat came every three weeks in fair weather. The silence was total, the kind that pressed against your eardrums like water against a diver's mask.\n\nHe'd never received a letter. Not one. His mother had written twice in the first year, then stopped. His sister sent a Christmas card in the second year, then stopped. The silence, it turned out, was reciprocal.\n\nSolene. He said the name aloud in the empty kitchen. It sounded like someone who had chosen to be here, not assigned. The chandlery was on the east side\u2014abandoned for years, its windows boarded, its roof sagging like a tired back. He'd walked past it a hundred times without thinking.\n\nHe picked up the paper again. *I have learned its rhythm.* She had been watching the light the way he watched everything\u2014too closely, with the hunger of someone who needed beauty to exist somewhere within reach.\n\nThe next morning he walked to the chandlery. The door was swollen in its frame, but he forced it with his shoulder. Inside: shelves bare, a counter dusted with pigeon droppings, and upstairs\u2014a room with a window facing west. Toward the lighthouse. The boards had been removed from this window from the inside. Someone had stood here, night after night, watching.\n\nHe cleaned the room that week. He found nothing else of hers\u2014no note, no keepsake, no proof beyond the bottle and the window's orientation. Perhaps she'd been a painter who left with her easel. Perhaps a widow who'd stayed a season and moved on. Perhaps she was dead, and the bottle was her only surviving sentence.\n\nBut the room was his now. He moved his logbooks up there. He read Solene's message each night before bed, then set it where the window caught the beam\u2014so the light touched her words every three seconds, the way she had once watched his flame.\n\nThree seconds dark. Three seconds bright.\n\nSomeone is here. Someone tends to it.\n\nHe tended it still.",
+     "tokens": 867,
+     "sha": "63a9f40765ab"
+    },
+    "chat#5": {
+     "text": "So here's the deal \u2014 it all comes down to how sunlight interacts with the gases in our atmosphere.\n\nSunlight looks white, but it's actually a mix of all colors. Each color has a different wavelength \u2014 blue and violet light travel in short, tight waves, while red and orange light travel in longer, looser waves.\n\nWhen sunlight hits Earth's atmosphere, it slams into nitrogen and oxygen molecules. Shorter wavelengths (blues and violets) scatter way more easily off those tiny molecules \u2014 this is called **Rayleigh scattering**. So when you look at basically any part of the sky during the day, you're seeing all that scattered blue light bouncing around in every direction. That's why it looks blue everywhere you look.\n\nNow here's where sunsets come in. When the sun is low on the horizon \u2014 sunrise or sunset \u2014 the light has to travel through way more atmosphere to reach your eyes. Think about it: you're looking through a much thicker slice of air than when the sun is overhead. All that extra atmosphere scatters and filters out the blues and greens long before the light reaches you. What's left? The longer wavelengths \u2014 reds, oranges, and pinks. That's why sunsets glow warm.\n\nSo basically: same light, different path length through the atmosphere. More atmosphere = more blue scattered away = redder sun.\n\nAnd fun bonus \u2014 that's also why volcanic eruptions or wildfire smoke can make sunsets extra dramatic. More particles in the air = even more blue gets stripped out, leaving intense reds and purples.",
+     "tokens": 324,
+     "sha": "751a9008d9db"
+    },
+    "qa00": {
+     "text": "391",
+     "tokens": 4,
+     "sha": "4c629c4c3401"
+    },
+    "qa01": {
+     "text": "1024",
+     "tokens": 5,
+     "sha": "128351137a9c"
+    },
+    "qa02": {
+     "text": "36",
+     "tokens": 3,
+     "sha": "fc074d501302"
+    },
+    "qa03": {
+     "text": "10000",
+     "tokens": 6,
+     "sha": "8a12a315082a"
+    },
+    "qa04": {
+     "text": "Canberra.",
+     "tokens": 4,
+     "sha": "5d310b17841a"
+    },
+    "qa05": {
+     "text": "The chemical symbol for gold is **Au**, which comes from its Latin name, *aurum*.",
+     "tokens": 21,
+     "sha": "ff738b30b28f"
+    },
+    "qa06": {
+     "text": "**Orwell**",
+     "tokens": 5,
+     "sha": "f07c43aaff90"
+    },
+    "qa07": {
+     "text": "**Jupiter** is the largest planet in our solar system. It's a gas giant with a diameter of about 139,820 km (86,881 miles) \u2014 roughly 11 times wider than Earth. Jupiter is so massive that it could contain over 1,300 Earths.",
+     "tokens": 70,
+     "sha": "e765c68e9275"
+    },
+    "qa08": {
+     "text": "World War II ended in **1945**. In Europe, the war concluded on May 8, 1945 (V-E Day), when Germany surrendered. In the Pacific, the war ended on September 2, 1945 (V-J Day), when Japan formally surrendered aboard the USS Missouri.",
+     "tokens": 68,
+     "sha": "d5490aaf1665"
+    },
+    "qa09": {
+     "text": "Water boils at **212\u00b0F** at sea level.",
+     "tokens": 14,
+     "sha": "52234f5c4b67"
+    },
+    "qa10": {
+     "text": "Stockholm",
+     "tokens": 3,
+     "sha": "c62ff645db3e"
+    },
+    "qa11": {
+     "text": "**5**\n\n(The ball costs 5 cents and the bat costs $1.05, so the difference is $1.00 and the total is $1.10.)",
+     "tokens": 40,
+     "sha": "f2d2efd9deae"
+    },
+    "qa12": {
+     "text": "42",
+     "tokens": 3,
+     "sha": "92cfceb39d57"
+    },
+    "qa13": {
+     "text": "**Yes.**\n\nThis follows from the transitive property: if every bloop is a razzie, and every razzie is a lazzie, then every bloop must also be a lazzie.",
+     "tokens": 46,
+     "sha": "640438318ea5"
+    },
+    "qa14": {
+     "text": "8",
+     "tokens": 2,
+     "sha": "fe5dbbcea5ce"
+    },
+    "qa15": {
+     "text": "13",
+     "tokens": 3,
+     "sha": "bd307a3ec329"
+    },
+    "qa16": {
+     "text": "Plants absorb **carbon dioxide (CO\u2082)** from the air for photosynthesis. They take it in through tiny pores on their leaves called **stomata**, and use it along with water and light energy to produce glucose and oxygen.",
+     "tokens": 49,
+     "sha": "c46c1987a1b2"
+    },
+    "qa17": {
+     "text": "366",
+     "tokens": 4,
+     "sha": "b00168585f7b"
+    },
+    "qa18": {
+     "text": "\"I like to read books.\" (or \"I enjoy reading books.\")",
+     "tokens": 15,
+     "sha": "bb59d5883c0e"
+    },
+    "qa19": {
+     "text": "The derivative of $x^3$ with respect to $x$ is:\n\n$$\\frac{d}{dx}(x^3) = 3x^2$$\n\nThis follows directly from the **power rule**, which states that for any real number $n$:\n\n$$\\frac{d}{dx}(x^n) = n \\cdot x^{n-1}$$\n\nApplying it with $n = 3$:\n\n$$\\frac{d}{dx}(x^3) = 3 \\cdot x^{3-1} = 3x^2$$",
+     "tokens": 122,
+     "sha": "f322ec12726c"
+    },
+    "code0": {
+     "text": "```python\ndef is_prime(n):\n    if n < 2:\n        return False\n    if n < 4:\n        return True\n    if n % 2 == 0 or n % 3 == 0:\n        return False\n    i = 5\n    while i * i <= n:\n        if n % i == 0 or n % (i + 2) == 0:\n            return False\n        i += 6\n    return True\n```",
+     "tokens": 109,
+     "sha": "6263e29278f6"
+    },
+    "code1": {
+     "text": "```python\ndef reverse_words(s):\n    return ' '.join(s.split()[::-1])\n```",
+     "tokens": 23,
+     "sha": "a3d75517c352"
+    },
+    "code2": {
+     "text": "```python\ndef fib(n):\n    if n <= 0:\n        return 0\n    if n == 1:\n        return 1\n    a, b = 0, 1\n    for _ in range(2, n + 1):\n        a, b = b, a + b\n    return b\n```",
+     "tokens": 76,
+     "sha": "65324af7dc50"
+    },
+    "code3": {
+     "text": "```python\ndef count_vowels(s):\n    return sum(1 for ch in s if ch.lower() in 'aeiou')\n```",
+     "tokens": 32,
+     "sha": "d8582f3d2147"
+    },
+    "code4": {
+     "text": "```python\ndef flatten(lst):\n    for item in lst:\n        if isinstance(item, list):\n            yield from flatten(item)\n        else:\n            yield item\n    return list(flatten(lst))\n```\n\nWait \u2014 that won't work cleanly with `yield from` and then returning. Here's the corrected version:\n\n```python\ndef flatten(lst):\n    result = []\n    for item in lst:\n        if isinstance(item, list):\n            result.extend(flatten(item))\n        else:\n            result.append(item)\n    return result\n```",
+     "tokens": 123,
+     "sha": "569d34a79c28"
+    },
+    "svg#last": {
+     "text": "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 500 450\">\n  <!-- Ground -->\n  <line x1=\"20\" y1=\"385\" x2=\"480\" y2=\"385\" stroke=\"#888\" stroke-width=\"2\"/>\n\n  <!-- === BICYCLE === -->\n  <!-- Rear wheel -->\n  <circle cx=\"160\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"160\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"160\" y1=\"293\" x2=\"160\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"108\" y1=\"345\" x2=\"212\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"123\" y1=\"308\" x2=\"197\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"197\" y1=\"308\" x2=\"123\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Front wheel -->\n  <circle cx=\"360\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"360\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"360\" y1=\"293\" x2=\"360\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"308\" y1=\"345\" x2=\"412\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"323\" y1=\"308\" x2=\"397\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"397\" y1=\"308\" x2=\"323\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Chain stay (rear axle to bottom bracket) -->\n  <line x1=\"160\" y1=\"345\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Seat stay (rear axle to seat tube top) -->\n  <line x1=\"160\" y1=\"345\" x2=\"225\" y2=\"265\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Down tube -->\n  <line x1=\"255\" y1=\"330\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Top tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Head tube -->\n  <line x1=\"330\" y1=\"275\" x2=\"340\" y2=\"300\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Fork -->\n  <line x1=\"340\" y1=\"300\" x2=\"360\" y2=\"345\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Handlebars -->\n  <line x1=\"318\" y1=\"262\" x2=\"342\" y2=\"262\" stroke=\"#333\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n  <line x1=\"330\" y1=\"275\" x2=\"330\" y2=\"262\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Seat post -->\n  <line x1=\"225\" y1=\"265\" x2=\"220\" y2=\"245\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat -->\n  <ellipse cx=\"220\" cy=\"242\" rx=\"18\" ry=\"6\" fill=\"#333\"/>\n\n  <!-- Pedal cranks -->\n  <line x1=\"255\" y1=\"330\" x2=\"242\" y2=\"350\" stroke=\"#333\" stroke-width=\"3\"/>\n  <line x1=\"255\" y1=\"330\" x2=\"268\" y2=\"310\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Pedals -->\n  <rect x=\"232\" y=\"348\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n  <rect x=\"262\" y=\"307\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n\n  <!-- === PELICAN === -->\n  <!-- Tail feathers -->\n  <polygon points=\"195,220 175,200 185,215 170,205 182,218 168,212 180,225\" fill=\"#ddd\" stroke=\"#bbb\" stroke-width=\"1\"/>\n\n  <!-- Body -->\n  <ellipse cx=\"235\" cy=\"210\" rx=\"48\" ry=\"35\" fill=\"#f5f0e0\" stroke=\"#ccc\" stroke-width=\"1.5\" transform=\"rotate(-10,235,210)\"/>\n\n  <!-- Belly highlight -->\n  <ellipse cx=\"238\" cy=\"218\" rx=\"30\" ry=\"20\" fill=\"#faf5e",
+     "tokens": 1500,
+     "sha": "89be4276e63b"
+    }
+   },
+   "seconds": 10.3
+  },
+  "auto": {
+   "env": {
+    "PICKLE_GREEDY_NO_INJECT": "1",
+    "PICKLE_QSA_FIXED_SPLITS": "1",
+    "PICKLE_GREEDY_PROBE": "1"
+   },
+   "rows": {
+    "chat": {
+     "text": "So here's the deal \u2014 it all comes down to how sunlight interacts with the gases in our atmosphere.\n\nSunlight looks white, but it's actually a mix of all colors. Each color has a different wavelength \u2014 blue and violet light travel in short, tight waves, while red and orange light travel in longer, looser waves.\n\nWhen sunlight hits Earth's atmosphere, it slams into nitrogen and oxygen molecules. Shorter wavelengths (blues and violets) scatter way more easily off those tiny molecules \u2014 this is called **Rayleigh scattering**. So when you look at basically any part of the sky during the day, you're seeing all that scattered blue light bouncing around in every direction. That's why it looks blue everywhere you look.\n\nNow here's where sunsets come in. When the sun is low on the horizon \u2014 sunrise or sunset \u2014 the light has to travel through way more atmosphere to reach your eyes. Think about it: you're looking through a much thicker slice of air than when the sun is overhead. All that extra atmosphere scatters and filters out the blues and greens long before the light reaches you. What's left? The longer wavelengths \u2014 reds, oranges, and pinks. That's why sunsets glow warm.\n\nSo basically: same light, different path length through the atmosphere. More atmosphere = more blue scattered away = redder sun.\n\nAnd fun bonus \u2014 that's also why volcanic eruptions or wildfire smoke can make sunsets extra dramatic. More particles in the air = even more blue gets stripped out, leaving intense reds and purples.",
+     "tokens": 324,
+     "sha": "751a9008d9db"
+    },
+    "svg": {
+     "text": "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 500 450\">\n  <!-- Ground -->\n  <line x1=\"20\" y1=\"385\" x2=\"480\" y2=\"385\" stroke=\"#888\" stroke-width=\"2\"/>\n\n  <!-- === BICYCLE === -->\n  <!-- Rear wheel -->\n  <circle cx=\"160\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"160\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"160\" y1=\"293\" x2=\"160\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"108\" y1=\"345\" x2=\"212\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"123\" y1=\"308\" x2=\"197\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"197\" y1=\"308\" x2=\"123\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Front wheel -->\n  <circle cx=\"360\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"360\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"360\" y1=\"293\" x2=\"360\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"308\" y1=\"345\" x2=\"412\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"323\" y1=\"308\" x2=\"397\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"397\" y1=\"308\" x2=\"323\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Chain stay (rear axle to bottom bracket) -->\n  <line x1=\"160\" y1=\"345\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Seat stay (rear axle to seat tube top) -->\n  <line x1=\"160\" y1=\"345\" x2=\"225\" y2=\"265\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Down tube -->\n  <line x1=\"255\" y1=\"330\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Top tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Head tube -->\n  <line x1=\"330\" y1=\"275\" x2=\"340\" y2=\"300\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Fork -->\n  <line x1=\"340\" y1=\"300\" x2=\"360\" y2=\"345\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Handlebars -->\n  <line x1=\"318\" y1=\"262\" x2=\"342\" y2=\"262\" stroke=\"#333\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n  <line x1=\"330\" y1=\"275\" x2=\"330\" y2=\"262\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Seat post -->\n  <line x1=\"225\" y1=\"265\" x2=\"220\" y2=\"245\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat -->\n  <ellipse cx=\"220\" cy=\"242\" rx=\"18\" ry=\"6\" fill=\"#333\"/>\n\n  <!-- Pedal cranks -->\n  <line x1=\"255\" y1=\"330\" x2=\"242\" y2=\"350\" stroke=\"#333\" stroke-width=\"3\"/>\n  <line x1=\"255\" y1=\"330\" x2=\"268\" y2=\"310\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Pedals -->\n  <rect x=\"232\" y=\"348\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n  <rect x=\"262\" y=\"307\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n\n  <!-- === PELICAN === -->\n  <!-- Tail feathers -->\n  <polygon points=\"195,220 175,200 185,215 170,205 182,218 168,212 180,225\" fill=\"#ddd\" stroke=\"#bbb\" stroke-width=\"1\"/>\n\n  <!-- Body -->\n  <ellipse cx=\"235\" cy=\"210\" rx=\"48\" ry=\"35\" fill=\"#f5f0e0\" stroke=\"#ccc\" stroke-width=\"1.5\" transform=\"rotate(-10,235,210)\"/>\n\n  <!-- Belly highlight -->\n  <ellipse cx=\"238\" cy=\"218\" rx=\"30\" ry=\"20\" fill=\"#faf5e",
+     "tokens": 1500,
+     "sha": "89be4276e63b"
+    },
+    "codegen": {
+     "text": "# Complete Python Command-Line Todo App\n\n```python\n#!/usr/bin/env python3\n\"\"\"A simple command-line todo app with JSON file storage.\"\"\"\n\nimport argparse\nimport json\nimport os\nimport sys\nfrom datetime import datetime\n\nTODO_FILE = \"todos.json\"\n\n\n# \u2500\u2500\u2500 Data Helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef load_todos():\n    \"\"\"Load todos from the JSON file. Returns an empty list if file doesn't exist.\"\"\"\n    if not os.path.exists(TODO_FILE):\n        return []\n    try:\n        with open(TODO_FILE, \"r\") as f:\n            return json.load(f)\n    except json.JSONDecodeError:\n        print(f\"Warning: {TODO_FILE} was corrupted. Starting fresh.\")\n        return []\n\n\ndef save_todos(todos):\n    \"\"\"Save todos to the JSON file.\"\"\"\n    with open(TODO_FILE, \"w\") as f:\n        json.dump(todos, f, indent=2)\n\n\ndef get_next_id(todos):\n    \"\"\"Return the next available ID.\"\"\"\n    if not todos:\n        return 1\n    return max(todo[\"id\"] for todo in todos) + 1\n\n\n# \u2500\u2500\u2500 Commands \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef add_todo(description, priority=\"medium\"):\n    \"\"\"Add a new todo item.\"\"\"\n    if not description.strip():\n        print(\"Error: Description cannot be empty.\")\n        sys.exit(1)\n\n    todos = load_todos()\n    todo = {\n        \"id\": get_next_id(todos),\n        \"description\": description.strip(),\n        \"done\": False,\n        \"priority\": priority,\n        \"created_at\": datetime.now().strftime(\"%Y-%m-%d %H:%M:%S\"),\n        \"completed_at\": None,\n    }\n    todos.append(todo)\n    save_todos(todos)\n    print(f\"\u2705 Added todo #{todo['id']}: \\\"{todo['description']}\\\" [{priority} priority]\")\n\n\ndef list_todos(show_done=True):\n    \"\"\"List all todo items.\"\"\"\n    todos = load_todos()\n\n    if not show_done:\n        todos = [t for t in todos if not t[\"done\"]]\n\n    if not todos:\n        print(\"\ud83d\udced No todos found.\")\n        return\n\n    # Sort: undone first, then by priority (high > medium > low)\n    priority_order = {\"high\": 0, \"medium\": 1, \"low\": 2}\n    todos.sort(key=lambda t: (t[\"done\"], priority_order.get(t[\"priority\"], 1)))\n\n    print(f\"\\n{'ID':<5} {'Status':<8} {'Priority':<9} {'Description':<30} {'Created'}\")\n    print(\"\u2500\" * 80)\n    for todo in todos:\n        status = \"\u2714 Done\" if todo[\"done\"] else \"\u25cb Open\"\n        print(\n            f\"{todo['id']:<5} {status:<8} {todo['priority']:<9} \"\n            f\"{todo['description']:<30} {todo['created_at']}\"\n        )\n    print(f\"\\nTotal: {len(todos)} todo(s)\\n\")\n\n\ndef done_todo(todo_id):\n    \"\"\"Mark a todo as done.\"\"\"\n    todos = load_todos()\n    for todo in todos:\n        if todo[\"id\"] == todo_id:\n            if todo[\"done\"]:\n                print(f\"\u2139\ufe0f  Todo #{todo_id} is already marked as done.\")\n                return\n            todo[\"done\"] = True\n            todo[\"completed_at\"] = datetime.now().strftime(\"%Y-%m-%d %H:%M:%S\")\n            save_todos(todos)\n            print(f\"\u2705 Marked todo #{todo_id} as done: \\\"{todo['description']}\\\"\")\n            return\n    print(f\"\u274c Todo #{todo_id} not found.\")\n    sys.exit(1)\n\n\ndef delete_todo(todo_id):\n    \"\"\"Delete a todo by ID.\"\"\"\n    todos = load_todos()\n    for i, todo in enumerate(todos):\n        if todo[\"id\"] == todo_id:\n            removed = todos.pop(i)\n            save_todos(todos)\n            print(f\"\ud83d\uddd1\ufe0f  Deleted todo #{todo_id}: \\\"{removed['description']}\\\"\")\n            return\n    print(f\"\u274c Todo #{todo_id} not found.\")\n    sys.exit(1)\n\n\n# \u2500\u2500\u2500 CLI Argument Parsing \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\ndef build_parser():\n    \"\"\"Build the argument parser with subcommands.\"\"\"\n    parser = argparse.ArgumentParser(\n        prog=\"todo\",\n        description=\"\ud83d\udcdd A simple command-line todo app.\",\n    )\n    subparsers = parser.add_subparsers(dest=\"command\", help=\"Available commands\")\n\n    # --- add ---\n    add_parser = subparsers.add_parser(\"add\", help=\"Add a new todo\")\n    add_parser.add_argument(\"description\", help=\"Description of the todo\")\n    add_parser.add_argument(\n        \"-p\", \"--priority\",\n        choices=[\"low\", \"medium\", \"high\"],\n        default=\"medium\",\n        help=\"Priority level (default: medium)\",\n    )\n\n    # --- list ---\n    list_parser = subparsers.add_parser(\"list\", help=\"List all todos\")\n    list_parser.add_argument(\n        \"--open-only\",\n        action=\"store_true\",\n        help=\"Show only open (undone) todos",
+     "tokens": 1200,
+     "sha": "1245fd22a301"
+    },
+    "prose": {
+     "text": "# The Bottle at Low Tide\n\nThe storm had scoured the beach clean by morning. Edmure found the bottle where the tide line met the dune grass, half-buried in foam-stripped kelp. It was an old thing\u2014amber glass, green at the neck where salt had encrusted the threads into a white mineral crust.\n\nHe carried it up the cliff path to the lighthouse because that was where he kept everything that mattered. Not the logbooks or the lamp mechanism or the radio. The things that mattered were the ones the sea delivered.\n\nInside his kitchen, he set it on the table under the window where he could watch the light rotate across the water. The cork was swollen tight, sealed by however many years it had drifted. He worked a butter knife beneath the edge and levered it free with a soft pop that smelled of brine and time.\n\nThe paper inside was a single sheet, folded into eighths. The ink had bloomed and bled in places, but the handwriting was legible\u2014deliberate, unhurried, each letter formed with the care of someone who had time to spare.\n\n*My name is Solene. I am writing this from the east side of the island, in the room above the chandlery. The keeper's light is visible from my window at night, and I have learned its rhythm. Three seconds dark, three seconds bright. It means someone is here. It means someone tends to it.*\n\n*If you find this, you are the keeper now, or you will be. I wanted you to know that I was here. That I noticed. That the light meant something to me.*\n\nEdmure read it twice. Then he set it down and looked out the window at the lamp turning, turning, its beam sweeping the dark water in its patient arc.\n\nHe'd been on the island eleven years. Before that, mainland cities\u2014Glasgow, then London, then a flat with too many neighbors and not enough sky. The posting here had been permanent by unspoken agreement. No one else wanted it. The supply boat came every three weeks in fair weather. The silence was total, the kind that pressed against your eardrums like water against a diver's mask.\n\nHe'd never received a letter. Not one. His mother had written twice in the first year, then stopped. His sister sent a Christmas card in the second year, then stopped. The silence, it turned out, was reciprocal.\n\nSolene. He said the name aloud in the empty kitchen. It sounded like someone who had chosen to be here, not assigned. The chandlery was on the east side\u2014abandoned for years, its windows boarded, its roof sagging like a tired back. He'd walked past it a hundred times without thinking.\n\nHe picked up the paper again. *I have learned its rhythm.* She had been watching the light the way he watched everything\u2014too closely, with the hunger of someone who needed beauty to exist somewhere within reach.\n\nThe next morning he walked to the chandlery. The door was swollen in its frame, but he forced it with his shoulder. Inside: shelves bare, a counter dusted with pigeon droppings, and upstairs\u2014a room with a window facing west. Toward the lighthouse. The boards had been removed from this window from the inside. Someone had stood here, night after night, watching.\n\nHe cleaned the room that week. He found nothing else of hers\u2014no note, no keepsake, no proof beyond the bottle and the window's orientation. Perhaps she'd been a painter who left with her easel. Perhaps a widow who'd stayed a season and moved on. Perhaps she was dead, and the bottle was her only surviving sentence.\n\nBut the room was his now. He moved his logbooks up there. He read Solene's message each night before bed, then set it where the window caught the beam\u2014so the light touched her words every three seconds, the way she had once watched his flame.\n\nThree seconds dark. Three seconds bright.\n\nSomeone is here. Someone tends to it.\n\nHe tended it still.",
+     "tokens": 867,
+     "sha": "63a9f40765ab"
+    },
+    "chat#5": {
+     "text": "So here's the deal \u2014 it all comes down to how sunlight interacts with the gases in our atmosphere.\n\nSunlight looks white, but it's actually a mix of all colors. Each color has a different wavelength \u2014 blue and violet light travel in short, tight waves, while red and orange light travel in longer, looser waves.\n\nWhen sunlight hits Earth's atmosphere, it slams into nitrogen and oxygen molecules. Shorter wavelengths (blues and violets) scatter way more easily off those tiny molecules \u2014 this is called **Rayleigh scattering**. So when you look at basically any part of the sky during the day, you're seeing all that scattered blue light bouncing around in every direction. That's why it looks blue everywhere you look.\n\nNow here's where sunsets come in. When the sun is low on the horizon \u2014 sunrise or sunset \u2014 the light has to travel through way more atmosphere to reach your eyes. Think about it: you're looking through a much thicker slice of air than when the sun is overhead. All that extra atmosphere scatters and filters out the blues and greens long before the light reaches you. What's left? The longer wavelengths \u2014 reds, oranges, and pinks. That's why sunsets glow warm.\n\nSo basically: same light, different path length through the atmosphere. More atmosphere = more blue scattered away = redder sun.\n\nAnd fun bonus \u2014 that's also why volcanic eruptions or wildfire smoke can make sunsets extra dramatic. More particles in the air = even more blue gets stripped out, leaving intense reds and purples.",
+     "tokens": 324,
+     "sha": "751a9008d9db"
+    },
+    "qa00": {
+     "text": "391",
+     "tokens": 4,
+     "sha": "4c629c4c3401"
+    },
+    "qa01": {
+     "text": "1024",
+     "tokens": 5,
+     "sha": "128351137a9c"
+    },
+    "qa02": {
+     "text": "36",
+     "tokens": 3,
+     "sha": "fc074d501302"
+    },
+    "qa03": {
+     "text": "10000",
+     "tokens": 6,
+     "sha": "8a12a315082a"
+    },
+    "qa04": {
+     "text": "Canberra.",
+     "tokens": 4,
+     "sha": "5d310b17841a"
+    },
+    "qa05": {
+     "text": "The chemical symbol for gold is **Au**, which comes from its Latin name, *aurum*.",
+     "tokens": 21,
+     "sha": "ff738b30b28f"
+    },
+    "qa06": {
+     "text": "**Orwell**",
+     "tokens": 5,
+     "sha": "f07c43aaff90"
+    },
+    "qa07": {
+     "text": "**Jupiter** is the largest planet in our solar system. It's a gas giant with a diameter of about 139,820 km (86,881 miles) \u2014 roughly 11 times wider than Earth. Jupiter is so massive that it could contain over 1,300 Earths.",
+     "tokens": 70,
+     "sha": "e765c68e9275"
+    },
+    "qa08": {
+     "text": "World War II ended in **1945**. In Europe, the war concluded on May 8, 1945 (V-E Day), when Germany surrendered. In the Pacific, the war ended on September 2, 1945 (V-J Day), when Japan formally surrendered aboard the USS Missouri.",
+     "tokens": 68,
+     "sha": "d5490aaf1665"
+    },
+    "qa09": {
+     "text": "Water boils at **212\u00b0F** at sea level.",
+     "tokens": 14,
+     "sha": "52234f5c4b67"
+    },
+    "qa10": {
+     "text": "Stockholm",
+     "tokens": 3,
+     "sha": "c62ff645db3e"
+    },
+    "qa11": {
+     "text": "**5**\n\n(The ball costs 5 cents and the bat costs $1.05, so the difference is $1.00 and the total is $1.10.)",
+     "tokens": 40,
+     "sha": "f2d2efd9deae"
+    },
+    "qa12": {
+     "text": "42",
+     "tokens": 3,
+     "sha": "92cfceb39d57"
+    },
+    "qa13": {
+     "text": "**Yes.**\n\nThis follows from the transitive property: if every bloop is a razzie, and every razzie is a lazzie, then every bloop must also be a lazzie.",
+     "tokens": 46,
+     "sha": "640438318ea5"
+    },
+    "qa14": {
+     "text": "8",
+     "tokens": 2,
+     "sha": "fe5dbbcea5ce"
+    },
+    "qa15": {
+     "text": "13",
+     "tokens": 3,
+     "sha": "bd307a3ec329"
+    },
+    "qa16": {
+     "text": "Plants absorb **carbon dioxide (CO\u2082)** from the air for photosynthesis. They take it in through tiny pores on their leaves called **stomata**, and use it along with water and light energy to produce glucose and oxygen.",
+     "tokens": 49,
+     "sha": "c46c1987a1b2"
+    },
+    "qa17": {
+     "text": "366",
+     "tokens": 4,
+     "sha": "b00168585f7b"
+    },
+    "qa18": {
+     "text": "\"I like to read books.\" (or \"I enjoy reading books.\")",
+     "tokens": 15,
+     "sha": "bb59d5883c0e"
+    },
+    "qa19": {
+     "text": "The derivative of $x^3$ with respect to $x$ is:\n\n$$\\frac{d}{dx}(x^3) = 3x^2$$\n\nThis follows directly from the **power rule**, which states that for any real number $n$:\n\n$$\\frac{d}{dx}(x^n) = n \\cdot x^{n-1}$$\n\nApplying it with $n = 3$:\n\n$$\\frac{d}{dx}(x^3) = 3 \\cdot x^{3-1} = 3x^2$$",
+     "tokens": 122,
+     "sha": "f322ec12726c"
+    },
+    "code0": {
+     "text": "```python\ndef is_prime(n):\n    if n < 2:\n        return False\n    if n < 4:\n        return True\n    if n % 2 == 0 or n % 3 == 0:\n        return False\n    i = 5\n    while i * i <= n:\n        if n % i == 0 or n % (i + 2) == 0:\n            return False\n        i += 6\n    return True\n```",
+     "tokens": 109,
+     "sha": "6263e29278f6"
+    },
+    "code1": {
+     "text": "```python\ndef reverse_words(s):\n    return ' '.join(s.split()[::-1])\n```",
+     "tokens": 23,
+     "sha": "a3d75517c352"
+    },
+    "code2": {
+     "text": "```python\ndef fib(n):\n    if n <= 0:\n        return 0\n    if n == 1:\n        return 1\n    a, b = 0, 1\n    for _ in range(2, n + 1):\n        a, b = b, a + b\n    return b\n```",
+     "tokens": 76,
+     "sha": "65324af7dc50"
+    },
+    "code3": {
+     "text": "```python\ndef count_vowels(s):\n    return sum(1 for ch in s if ch.lower() in 'aeiou')\n```",
+     "tokens": 32,
+     "sha": "d8582f3d2147"
+    },
+    "code4": {
+     "text": "```python\ndef flatten(lst):\n    for item in lst:\n        if isinstance(item, list):\n            yield from flatten(item)\n        else:\n            yield item\n    return list(flatten(lst))\n```\n\nWait \u2014 that won't work cleanly with `yield from` and then returning. Here's the corrected version:\n\n```python\ndef flatten(lst):\n    result = []\n    for item in lst:\n        if isinstance(item, list):\n            result.extend(flatten(item))\n        else:\n            result.append(item)\n    return result\n```",
+     "tokens": 123,
+     "sha": "569d34a79c28"
+    },
+    "svg#last": {
+     "text": "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 500 450\">\n  <!-- Ground -->\n  <line x1=\"20\" y1=\"385\" x2=\"480\" y2=\"385\" stroke=\"#888\" stroke-width=\"2\"/>\n\n  <!-- === BICYCLE === -->\n  <!-- Rear wheel -->\n  <circle cx=\"160\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"160\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"160\" y1=\"293\" x2=\"160\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"108\" y1=\"345\" x2=\"212\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"123\" y1=\"308\" x2=\"197\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"197\" y1=\"308\" x2=\"123\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Front wheel -->\n  <circle cx=\"360\" cy=\"345\" r=\"52\" fill=\"none\" stroke=\"#333\" stroke-width=\"4\"/>\n  <circle cx=\"360\" cy=\"345\" r=\"5\" fill=\"#333\"/>\n  <line x1=\"360\" y1=\"293\" x2=\"360\" y2=\"397\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"308\" y1=\"345\" x2=\"412\" y2=\"345\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"323\" y1=\"308\" x2=\"397\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n  <line x1=\"397\" y1=\"308\" x2=\"323\" y2=\"382\" stroke=\"#555\" stroke-width=\"1.5\"/>\n\n  <!-- Chain stay (rear axle to bottom bracket) -->\n  <line x1=\"160\" y1=\"345\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Seat stay (rear axle to seat tube top) -->\n  <line x1=\"160\" y1=\"345\" x2=\"225\" y2=\"265\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"255\" y2=\"330\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Down tube -->\n  <line x1=\"255\" y1=\"330\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Top tube -->\n  <line x1=\"225\" y1=\"265\" x2=\"330\" y2=\"275\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Head tube -->\n  <line x1=\"330\" y1=\"275\" x2=\"340\" y2=\"300\" stroke=\"#333\" stroke-width=\"3.5\"/>\n  <!-- Fork -->\n  <line x1=\"340\" y1=\"300\" x2=\"360\" y2=\"345\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Handlebars -->\n  <line x1=\"318\" y1=\"262\" x2=\"342\" y2=\"262\" stroke=\"#333\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n  <line x1=\"330\" y1=\"275\" x2=\"330\" y2=\"262\" stroke=\"#333\" stroke-width=\"3\"/>\n\n  <!-- Seat post -->\n  <line x1=\"225\" y1=\"265\" x2=\"220\" y2=\"245\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Seat -->\n  <ellipse cx=\"220\" cy=\"242\" rx=\"18\" ry=\"6\" fill=\"#333\"/>\n\n  <!-- Pedal cranks -->\n  <line x1=\"255\" y1=\"330\" x2=\"242\" y2=\"350\" stroke=\"#333\" stroke-width=\"3\"/>\n  <line x1=\"255\" y1=\"330\" x2=\"268\" y2=\"310\" stroke=\"#333\" stroke-width=\"3\"/>\n  <!-- Pedals -->\n  <rect x=\"232\" y=\"348\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n  <rect x=\"262\" y=\"307\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#555\"/>\n\n  <!-- === PELICAN === -->\n  <!-- Tail feathers -->\n  <polygon points=\"195,220 175,200 185,215 170,205 182,218 168,212 180,225\" fill=\"#ddd\" stroke=\"#bbb\" stroke-width=\"1\"/>\n\n  <!-- Body -->\n  <ellipse cx=\"235\" cy=\"210\" rx=\"48\" ry=\"35\" fill=\"#f5f0e0\" stroke=\"#ccc\" stroke-width=\"1.5\" transform=\"rotate(-10,235,210)\"/>\n\n  <!-- Belly highlight -->\n  <ellipse cx=\"238\" cy=\"218\" rx=\"30\" ry=\"20\" fill=\"#faf5e",
+     "tokens": 1500,
+     "sha": "89be4276e63b"
+    }
+   },
+   "seconds": 9.6
+  }
+ }
+}

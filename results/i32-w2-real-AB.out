@@ -1,0 +1,34 @@
+waiting for the GPU lock /home/josef/.pickle-gpu.lock ...
+run 1/8 A: 805.2 tok/s over 24 requests (0 errors), load 3.3s, elapsed 51s
+run 2/8 B: 831.6 tok/s over 24 requests (0 errors), load 3.3s, elapsed 99s
+run 3/8 B: 831.6 tok/s over 24 requests (0 errors), load 3.3s, elapsed 147s
+run 4/8 A: 803.8 tok/s over 24 requests (0 errors), load 3.3s, elapsed 197s
+run 5/8 A: 803.7 tok/s over 24 requests (0 errors), load 3.3s, elapsed 248s
+run 6/8 B: 831.9 tok/s over 24 requests (0 errors), load 3.3s, elapsed 296s
+run 7/8 B: 831.5 tok/s over 24 requests (0 errors), load 3.3s, elapsed 344s
+run 8/8 A: 803.7 tok/s over 24 requests (0 errors), load 3.3s, elapsed 394s
+
+=== ab-real i32-w2-real-AB: 24 pairs (3 prompts x 8 seeds), 8 runs (A B B A A B B A)
+run  side  load_s  tok/s(tokW)  requests  gpu
+  0  A        3.3        805.2        24  {'clocks.sm': '2775', 'clocks.mem': '14801', 'temperature.gpu': '60', 'power.draw': '428.70'}
+  1  B        3.3        831.6        24  {'clocks.sm': '2775', 'clocks.mem': '14801', 'temperature.gpu': '59', 'power.draw': '429.04'}
+  2  B        3.3        831.6        24  {'clocks.sm': '2775', 'clocks.mem': '14801', 'temperature.gpu': '59', 'power.draw': '427.24'}
+  3  A        3.3        803.8        24  {'clocks.sm': '2775', 'clocks.mem': '14801', 'temperature.gpu': '60', 'power.draw': '428.35'}
+  4  A        3.3        803.7        24  {'clocks.sm': '2775', 'clocks.mem': '14801', 'temperature.gpu': '60', 'power.draw': '432.46'}
+  5  B        3.3        831.9        24  {'clocks.sm': '2775', 'clocks.mem': '14801', 'temperature.gpu': '60', 'power.draw': '431.71'}
+  6  B        3.3        831.5        24  {'clocks.sm': '2775', 'clocks.mem': '14801', 'temperature.gpu': '60', 'power.draw': '427.25'}
+  7  A        3.3        803.7        24  {'clocks.sm': '2775', 'clocks.mem': '14801', 'temperature.gpu': '61', 'power.draw': '433.28'}
+same token path A vs B: 0% of pairs   (A runs self-consistent 100%, B 100%)
+runs flipped off the canonical token path: A 0/4 [], B 0/4 []   (a flip moves every request of that server)
+NOTE: A and B mostly sampled DIFFERENT token paths for the same (prompt, seed): pairs are not the same
+      tokens, so the verdict uses the tokens-weighted throughput ratio (path luck averages over pairs).
+prompt         pairs   A tok/s   B tok/s   B/A [95% CI]              acc A/B        tokens A/B   same-path
+real_chat          8     687.4     739.2    +7.4% [ -0.9, +15.5]   0.453/0.488     1500/  1500   0%
+real_code          8     804.7     825.5    +2.6% [ -2.5,  +8.1]   0.518/0.534     1500/  1500   0%
+real_mixed         8    1007.5    1009.4    +0.9% [ -3.3,  +5.3]   0.642/0.646     1256/  1130   0%
+geomean pair ratio     +3.63% [-1.60, +8.70]
+tokens-weighted ratio  +3.43% [-2.65, +9.31]   <- primary
+(CIs: cluster bootstrap over server runs; the old pairs-only tokens-weighted CI would be [-0.75, +7.53])
+per-pair log-ratio sd  8.99%
+B vs A: +3.4% [-2.7, +9.3] -> INCONCLUSIVE (CI spans 0; this run resolves only |delta| > ~6.1%)
+wrote /home/josef/Work/pickle-engine-i32-w2/results/ab-i32-w2-real-AB.json  (395s)

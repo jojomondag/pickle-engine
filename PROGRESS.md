@@ -2869,3 +2869,51 @@ running, so a new one started: worktree pickle-engine-sup2, branch sup-lookup-ke
 missed by the lookup on the user's real turns (no key match / wrong occurrence / lost to DFlash / too short), then
 a better key behind a switch, judged on the real-turn replay against 3.943 / 4.069 tokens per round. Deadline
 07:30. Running supervisor workers: sup3 (sampling exactness), sup2 (this one).)
+
+## Iteration 32: results and verdict (orchestrator, 06:30)
+Five foreground workers (worktrees pickle-engine-i32-w1..w5); numbers MEASURED unless marked.
+| lever (rung) | result | verdict |
+|---|---|---|
+| W1 pinned pools (r1), iter32-pinned-pool a82d37b | Desktop, 172K agent turns, 120 pairs: fixed cost per turn on turns 1-10 14.6 -> 6.2 ms (ratio 0.377 [0.334, 0.425]; first conversation after start 37-52 -> 7 ms), decode on those turns 698 -> 749 tok/s (1.074 [1.052, 1.098]), turn wall 0.821 [0.795, 0.845]; steady turns unchanged (decode 1.001). Conversation switch prepare 157-238 -> 32-38 ms. Real cause: SessionStore pinned a 71.6 MiB snapshot buffer per new slot (15-19 ms, twice per turn for ~9 turns) + reserve() on the engine thread; cudaMallocHost also stalled the tokenizer thread. Fix: pools pinned at start on a helper thread (mmap + cudaHostRegister, 4.92 GiB in 0.3-0.7 s), refill thread between requests, parallel tokenizer for texts >= 64 KiB (ids identical; first-turn tokenise 12.2 -> 4.0 ms). Cost: 4.92 GiB pinned RAM at start, start +0.06 s. Switches PICKLE_PIN_PREALLOC=0, PICKLE_PIN_REFILL=0, PICKLE_TOK_THREADS. Greedy 12/12 identical, ctest 7/7. | KEPT |
+| W3 numeric gate + identity (tooling), iter32-gate ff57dc9 | `tools/pickle-gate ref|check [--exact] [--env K=V]`: 8,010 teacher-forced rows (chat, code, SVG, prose, tool calls, ~94K depth; prefill and T=1 decode) + 16 greedy termination prompts against a frozen per-machine reference (tests/gate/ref, 3.24 MB each), 31 s per check. Floor: main vs main bit-identical 8010/8010 on both machines; chunk shift argmax 0.998, mean KL 6.9e-4. Thresholds (numeric levers): argmax >= 0.99, top-5 >= 0.98, mean KL <= 0.005, max KL <= 1.0, PPL ratio <= 1.005. Demonstrations: wrong checkpoint FAIL (argmax 0.918, KL 0.119); PICKLE_SMALL_PREFILL=1 FAIL (argmax 0.959, mean KL 3.45e-2 = 50x the chunk-shift floor, tool-call item argmax 0.884, 3/16 greedy texts identical). pickle-identity now hashes engine sources + a derived knob whitelist: unchanged by docs/PROGRESS commits, changes on src or a real knob. No src/ change. | KEPT |
+| W2 default switches (r1), iter32-defaults | aidator 5 runs per side: PICKLE_QSA_FIXED_SPLITS alone svg -3.9 % (codegen +1.7, prose +1.7); PICKLE_SMALL_PREFILL alone svg +8.0 %, codegen +3.3 %, prose -3.2 %; both: svg +8.7 %, codegen +3.5 %, prose -1.7 %, real -1.8 %. ab-real: SMALL_PREFILL +4.0 % [-1.6, +9.6], both +3.4 % [-2.7, +9.3] (inconclusive). The worker flipped both defaults (1e91a9d); its 3 confirming runs and the tolerance measurement never got the GPU. | NOT FLIPPED (reverted in the merge, 95d4ff0): the new gate fails SMALL_PREFILL at 50x the numeric floor, so it is not "chunk-boundary noise"; the greedy gains are changed text, not speed. sup-greedy-width switches merged default off; pickle-bench rsync fix + PICKLE_LOCK_HELD kept |
+| W4 lookup key (r0), iter32-lookup-key 3639e05 | Offline oracle on 3 sampled paths of the 96 real turns (reproduces the engine's lookup in 98.7-100 % of rounds): longest-suffix occurrence +0.8-1.3 % tokens/round; hindsight best of 8 occurrences +2.5-3.1 %; best realisable rule (switch to lookup when its first token equals DFlash's, longest key) +4.3-5.2 % raw but +1.1-2.2 % time-adjusted. Perfect lookup-vs-DFlash choice +9.5-10.8 % time-adjusted. Path noise across seeds: 3.87-4.02 / 3.90-4.07 tokens per round. | CLOSED, not built: the key is not the lever. 95 % of free-argument rejections have no verbatim copy; 39-40 % of copy rejections start mid-block |
+| W5 draft head adaptation on REAL turns (r0), iter32-dadapt-real 408a4a6 | 272 real turns, 17 sessions, split by session and time, 53K rounds. Head-only (iter31 setup): -0.1 % / -0.6 % tokens per round ESTIMATED; acceptance-weighted (TV) loss: +2.8 % [+2.4, +3.2] / +1.9 % [+1.4, +2.6] (~1.1-1.9 % of wall); iter31's synthetic-trained head on real turns: -10..-12 %. Real lookup share is 22-31 % of rounds, not 61 %. | CLOSED for real turns (< +5 %). Limit: free argument text, where the true token is among DFlash's 16 candidates only 61-63 % of the time; a selector head cannot reach it |
+
+COMBINED CANDIDATE iter32-merge 2310589 (main + W1 + W3 + W2 without the flip), n=1 per machine:
+- gate (desktop): PASS exact, 8010/8010 rows bit-identical to the pre-merge reference, 16/16 termination texts.
+- aidator: QA 20/20, code 5/5, svg 1297, codegen 1074, longcode 1076, chat 637, prose 608, prefill 26468, real 856.7
+  (W2's 5 off runs of main the same night: 1291 / 1071 / 1073 / 635 / 607 / 26457 / 857.0): unchanged, as an exact
+  host-side lever should be.
+- desktop: QA 20/20, code 5/5, svg 1257, codegen 1040, chat 620, prose 594, prefill 25575, real 802.4 (iter31 main run:
+  1260 / 1044 / 621 / 596 / 25661 / 802.8): unchanged. No best file changed (nothing exceeded a best; pickle-bench
+  rewrote the best files with LOWER values in the worktree, restored: that is a bug, see NEXT 5).
+Verdict: MERGED to main, released. HONEST SIZE: the first ~10 turns of each conversation (and every conversation
+switch) are faster: turn wall -18 % on short agent turns at 172K, decode +7 % on those turns; steady state is
+unchanged. Decode under sampling in steady state did not move this iteration either. Three draft-side levers are now
+closed on real turns with measurements (lookup probability, lookup key, selector-head adaptation): together they say
+the remaining gap is (a) the lookup-vs-DFlash CHOICE (+10 % ceiling, no realisable rule found yet) and (b) DFlash's
+candidate set on free argument text (true token missing 37-39 % of the time).
+Rungs: W1 r1, W2 r1, W3 tooling, W4/W5 r0. Identity (new tool): 33bb8a86c27a507f before the merge on the desktop.
+
+NEXT (ordered):
+1. Free argument text is the limiting class in both W4 and W5: measure what would raise DFlash's candidate recall
+   there (wider candidate set 16 -> 32 for those positions, or training the drafter body rather than the selector),
+   offline on W5's real dumps (~/scratch/i32-w5, desktop only) before building anything.
+2. Mid-block copies: 39-40 % of copy rejections have the copy starting inside the block; score a mid-block splice
+   (lookup keyed at the first rejected position of the previous round) with W4's tools/lookup_key_oracle.py.
+3. PICKLE_SMALL_PREFILL: find why it is 50x the chunk-shift floor (W3: tool-call item argmax 0.884); it must pass
+   `tools/pickle-gate check --env PICKLE_SMALL_PREFILL=1` before any default flip. PICKLE_QSA_FIXED_SPLITS: gate it too,
+   then decide with the user's answer on re-baselining greedy texts (it changes them).
+4. Wire pickle-gate into bench/pickle-bench and tools/pickle-release; add decode rows at T>1 with the screened head
+   (the served path), and a measured floor for the termination tolerance.
+5. Bugs: bench/pickle-bench lowers best-file values (must be per-metric max); jinja render is ~33 ms of a full
+   prepare at 172K (largest remaining first-turn cost); tests are not built in a fresh cmake unless
+   QWENGINE_BUILD_TESTS=ON.
+6. The supervising session's sup-sampling-exact (selection bias of the sampled width choice) and real_agent2 workload:
+   merge their verdicts when they land; judge draft levers on real_agent2 + the real-turn replay only.
+
+(06:27, supervising session: my worker on sup-lookup-key (started 06:07) overlapped with iter32 W4, which
+has closed the lookup-key question (+1.1-2.2 % time-adjusted). Redirected it to iter32's NEXT item 2, mid-block
+copies (splice a lookup continuation where a key first matches inside the block; offline score with
+tools/lookup_key_oracle.py first, build only at >= +3 % time-adjusted). The loop need not take item 2. Deadline 07:30.)

@@ -104,9 +104,19 @@ public:
     void* data() const noexcept;
     std::size_t size() const noexcept;
 
+    // Pinned through mmap + cudaHostRegister instead of cudaMallocHost: the pages are faulted
+    // in (zeroed) by the calling thread outside the CUDA driver, and only the registration
+    // (about a quarter of cudaMallocHost's time) runs in the driver. Several threads can build
+    // these at once (start-up pre-allocation).
+    struct Registered {};
+    PinnedHostBuffer(Registered, std::size_t size_bytes);
+
 private:
+    void release() noexcept;
+
     void* data_       = nullptr;
     std::size_t size_ = 0;
+    bool registered_  = false;
 };
 
 using WorkspaceArena = DeviceArena;
