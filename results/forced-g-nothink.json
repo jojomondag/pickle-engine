@@ -1,0 +1,153 @@
+{
+ "0": {
+  "outs": [
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\"}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\"}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\"}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\"}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\"}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\"}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\"}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\"}\"]], \"content\": \"\", \"reasoning_content\": null}"
+  ],
+  "decode_tok_s": 808.5133393836602,
+  "tokens": 232,
+  "decode_s": 0.27705170599999995,
+  "draft_n": 202,
+  "draft_acc": 199,
+  "rounds": 33,
+  "round_tokens": 232,
+  "tok_per_round": 7.03030303030303,
+  "think_turns": 0,
+  "forced": [],
+  "wall": 1.8050506114959717
+ },
+ "1": {
+  "outs": [
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":100}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":1000}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":10000}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":100000}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":1000000}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":10000000}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":100000000}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":1000000000}\"]], \"content\": \"\", \"reasoning_content\": null}"
+  ],
+  "decode_tok_s": 818.3324195512798,
+  "tokens": 372,
+  "decode_s": 0.444807014,
+  "draft_n": 386,
+  "draft_acc": 297,
+  "rounds": 71,
+  "round_tokens": 368,
+  "tok_per_round": 5.183098591549296,
+  "think_turns": 0,
+  "forced": [
+   [
+    7,
+    15,
+    1
+   ],
+   [
+    4,
+    14,
+    0
+   ],
+   [
+    5,
+    14,
+    1
+   ],
+   [
+    4,
+    14,
+    0
+   ],
+   [
+    4,
+    13,
+    1
+   ],
+   [
+    4,
+    12,
+    0
+   ],
+   [
+    4,
+    12,
+    0
+   ],
+   [
+    5,
+    12,
+    0
+   ]
+  ],
+  "wall": 1.9884238243103027
+ },
+ "2": {
+  "outs": [
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":100}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":1000}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":10000}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":100000}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":1000000}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":10000000}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":100000000}\"]], \"content\": \"\", \"reasoning_content\": null}",
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":1000000000}\"]], \"content\": \"\", \"reasoning_content\": null}"
+  ],
+  "decode_tok_s": 822.5191516861958,
+  "tokens": 372,
+  "decode_s": 0.442542887,
+  "draft_n": 390,
+  "draft_acc": 302,
+  "rounds": 70,
+  "round_tokens": 372,
+  "tok_per_round": 5.314285714285714,
+  "think_turns": 0,
+  "forced": [
+   [
+    7,
+    24,
+    0
+   ],
+   [
+    7,
+    20,
+    1
+   ],
+   [
+    7,
+    23,
+    0
+   ],
+   [
+    6,
+    21,
+    0
+   ],
+   [
+    7,
+    24,
+    0
+   ],
+   [
+    7,
+    21,
+    0
+   ],
+   [
+    7,
+    20,
+    0
+   ],
+   [
+    6,
+    19,
+    0
+   ]
+  ],
+  "wall": 1.9491751194000244
+ }
+}

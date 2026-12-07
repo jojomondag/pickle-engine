@@ -1,0 +1,56 @@
+{
+ "0": {
+  "outs": [
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\"}\"]], \"content\": \"\", \"reasoning_content\": null}"
+  ],
+  "decode_tok_s": 656.7405954864003,
+  "tokens": 29,
+  "decode_s": 0.042634794,
+  "draft_n": 29,
+  "draft_acc": 24,
+  "rounds": 5,
+  "round_tokens": 29,
+  "tok_per_round": 5.8,
+  "think_turns": 0,
+  "forced": [],
+  "wall": 1.1136605739593506
+ },
+ "0:PICKLE_SPEC_K=4": {
+  "outs": [
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":100}\"]], \"content\": \"\", \"reasoning_content\": null}"
+  ],
+  "decode_tok_s": 352.26713255392826,
+  "tokens": 43,
+  "decode_s": 0.11922770000000002,
+  "draft_n": 89,
+  "draft_acc": 20,
+  "rounds": 23,
+  "round_tokens": 43,
+  "tok_per_round": 1.8695652173913044,
+  "think_turns": 0,
+  "forced": [],
+  "wall": 1.2140696048736572
+ },
+ "1": {
+  "outs": [
+   "{\"calls\": [[\"read\", \"{\\\"path\\\":\\\"src/decode/verify.py\\\",\\\"limit\\\":100}\"]], \"content\": \"\", \"reasoning_content\": null}"
+  ],
+  "decode_tok_s": 555.1216281400141,
+  "tokens": 43,
+  "decode_s": 0.075659095,
+  "draft_n": 55,
+  "draft_acc": 29,
+  "rounds": 13,
+  "round_tokens": 42,
+  "tok_per_round": 3.230769230769231,
+  "think_turns": 0,
+  "forced": [
+   [
+    7,
+    15,
+    2
+   ]
+  ],
+  "wall": 1.1385352611541748
+ }
+}
