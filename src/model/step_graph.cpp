@@ -48,7 +48,8 @@ constexpr int32_t kDraftPositionOffset = 2;
 //   'DBK1' frontier anchor drafts[7] topk_ids[7][16] topk_vals[7][16] (f32) h[7][2048] (bf16):
 //          the DFlash block's final normalized hidden states (the input of the head and the
 //          candidate selector), written after every draft block (first_token and verify rounds).
-//   'VRF1' T pos0 count licensed[count] then per licensed row j: support, idx[20], prob[20]:
+//   'VRF2' T pos0 count k draft_kind accepted drafts[k] licensed[count] then per licensed row j:
+//          support, idx[20], prob[20] (draft_kind 1 = the drafts are the DFlash block's, 0 = lookup):
 //          the target's filtered (temperature/top-p) distribution of every row that emitted a
 //          token, i.e. the teacher-forced p at position pos0 + 1 + j (sampled verify rounds only).
 //   'FST1' position token: a request's first token (turn boundary; no p).
@@ -551,8 +552,10 @@ StepResult StepRunner::step(int32_t anchor, std::span<const int32_t> drafts, boo
         CUDA_CHECK(cudaMemcpy(sup.data(), w.dist_support, sup.size() * 4, cudaMemcpyDeviceToHost));
         CUDA_CHECK(cudaMemcpy(idx.data(), w.dist_idx, idx.size() * 4, cudaMemcpyDeviceToHost));
         CUDA_CHECK(cudaMemcpy(prob.data(), w.dist_prob, prob.size() * 4, cudaMemcpyDeviceToHost));
-        const int32_t hdr[4] = {0x31465256, T, p0, n};
-        std::fwrite(hdr, 4, 4, f);
+        const int32_t hdr[7] = {0x32465256, T, p0, n, k, in_host_->draft_kind,
+                                out_host_->accepted};
+        std::fwrite(hdr, 4, 7, f);
+        std::fwrite(in_host_->drafts, 4, std::size_t(k), f);
         std::fwrite(out_host_->licensed, 4, std::size_t(n), f);
         for (int32_t j = 0; j < n; ++j) {
             std::fwrite(&sup[std::size_t(j)], 4, 1, f);

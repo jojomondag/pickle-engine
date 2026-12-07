@@ -33,13 +33,18 @@ ap = argparse.ArgumentParser()
 ap.add_argument("serve"); ap.add_argument("out"); ap.add_argument("kind", choices=["agent", "real", "mix"])
 ap.add_argument("--sessions", type=int, default=8); ap.add_argument("--turns", type=int, default=12)
 ap.add_argument("--depth", type=int, default=40000); ap.add_argument("--seeds", type=int, default=6)
-ap.add_argument("--hseed0", type=int, default=101); ap.add_argument("--port", type=int, default=8097)
+ap.add_argument("--hseed0", type=int, default=101)
+ap.add_argument("--speck", default="7", help="PICKLE_SPEC_K ('' = engine's auto policy)")
+ap.add_argument("--nodump", action="store_true"); ap.add_argument("--port", type=int, default=8097)
 a = ap.parse_args()
 bench.PORT = a.port
 dump = os.path.abspath(a.out + ".bin")
 if os.path.exists(dump):
     os.remove(dump)
-env = bench.server_env({"PICKLE_DADAPT_DUMP": dump, "PICKLE_SPEC_K": "7"})
+extra = {} if a.nodump else {"PICKLE_DADAPT_DUMP": dump}
+if a.speck:
+    extra["PICKLE_SPEC_K"] = a.speck
+env = bench.server_env(extra)
 log = open(a.out + ".server.log", "w")
 p = subprocess.Popen(bench.server_cmd(a.serve, bench.PACKS["pickle"], a.port, agent=(a.kind == "agent")),
                      stdout=log, stderr=log, env=env, start_new_session=True)
@@ -48,7 +53,8 @@ try:
     if not bench.wait_loaded(p):
         sys.exit("server did not load")
     time.sleep(2)
-    open(dump, "ab").close(); os.truncate(dump, 0)   # drop the startup warmup's records
+    if not a.nodump:
+        open(dump, "ab").close(); os.truncate(dump, 0)   # drop the startup warmup's records
     if a.kind == "agent":
         for si in range(a.sessions):
             hs = a.hseed0 + si; nothink = bool(si % 2)
@@ -68,7 +74,8 @@ try:
                                  bench._agent_tool_result(rng, "bash", rng.choice([300, 450, 600]))})
                 rec, msg = bench.agent_turn(msgs, hs * 1000 + t + 1, nothink=nothink)
                 turns.append(dict(session=hs, turn=t + 1, nothink=nothink, tokens=rec["tokens"],
-                                  reasoning=rec["reasoning"], tool_call=rec["tool_call"]))
+                                  reasoning=rec["reasoning"], tool_call=rec["tool_call"],
+                                  draft_n=rec["draft_n"], draft_acc=rec["draft_acc"], predicted_ms=rec["predicted_ms"]))
             print(f"session {hs} nothink={nothink} done, tokens {[x['tokens'] for x in turns if x['session'] == hs]}", flush=True)
     else:
         for seed in range(1, a.seeds + 1):
@@ -89,4 +96,6 @@ finally:
     except subprocess.TimeoutExpired:
         p.kill()
 json.dump(turns, open(a.out + ".turns.json", "w"), indent=1)
-print("turns", len(turns), "bytes", os.path.getsize(dump))
+dn = sum(t.get("draft_n", 0) for t in turns); da = sum(t.get("draft_acc", 0) for t in turns)
+print("turns", len(turns), "bytes", os.path.getsize(dump) if os.path.exists(dump) else 0, "draft_n", dn, "draft_acc", da,
+      "accept", round(da / dn, 3) if dn else None)
