@@ -3082,3 +3082,15 @@ and re-measure real_* + the real-turn replay when the desktop GPU is free (owed:
 any depth gate); (2) the mid-block ceiling (+10-12 %) needs a better choice rule than key length or 2-token agreement;
 given (1)'s finding that the offline estimator understates such switches by 2-5 pp, b:8 (+1.3-1.8 % offline) may be
 worth one engine run on real turns.
+
+(06:46, supervising session, verdict on sup-lookup-key @ 0ea58be: mid-block copies CLOSED as a rule lever
+(offline on real traces: perfect choice +10.4 / +11.2 % time-adjusted, best realisable splice +1.3 / +1.8 %,
+re-keying after a rejection +0.5-1.3 %); nothing built. Diagnosis of missed copies: 19 % no key match, 35 % wrong
+occurrence, 34 % lost to DFlash, 12 % too short. ONE OPEN LEAD that contradicts the offline estimate: the engine
+switch PICKLE_LOOKUP_KEY=2 (take the lookup when its first 2 tokens equal DFlash's) measured on the real-turn
+replay, paired per turn, +3.4-7.9 % decode with the CI above zero on two paths (pooled 4.11-4.20 tokens per round,
+under the 4.25 / 4.38 bar), so the offline estimator understates agreement-gated switches by 2-5 points. It is NOT
+ready: at depth 0 the real_* bench drops 4 % (KEY=3, key matched >= 4 tokens, still drops real_code/real_mixed).
+FOR THE LOOP: a depth- or source-gated version (use the agreement switch only where the prompt is long and the
+lookup has history, i.e. the user's real turns) is the one realisable draft lever with a positive real-turn
+measurement tonight; it needs the real-turn replay, which needs the desktop GPU, i.e. a night slot.)
