@@ -2917,3 +2917,4 @@ NEXT (ordered):
 has closed the lookup-key question (+1.1-2.2 % time-adjusted). Redirected it to iter32's NEXT item 2, mid-block
 copies (splice a lookup continuation where a key first matches inside the block; offline score with
 tools/lookup_key_oracle.py first, build only at >= +3 % time-adjusted). The loop need not take item 2. Deadline 07:30.)
+(06:30 release: tools/pickle-release released 3dd5e65; :8090 is up on it with the pinned pools and PICKLE_KV_PERSIST=1.)
