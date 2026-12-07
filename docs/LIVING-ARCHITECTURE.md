@@ -49,11 +49,11 @@ Ralph loop, so we take the *concepts*, not RSInfer's Python microkernel literall
 
 | Paper concept | PickleEngine realization |
 |---|---|
-| Frozen reference + KL/argmax/PPL gate | `bench/pickle-bench` gains a reference output + a KL/argmax/PPL gate (a `PICKLE_GATE` step) |
-| Termination probe | bench asserts EOS fires before the cap on short prompts |
+| Frozen reference + KL/argmax/PPL gate | `tools/pickle-gate` (exists, §6): frozen per-machine top-32 reference, KL/argmax/top-5/PPL per item; not yet called by `bench/pickle-bench` |
+| Termination probe | `tools/pickle-gate`: 16 greedy requests through a real server, EOS state + length + text vs the reference |
 | Downstream gate | our QA 20/20 + code 5/5 *are* the downstream gate — formalize as a keep-rule |
 | Reward-hacking audit | a documented inspection step: vocab/output-head coverage, EOS kept |
-| State identity | a `pickle-identity` hash over (source tree, config, weights) recorded with every `results/*.json`; revert = restore identity |
+| State identity | `tools/pickle-identity` over (engine sources, model/draft config + behaviour knobs, build lock, topology, weights manifest, hardware) recorded with every `results/*.json`; revert = restore identity |
 | Action ladder | classify every lever: `PICKLE_*` env knob = r1 (live), kernel/graph change = r3, weight change = r4; recorded in the lever's commit |
 | Binding modes | env knob = live; CUDA-graph-captured kernel = by-value (recapture); KV/weight buffer = by-address |
 | Cold-start verification | aidator's clean GPU *is* the cold boot — promote only after an aidator bench |
@@ -80,38 +80,85 @@ Ralph loop, so we take the *concepts*, not RSInfer's Python microkernel literall
 - **Land incrementally**: each component is its own commit, same keep rules as always.
 ---
 
-## 6. Gates — the frozen reference and `PICKLE_GATE`
+## 6. Gates — the frozen reference and `tools/pickle-gate`
 
-Every candidate the loop promotes passes a gate against a **frozen reference** — a
-snapshot of the engine at the last promoted milestone, benched cold on aidator, stored as
-`results/gate/ref-<identity>.json`. The reference is never re-benched mid-session; it is
-re-frozen only when a candidate is promoted.
+**What exists (iteration 32, branch `iter32-gate`):** `tools/pickle-gate` + its engine side
+`qwengine-profile --gate` (an app mode; the engine library and the server are unchanged, the
+mode is off unless `--gate` is passed). Downstream (QA/code) and the vocab audit are still the
+bench's own numbers; there is no `PICKLE_GATE=1` step inside `bench/pickle-bench` yet.
 
-### 6.1 Thresholds
+```
+tools/pickle-gate ref                          # freeze the reference from this build + env
+tools/pickle-gate check [--exact] [--env K=V] [--chunk N] [--tag T]   # candidate vs reference
+tools/pickle-gate compare REF.bin CAND.bin     # offline, no GPU
+# on aidator: bench/on-aidator 'tools/pickle-gate check --env PICKLE_SMALL_PREFILL=1 --tag small'
+```
 
-| Gate | Metric | Threshold | Env knob |
+- **Text set** (`tests/gate/spec.txt`, `tests/gate/corpus/`; synthetic or public text only):
+  chat (3 turns), code (stdlib `textwrap.py`), SVG answer, prose, license prose, tool calls with
+  JSON results, and the last 512 positions of a ~100K-token sample (stdlib sources) = **7370
+  teacher-forced positions**. Changing the set invalidates the reference (rows are checked).
+- **Distribution:** per position the reference stores the top-32 ids+logits, the full-vocab
+  log-sum-exp and the real next token's logit (404 B/row); the candidate run gathers its own
+  logits at the reference's top-32 ids. Reported per item and overall: bit-identical rows, mean /
+  p99 / max KL(reference ‖ candidate) (exact over the reference top-32, the tail as one bucket:
+  a lower bound, tight for peaked rows), argmax agreement, top-5 overlap, PPL on the reference
+  text (candidate/reference ratio).
+- **Termination:** `tests/gate/term.json`, 16 greedy requests (thinking off, cap 256) through a
+  real `qwengine-serve` with the bench's flags (`--kv k8v8 --spec auto`, DFlash2,
+  `PICKLE_DET_WARMUP=1`): EOS state, token count and text hash per prompt.
+- **Frozen reference:** one per machine (the identity includes `Phw`), listed in
+  `tests/gate/REFERENCE.json` (host → file, sha256, identity, git, chunk); the files are
+  `results/gate/ref-<identity>.bin` (2.98 MB, in git) + `.term.json`. `check` refuses a reference
+  whose sha256 differs. Regenerate only when a candidate is promoted: `tools/pickle-gate ref` on
+  the promoted build, commit the new file + `REFERENCE.json`.
+- **Cost:** one `check` = one profile launch (dump 12 s, ~19 s wall) + one server launch (~10 s)
+  = **~30 s wall** on the 5090; the full 8-run demonstration below took 244 s.
+
+### 6.1 Measured noise floor and thresholds (desktop RTX 5090, 2026-12-07, ref `81a35bc9ba117081`)
+
+| Run vs reference | bit-identical rows | argmax | top-5 | mean KL | max KL | PPL ratio | termination (16) | verdict |
+|---|---|---|---|---|---|---|---|---|
+| main vs main (2nd process, 2nd server) | 7370/7370 | 1.0000 | 1.0000 | 0 | 0 | 1.00000 | 16/16 same text | PASS exact |
+| main vs main (3rd) | 7370/7370 | 1.0000 | 1.0000 | 0 | 0 | 1.00000 | 16/16 same text | PASS exact |
+| chunk shift `--chunk 2048` | 6858 (long100k 0/512) | 0.9982 | 0.9946 | 6.5e-4 | 0.35 | 1.00000 | 16/16 same text | PASS numeric |
+| chunk shift `--chunk 3000` | 6858 (long100k 0/512) | 0.9984 | 0.9941 | 6.6e-4 | 0.47 | 1.00018 | 16/16 same text | PASS numeric |
+| `PICKLE_MOE_BF16=1` | 6858 (long100k 0/512) | 0.9985 | 0.9948 | 6.1e-4 | 0.16 | 1.00009 | 16/16 same text | PASS numeric |
+| `PICKLE_SMALL_PREFILL=1` | 0 | 0.9574 | 0.9101 | 3.7e-2 | 9.75 | 0.98599 | EOS 16/16 same, text 3/16 same | **FAIL** |
+| wrong checkpoint (Stock instead of OpenUncensored) | 0 | 0.9156 | 0.8287 | 1.2e-1 | 11.26 | 1.00628 | EOS 16/16 same, text 4/16 same | **FAIL** |
+
+The engine is deterministic run-to-run (two processes, two servers: bit-identical). A
+chunk-boundary shift only moves the long item (the short items fit one chunk either way):
+long100k argmax 0.9746-0.9766, mean KL 9.4e-3-9.5e-3. Thresholds:
+
+| Gate | Exact lever (`--exact`) | Numeric lever (default) | Env knob |
 |---|---|---|---|
-| Distribution | PPL ratio candidate/reference | `<= 1.05` | `PICKLE_GATE_PPL_MAX` |
-| Distribution | mean KL(vanilla ‖ candidate) — direction matters | `<= 0.05` | `PICKLE_GATE_KL_MAX` |
-| Distribution | top-1 / argmax agreement | `>= 0.88` floor, `>= 0.90` preferred | `PICKLE_GATE_ARGMAX_MIN` |
-| Termination | short generations hit EOS before cap | 32/32 prompts | `PICKLE_GATE_EOS` |
-| Downstream | QA (20 questions) | `20/20` promote, `>= 19/20` keep | `PICKLE_GATE_QA_MIN` |
-| Downstream | code (5 tasks) | `5/5` promote, `>= 4/5` keep | `PICKLE_GATE_CODE_MIN` |
-| Audit | vocab/output-head coverage | exact, no dropped rows | `PICKLE_GATE_AUDIT` |
+| rows | all 7370 bit-identical | — | — |
+| argmax agreement, overall | (implied) | `>= 0.99` (floor 0.998) | `PICKLE_GATE_ARGMAX_MIN` |
+| top-5 overlap | (implied) | `>= 0.98` (floor 0.994) | `PICKLE_GATE_TOP5_MIN` |
+| mean KL(ref ‖ cand) | (implied) | `<= 0.005` (floor 6.6e-4) | `PICKLE_GATE_KL_MAX` |
+| max KL, any row | (implied) | `<= 1.0` (floor 0.47) | `PICKLE_GATE_KL_MAXROW` |
+| PPL ratio cand/ref | (implied) | `<= 1.005` (floor 1.0002) | `PICKLE_GATE_PPL_MAX` |
+| every item: argmax / mean KL | (implied) | `>= 0.95` / `<= 0.02` (floor worst 0.975 / 9.5e-3) | `PICKLE_GATE_ITEM_ARGMAX_MIN` / `_ITEM_KL_MAX` |
+| termination | 16/16 same text (so same EOS, same length) | EOS state same 16/16, every length within ±50 % | `PICKLE_GATE_EOS_MIN` / `_LEN_TOL` |
+
+The termination length tolerance has no measured floor yet (no passing numeric lever changed a
+greedy text); ±50 % only catches runaways / early stops. The old design numbers (argmax
+`>= 0.88`, KL `<= 0.05`, PPL `<= 1.05`) were guesses 10-80x looser than the floor and would have
+passed the wrong checkpoint; they are replaced. Downstream (QA 20/20 + code 5/5 promote, `>= 19/20`
+/ `>= 4/5` keep) and the vocab/output-head audit stay as before (bench numbers, not in the tool).
 
 Two distinct bars, do not conflate them:
-- **Promotion gate** (above): QA 20/20, code 5/5. A 19/20 candidate may be *kept* but never *promoted*.
+- **Promotion gate**: `tools/pickle-gate check` PASS (exact or numeric, per the lever's class) +
+  QA 20/20, code 5/5. A 19/20 candidate may be *kept* but never *promoted*.
 - **Keep-rule floor** (existing loop rule): QA >= 19/20, code >= 4/5, real-settings decode
   improves beyond noise, no greedy metric > 3 % below best, exact levers bit-identical.
 
-### 6.2 Integration into `bench/pickle-bench`
+### 6.2 Not yet integrated into `bench/pickle-bench`
 
-The identity is computed *inside the flock*, before any engine launch, and exported as
-`PICKLE_IDENTITY` so the engine and every artifact inherit it. `PICKLE_GATE=1` makes the
-bench run a second, cold engine launch that dumps per-position logits for the bench
-prompts; the gate then computes KL/argmax/PPL against the frozen reference and the
-termination probe. The gate report (pass/fail per gate + the numbers) is appended to the
-result json and read by the loop to keep/revert.
+Planned: pickle-bench calls `tools/pickle-gate check` after the bench (it takes ~30 s) and
+appends the `results/gate/gate-<tag>.json` verdict to the result json. Until then run it by hand
+(or on aidator with `bench/on-aidator`) for every numeric/exact lever before a keep decision.
 
 ## 7. State identity
 
@@ -119,12 +166,18 @@ result json and read by the loop to keep/revert.
 
 | Input | PickleEngine source |
 |---|---|
-| Fsrc | git tree hash (+ working-tree diff when dirty) |
-| Ccfg | model `config.json` + the canonical `PICKLE_*` knobs |
-| Dlock | build type (`CMAKE_BUILD_TYPE`) |
+| Fsrc | content hash of the files that build the binary: `src/ apps/ include/ cmake/ third_party/ CMakeLists.txt CMakePresets.json` (working tree, so dirty edits count). NOT docs/, PROGRESS.md, RALPH.md, results/, bench/, tests/, tools/ |
+| Ccfg | model `config.json` + draft (DFlash2) `config.json` + the behaviour-changing knobs that are set, with their values. The whitelist is derived from the sources (every `PICKLE_*`/`QW_*` name the engine reads) minus diagnostics (dump/trace/profile/stats/debug/verify knobs), so bookkeeping variables the engine never reads (`PICKLE_BENCH`, `PICKLE_HOST`, `PICKLE_REMOTE_DIR`, `PICKLE_IDENTITY`, `PICKLE_GATE_*`) never enter. A knob set explicitly to its default counts as set (conservative) |
+| Dlock | build type + CUDA arch + nvcc/c++ versions (`build/CMakeCache.txt`) |
 | Ttopo | GPU name + bus id (`nvidia-smi`) |
-| Aweights | safetensors index + per-file sizes (a manifest, not the bytes) |
+| Aweights | model + draft checkpoint manifests: their json + per-file sizes (not the bytes) |
 | Phw | driver, max SM clock, memory |
+
+Checked 2026-12-07: identical before/after a commit touching only docs/, PROGRESS.md, results/
+and bench/; different after a one-line `src/` change (dirty or committed); unchanged by
+`PICKLE_BENCH/HOST/REMOTE_DIR/IDENTITY` and by the diagnostic `PICKLE_TRACE_STEPS`; different
+with `PICKLE_SPEC_K=3`. Server CLI flags (`--ctx`, `--prefill-chunk`, `--kv`, `--spec`) are not
+in it (the bench and the live server fix them in their command lines).
 
 - **Recorded** with every result: `results/*.json` gains an `identity` field; pickle-bench
   calls `pickle-identity` and writes it.
@@ -207,7 +260,7 @@ lever, rung, identity, gate results and verdict become the next iteration's inpu
 
 PickleEngine is one engine on **two timescales**. The **slow loop** is the Ralph loop:
 overnight agents rewrite the engine — kernels, schedulers, `PICKLE_*` levers — against the
-greedy/quality/real benches; nothing merges unless it clears `PICKLE_GATE` (frozen-reference
+greedy/quality/real benches; nothing merges unless it clears `tools/pickle-gate` (frozen-reference
 KL/argmax/PPL, EOS-before-cap termination, downstream QA/code, exact levers bit-identical)
 and is promoted only after a cold-boot aidator bench; every result carries a
 `pickle-identity` hash, so revert is restore-identity, residue-free. The **fast loop** is
