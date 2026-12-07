@@ -708,6 +708,7 @@ void test_incremental_prepare_if_present() {
         if (opt == 1) in.options.reasoning_effort = ReasoningEffort::None;
         if (opt == 2) in.options.enable_thinking = true;
         if (c % 3 != 0) in.options.tool_jsons = tools;
+        if (c % 5 < 3) in.options.chat_template_kwargs_json = "{}"; // what the server sends
         if (c % 2 == 0) in.messages.push_back({ChatRole::System, text_of(6)});
         in.messages.push_back({ChatRole::User, text_of(5)});
         int call_id = 0;

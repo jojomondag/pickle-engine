@@ -496,7 +496,9 @@ namespace {
 
 bool prep_eligible(const PromptInput& input) {
     if (input.options.preserve_thinking == std::optional<bool>(false)) return false;
-    if (!input.options.chat_template_kwargs_json.empty()) return false;
+    // The server always sends its kwargs as JSON; "{}" carries nothing extra for the template.
+    const std::string& kw = input.options.chat_template_kwargs_json;
+    if (!kw.empty() && kw != "{}") return false;
     for (const auto& msg : input.messages) {
         for (const auto& part : msg.parts) {
             if (part.kind == MessagePart::Kind::ImageUrl) return false;
