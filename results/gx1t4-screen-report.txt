@@ -1,0 +1,17 @@
+positions 6588; misses 7 (0.106 %): screening 7, precision 0
+  miss: chose 411 true 1381 margin 0.828 in_set 0 rank_in_cta 4 rank_global 5 proxy_t 19.48 bound 19.48 true-bound 1.57 err 1.57
+  miss: chose 777 true 25 margin >=0.887 in_set 0 rank_in_cta 6 rank_global 8 proxy_t 21.53 bound 23.01 true-bound 0.67 err 2.16
+  miss: chose 23 true 16 margin 1.073 in_set 0 rank_in_cta 4 rank_global 4 proxy_t 27.31 bound 27.31 true-bound -4.09 err -4.09
+  miss: chose 279 true 551 margin 1.101 in_set 0 rank_in_cta 4 rank_global 5 proxy_t 20.42 bound 20.42 true-bound 0.75 err 0.75
+  miss: chose 39023 true 36 margin 1.239 in_set 0 rank_in_cta 7 rank_global 8 proxy_t 22.81 bound 30.16 true-bound -6.69 err 1.27
+  miss: chose 39023 true 36 margin 1.239 in_set 0 rank_in_cta 7 rank_global 8 proxy_t 22.81 bound 30.16 true-bound -6.69 err 1.27
+  miss: chose 383 true 11 margin 1.786 in_set 0 rank_in_cta 4 rank_global 4 proxy_t 22.69 bound 22.69 true-bound -0.84 err -0.84
+proxy error er (full - proxy, tokens within 4 of top): p50 -1.10 p99 2.69 p99.9 3.84 max 5.94
+gap top - bound: p1 -3.31 p5 2.79 p50 14.25; misses' true-bound max 1.57
+delta   2.0: fires at 272/6588 = 4.13 % of positions; misses caught >= 7/7
+delta   3.0: fires at 359/6588 = 5.45 % of positions; misses caught >= 7/7
+delta   4.0: fires at 474/6588 = 7.19 % of positions; misses caught >= 7/7
+delta   5.0: fires at 612/6588 = 9.29 % of positions; misses caught >= 7/7
+delta   6.0: fires at 799/6588 = 12.13 % of positions; misses caught >= 7/7
+delta   8.0: fires at 1218/6588 = 18.49 % of positions; misses caught >= 7/7
+delta  10.0: fires at 1792/6588 = 27.20 % of positions; misses caught >= 7/7

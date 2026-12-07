@@ -842,6 +842,16 @@ void launch(const QsaKvCache& cache, const __nv_bfloat16* q, const __nv_bfloat16
 
 int32_t qsa_attention_splits(int32_t tokens) {
     if (tokens > split_token_limit()) return 1;
+    // PICKLE_QSA_FIXED_SPLITS (sup-greedy-width; default ON since iter32-defaults, =0 disables): every decode/verify width (T <= 8) uses the
+    // T = 1 split count, so a query's keys are partitioned and merged in the same order whatever the
+    // verify width. With ceil(170 / T) splits, T = 6/7/8 regroup the 32-key chunks once a query has
+    // more than 29/25/22 chunks (928/800/704 keys); the merged output then differs in its last bits,
+    // which the BF16 activations and MoE routing amplify into different greedy text.
+    static const bool kFixedSplits = [] {
+        const char* v = std::getenv("PICKLE_QSA_FIXED_SPLITS");
+        return v == nullptr || v[0] == '\0' || std::atoi(v) != 0;
+    }();
+    if (kFixedSplits && tokens <= 8) return kMaxSplits;
     // ~2 CTAs per SM on 170 SMs for the two KV heads: tokens * splits ~ 170 (capped at 33).
     const int32_t want = (170 + tokens - 1) / tokens;
     return std::clamp(want, 1, kMaxSplits);

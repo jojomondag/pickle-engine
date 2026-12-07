@@ -25,6 +25,7 @@
 #include <cuda_fp8.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <stdexcept>
 
@@ -148,13 +149,14 @@ __launch_bounds__(256) __global__
   q2_scales[(std::int64_t(ti) * kGroups + g) * 8 + gID] = *reinterpret_cast<const std::uint32_t*>(&hs);
 }
 
-template <int T, int TopPerCta = 2>
+template <int T, int TopPerCta = 2, bool Dump = false>
 __launch_bounds__(256, 3) __global__
     void screen_q2_stage1_mma_kernel(const __nv_bfloat16* __restrict__ mix,
                                      const uint2* __restrict__ q2_codes,
                                      const std::uint32_t* __restrict__ q2_scales,
                                      std::int32_t vocab,
-                                     StepScratch* __restrict__ scratch) {
+                                     StepScratch* __restrict__ scratch,
+                                     float* __restrict__ dump = nullptr) {
   // xq[g][n][word]: n in 0..7 (token), word in 0..15 (4-byte int8x4 chunks of 64 dims)
   // Layout [32][16][8] -> bank-conflict-free access by (gID=0..7, t=0..3)
   __shared__ std::uint32_t xq[kGroups][16][8];
@@ -274,6 +276,16 @@ __launch_bounds__(256, 3) __global__
 
     const int row0 = ti * 16 + gID;
     const int row1 = row0 + 8;
+    if constexpr (Dump) {
+      if (tok0 < T) {
+        if (row0 < vocab) dump[std::int64_t(tok0) * vocab + row0] = acc0;
+        if (row1 < vocab) dump[std::int64_t(tok0) * vocab + row1] = acc2;
+      }
+      if (tok1 < T) {
+        if (row0 < vocab) dump[std::int64_t(tok1) * vocab + row0] = acc1;
+        if (row1 < vocab) dump[std::int64_t(tok1) * vocab + row1] = acc3;
+      }
+    }
     if (tok0 < T) {
       if (row0 < vocab) {
         if (acc0 > b1_s0) { b2_s0 = b1_s0; b2_id0 = b1_id0; b1_s0 = acc0; b1_id0 = row0; }
@@ -328,6 +340,17 @@ __launch_bounds__(256, 3) __global__
       }
       scratch->screen_ids[tc][int(blockIdx.x) * 2 + 0] = c1_id;
       scratch->screen_ids[tc][int(blockIdx.x) * 2 + 1] = c2_id;
+      // Every dropped token's proxy score is <= some reduction entry that was not kept (a lane drops
+      // only tokens below its own second best), so the best unkept entry bounds this CTA's dropped set.
+      float bmax = -INFINITY;
+      for (int i = 0; i < 64; ++i) {
+        if (red_id1[tc][i] != c1_id && red_id1[tc][i] != c2_id) bmax = fmaxf(bmax, red_s1[tc][i]);
+        if (red_id2[tc][i] != c1_id && red_id2[tc][i] != c2_id) bmax = fmaxf(bmax, red_s2[tc][i]);
+      }
+      const std::uint32_t bk = kernels::ordered_score_bits(bmax);
+      if constexpr (!Dump) scratch->cta_bound[tc][blockIdx.x] = bmax;
+      if constexpr (!Dump) atomicMax(&scratch->screen_bound[tc], bk);
+      atomicMax(&scratch->screen_bound_probe[tc], bk);
     } else {
       float cs[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
       std::int32_t ci[4] = {-1, -1, -1, -1};
@@ -358,6 +381,16 @@ __launch_bounds__(256, 3) __global__
       }
       const int base = int(blockIdx.x) * 4;
       for (int k = 0; k < 4; ++k) scratch->screen_ids[tc][base + k] = ci[k];
+      float bmax = -INFINITY;
+      for (int i = 0; i < 64; ++i) {
+        const std::int32_t i1 = red_id1[tc][i], i2 = red_id2[tc][i];
+        if (i1 != ci[0] && i1 != ci[1] && i1 != ci[2] && i1 != ci[3]) bmax = fmaxf(bmax, red_s1[tc][i]);
+        if (i2 != ci[0] && i2 != ci[1] && i2 != ci[2] && i2 != ci[3]) bmax = fmaxf(bmax, red_s2[tc][i]);
+      }
+      const std::uint32_t bk = kernels::ordered_score_bits(bmax);
+      if constexpr (!Dump) scratch->cta_bound[tc][blockIdx.x] = bmax;
+      if constexpr (!Dump) atomicMax(&scratch->screen_bound[tc], bk);
+      atomicMax(&scratch->screen_bound_probe[tc], bk);
     }
   }
 }
@@ -368,7 +401,68 @@ __device__ __forceinline__ float warp_sum_32(float v) {
   return v;
 }
 
+// Exact FP8 row dot (warp-wide; result valid in lane 0): the arithmetic of the greedy stage 2, shared
+// by the exact fallback so a token scores bit-identically in both.
+__device__ __forceinline__ float fp8_row_dot(const std::uint8_t* __restrict__ wrow,
+                                             const __nv_bfloat16* __restrict__ xrow, float scale,
+                                             int lane);
+
+// Greedy bookkeeping once out->target[0..T) holds every row's argmax (T = 1: decode, else verify).
 template <int T>
+__device__ __forceinline__ void finalize_greedy(const StepInDev* in, StepOutDev* out, StepScratch* scratch,
+                                                kernels::GdnStepControl* gdn_control,
+                                                const kernels::SamplingConfig* config,
+                                                std::int32_t do_mtp_transition) {
+  if constexpr (T == 1) {
+    const int32_t picked = __ldcg(&out->target[0]);
+    out->licensed[0]    = picked;
+    out->licensed_count = 1;
+    out->accepted       = 0;
+    out->anchor         = picked;
+    out->length         = in->length + 1;
+    if (config->token_counts != nullptr) atomicAdd(&config->token_counts[picked], 1);
+    if (do_mtp_transition) {
+      const int32_t p0 = in->positions[0];
+      scratch->alignment_ids[0] = picked;
+      scratch->bridge_pos = p0;
+#pragma unroll
+      for (int j = 0; j < 4; ++j) scratch->ar_positions[j] = p0 + 1 + j;
+    }
+  } else {
+    const int32_t k = T - 1;
+    int32_t extent = in->k;
+    if (extent < 0) extent = 0;
+    if (extent > k) extent = k;
+    int32_t a = 0;
+    while (a < extent && __ldcg(&out->target[a]) == in->drafts[a]) ++a;
+    const int32_t terminal = __ldcg(&out->target[a]);
+    for (int32_t i = 0; i <= k; ++i) out->licensed[i] = 0;
+    for (int32_t i = 0; i < a; ++i) out->licensed[i] = in->drafts[i];
+    out->licensed[a] = terminal;
+    const int32_t produced = a + 1;
+    out->licensed_count = produced;
+    out->accepted       = a;
+    out->anchor         = terminal;
+    out->length         = in->length + produced;
+    if (config->token_counts != nullptr) {
+      for (int32_t i = 0; i < produced; ++i) atomicAdd(&config->token_counts[out->licensed[i]], 1);
+    }
+    gdn_control->commit = produced;
+    if (do_mtp_transition) {
+      const int32_t p0 = in->positions[0];
+      for (int32_t j = 0; j < T; ++j) scratch->alignment_ids[j] = j < a ? in->tokens[j + 1] : terminal;
+      scratch->bridge_pos = p0 + a;
+#pragma unroll
+      for (int j = 0; j < 4; ++j) scratch->ar_positions[j] = p0 + a + 1 + j;
+    }
+  }
+}
+
+// NCands: screen candidates per row (kScreenCands = top-2 per stage-1 CTA, kScreenSampledCands =
+// top-4). Inject: also score the verify drafts as candidates of every row. Injection makes a row's
+// argmax depend on the drafts offered (a draft the screen missed can win only when it is offered), so
+// greedy text depends on the verify width; PICKLE_GREEDY_NO_INJECT=1 turns it off (sup-greedy-width).
+template <int T, int NCands = kScreenCands, bool Inject = true, bool Fallback = false>
 __launch_bounds__(256) __global__
     void screen_fp8_stage2_greedy_kernel(const __nv_bfloat16* __restrict__ mix,
                                          const std::uint8_t* __restrict__ lm_codes,
@@ -378,7 +472,7 @@ __launch_bounds__(256) __global__
                                          StepScratch* __restrict__ scratch,
                                          kernels::GdnStepControl* __restrict__ gdn_control,
                                          const kernels::SamplingConfig* __restrict__ config,
-                                         std::int32_t do_mtp_transition) {
+                                         std::int32_t do_mtp_transition, float fb_delta = 0.0f) {
   __shared__ unsigned long long warp_keys[8];
   kernels::pdl_wait();
   kernels::pdl_trigger();
@@ -391,10 +485,10 @@ __launch_bounds__(256) __global__
   const int r    = int(blockIdx.x) * 8 + warp;
 
   std::int32_t tok = -1;
-  if (r < kScreenCands) {
+  if (r < NCands) {
     tok = scratch->screen_ids[col][r];
-  } else if constexpr (T > 1) {
-    const int d = r - kScreenCands;
+  } else if constexpr (T > 1 && Inject) {
+    const int d = r - NCands;
     if (d < T - 1) tok = in->drafts[d];
   }
 
@@ -447,6 +541,17 @@ __launch_bounds__(256) __global__
     const unsigned long long win = atomicExch(&scratch->argmax_key[col], 0ull);
     scratch->argmax_done[col] = 0;
     const int32_t picked = kernels::id_from_order_key(win);
+    if constexpr (Fallback) {
+      // Exact fallback: the winner must beat every dropped token's proxy bound by fb_delta (the proxy's
+      // error margin); otherwise the row is rescored over the whole vocabulary (greedy_fallback_kernel).
+      const float win_s       = kernels::score_from_order_key(win);
+      const std::uint32_t bk  = __ldcg(&scratch->screen_bound[col]);
+      const float bound       = bk ? kernels::score_from_order_key(std::uint64_t(bk) << 32) : -INFINITY;
+      out->target[col]        = picked;
+      scratch->win_key[col]   = win;
+      scratch->fire[col]      = (win_s >= bound + fb_delta) ? 0 : 1;
+      return;
+    }
     if constexpr (T == 1) {
       out->licensed[0]    = picked;
       out->licensed_count = 1;
@@ -500,6 +605,163 @@ __launch_bounds__(256) __global__
   }
 }
 
+__device__ __forceinline__ float fp8_row_dot(const std::uint8_t* __restrict__ wrow,
+                                             const __nv_bfloat16* __restrict__ xrow, float scale,
+                                             int lane) {
+  float acc = 0.0f;
+#pragma unroll
+  for (int c = 0; c < 4; ++c) {
+    const int offset = (c * 32 + lane) * 16;
+    const uint4 wq   = __ldg(reinterpret_cast<const uint4*>(wrow + offset));
+    const uint4 xv0  = *reinterpret_cast<const uint4*>(xrow + offset);
+    const uint4 xv1  = *reinterpret_cast<const uint4*>(xrow + offset + 8);
+    const auto* xb0  = reinterpret_cast<const __nv_bfloat16*>(&xv0);
+    const auto* xb1  = reinterpret_cast<const __nv_bfloat16*>(&xv1);
+    const std::uint32_t words[4] = {wq.x, wq.y, wq.z, wq.w};
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+      __nv_fp8x2_e4m3 lo, hi;
+      lo.__x = static_cast<__nv_fp8x2_storage_t>(words[i] & 0xffffu);
+      hi.__x = static_cast<__nv_fp8x2_storage_t>(words[i] >> 16);
+      const float2 a = static_cast<float2>(lo);
+      const float2 b = static_cast<float2>(hi);
+      const __nv_bfloat16* xb = (i < 2) ? (xb0 + i * 4) : (xb1 + (i - 2) * 4);
+      acc = fmaf(a.x, __bfloat162float(xb[0]), acc);
+      acc = fmaf(a.y, __bfloat162float(xb[1]), acc);
+      acc = fmaf(b.x, __bfloat162float(xb[2]), acc);
+      acc = fmaf(b.y, __bfloat162float(xb[3]), acc);
+    }
+  }
+  return warp_sum_32(acc) * scale;
+}
+
+constexpr int kFallbackCtas = 256;
+constexpr int kFallbackMaxItems = kStepMaxTokens * kScreenCtas;
+
+__device__ __forceinline__ int screen_tile_start(int cta, int total_tiles) {
+  return static_cast<int>((std::int64_t(cta) * total_tiles) / kScreenCtas);
+}
+
+// Exact fallback: for every row that can still decide the step (a row after the first certain draft
+// mismatch cannot), rescore exactly every token of each stage-1 CTA whose dropped-token bound comes
+// within fb_delta of the row's winner, and take the max with the winner. Only those CTA ranges (~1461
+// tokens each) are read, not the whole vocabulary. PICKLE_GREEDY_FULL sets fb_delta = inf: every range
+// of every row (the full-vocabulary reference). A step with nothing to rescore costs one small launch.
+template <int T>
+__launch_bounds__(256) __global__
+    void greedy_fallback_kernel(const __nv_bfloat16* __restrict__ mix,
+                                const std::uint8_t* __restrict__ lm_codes,
+                                const __nv_bfloat16* __restrict__ lm_scales, std::int32_t vocab,
+                                const StepInDev* __restrict__ in, StepOutDev* __restrict__ out,
+                                StepScratch* __restrict__ scratch,
+                                kernels::GdnStepControl* __restrict__ gdn_control,
+                                const kernels::SamplingConfig* __restrict__ config,
+                                std::int32_t do_mtp_transition, float fb_delta) {
+  __shared__ unsigned long long warp_best[8][T];
+  __shared__ std::int16_t items[kFallbackMaxItems];  // (col << 8 | cta) would overflow: col*170+cta
+  __shared__ int n_items;
+  __shared__ int warp_cnt[8];
+  kernels::pdl_wait();
+  kernels::pdl_trigger();
+  mix = kernels::pdl_coherent(mix);
+  in  = kernels::pdl_coherent(in);
+  if (threadIdx.x == 0) n_items = 0;
+  __syncthreads();
+  // which rows can still matter: stop after the first row that is certain (no range to rescore) and
+  // mismatches its draft, or at the terminal row
+  int extent = 0;
+  if constexpr (T > 1) {
+    extent = in->k;
+    if (extent < 0) extent = 0;
+    if (extent > T - 1) extent = T - 1;
+  }
+  int last_col = 0;
+  for (int c = 0; c < T; ++c) {
+    last_col = c;
+    const float w = kernels::score_from_order_key(__ldcg(&scratch->win_key[c]));
+    // deterministic order (every CTA must build the same list): warp-ballot prefix over b
+    static_assert(kScreenCtas <= 256, "one thread per stage-1 CTA");
+    const int b = int(threadIdx.x);
+    const bool flag = b < kScreenCtas && !(__ldcg(&scratch->cta_bound[c][b]) + fb_delta < w);
+    const unsigned m = __ballot_sync(0xffffffffu, flag);
+    const int wid = b >> 5, ln = b & 31;
+    if (ln == 0) warp_cnt[wid] = __popc(m);
+    __syncthreads();
+    int off = n_items;
+    for (int i = 0; i < wid; ++i) off += warp_cnt[i];
+    if (flag) items[off + __popc(m & ((1u << ln) - 1u))] = std::int16_t(c * kScreenCtas + b);
+    int tot = 0;
+    for (int i = 0; i < 8; ++i) tot += warp_cnt[i];
+    const bool any = tot > 0;
+    __syncthreads();
+    if (threadIdx.x == 0) n_items += tot;
+    __syncthreads();
+    if (c >= extent) break;
+    if (!any && __ldcg(&out->target[c]) != in->drafts[c]) break;
+  }
+  __syncthreads();
+  const int L = n_items;
+  if (L == 0) {
+    if (blockIdx.x == 0 && threadIdx.x == 0) {
+      out->fb_rows = 0;
+      for (int c = 0; c < kStepMaxTokens; ++c) { scratch->screen_bound[c] = 0u; scratch->fire[c] = 0; }
+      finalize_greedy<T>(in, out, scratch, gdn_control, config, do_mtp_transition);
+    }
+    return;
+  }
+  const int warp = int(threadIdx.x) >> 5;
+  const int lane = int(threadIdx.x) & 31;
+  unsigned long long best[T];
+#pragma unroll
+  for (int c = 0; c < T; ++c) best[c] = 0ull;
+  const int total_tiles = (vocab + 15) / 16;
+  constexpr int kRange = ((15520 + kScreenCtas - 1) / kScreenCtas + 1) * 16;  // >= tokens of any CTA range
+  const int gw = int(blockIdx.x) * 8 + warp;
+  for (int idx = gw; idx < L * kRange; idx += int(gridDim.x) * 8) {
+    const int item = items[idx / kRange];
+    const int c = item / kScreenCtas, b = item % kScreenCtas;
+    const int lo = screen_tile_start(b, total_tiles) * 16;
+    const int hi = min(vocab, screen_tile_start(b + 1, total_tiles) * 16);
+    const int tok = lo + idx % kRange;
+    if (tok >= hi) continue;
+    const float logit = fp8_row_dot(lm_codes + std::int64_t(tok) * kHidden, mix + std::int64_t(c) * kHidden,
+                                    __bfloat162float(lm_scales[tok]), lane);
+    if (lane == 0) {
+      const unsigned long long key = kernels::score_id_order_key(logit, tok);
+#pragma unroll
+      for (int cc = 0; cc < T; ++cc) if (cc == c && key > best[cc]) best[cc] = key;
+    }
+  }
+  if (lane == 0) {
+#pragma unroll
+    for (int c = 0; c < T; ++c) warp_best[warp][c] = best[c];
+  }
+  __syncthreads();
+  if (threadIdx.x != 0) return;
+  for (int c = 0; c <= last_col; ++c) {
+    unsigned long long b = warp_best[0][c];
+    for (int w = 1; w < 8; ++w) b = warp_best[w][c] > b ? warp_best[w][c] : b;
+    if (b) atomicMax(&scratch->argmax_key[c], b);
+  }
+  __threadfence();
+  if (atomicAdd(&scratch->fb_done, 1) + 1 == int32_t(gridDim.x)) {
+    __threadfence();
+    scratch->fb_done = 0;
+    int rows = 0;
+    for (int c = 0; c <= last_col; ++c) {
+      const unsigned long long r = atomicExch(&scratch->argmax_key[c], 0ull);
+      const unsigned long long w = __ldcg(&scratch->win_key[c]);
+      if (r) ++rows;
+      out->target[c] = kernels::id_from_order_key(r > w ? r : w);
+    }
+    (void)rows;
+    out->fb_rows = L;      // CTA ranges (~1461 tokens each) rescored this step
+    for (int c = 0; c < kStepMaxTokens; ++c) scratch->screen_bound[c] = 0u;
+    __threadfence();
+    finalize_greedy<T>(in, out, scratch, gdn_control, config, do_mtp_transition);
+  }
+}
+
 template <int T>
 void launch_screened(const __nv_bfloat16* mix, const std::uint8_t* q2_codes,
                      const std::uint16_t* q2_scales, const std::uint8_t* lm_codes,
@@ -507,13 +769,76 @@ void launch_screened(const __nv_bfloat16* mix, const std::uint8_t* q2_codes,
                      StepOutDev* out, StepScratch* scratch, kernels::GdnStepControl* gdn_control,
                      const kernels::SamplingConfig* config, bool do_mtp_transition,
                      cudaStream_t s) {
-  CUDA_CHECK(kernels::pdl_launch(
-      screen_q2_stage1_mma_kernel<T>, dim3(kScreenCtas), dim3(256), 0, s, mix,
-      reinterpret_cast<const uint2*>(q2_codes),
-      reinterpret_cast<const std::uint32_t*>(q2_scales), vocab, scratch));
-  CUDA_CHECK(kernels::pdl_launch(screen_fp8_stage2_greedy_kernel<T>, dim3(kStage2Cta, T), dim3(256),
-                                 0, s, mix, lm_codes, lm_scales, in, out, scratch, gdn_control,
-                                 config, do_mtp_transition ? 1 : 0));
+  // PICKLE_GREEDY_NO_INJECT=1: the drafts are not extra candidates (width-invariant argmax).
+  // PICKLE_SCREEN_TOP4=1: keep the top-4 proxy scores per stage-1 CTA instead of the top-2.
+  static const bool kNoInject = [] {
+    const char* v = std::getenv("PICKLE_GREEDY_NO_INJECT");
+    return v != nullptr && std::atoi(v) != 0;
+  }();
+  static const bool kTop4 = [] {
+    const char* v = std::getenv("PICKLE_SCREEN_TOP4");
+    return v != nullptr && std::atoi(v) != 0;
+  }();
+  const auto* q2c = reinterpret_cast<const uint2*>(q2_codes);
+  const auto* q2s = reinterpret_cast<const std::uint32_t*>(q2_scales);
+  const int32_t mtp = do_mtp_transition ? 1 : 0;
+  if (kTop4) {
+    CUDA_CHECK(kernels::pdl_launch(screen_q2_stage1_mma_kernel<T, 4>, dim3(kScreenCtas), dim3(256), 0,
+                                   s, mix, q2c, q2s, vocab, scratch, static_cast<float*>(nullptr)));
+  } else {
+    CUDA_CHECK(kernels::pdl_launch(screen_q2_stage1_mma_kernel<T>, dim3(kScreenCtas), dim3(256), 0, s,
+                                   mix, q2c, q2s, vocab, scratch, static_cast<float*>(nullptr)));
+  }
+  constexpr int kCta2 = (kScreenCands + kStepMaxTokens + 7) / 8;
+  constexpr int kCta4 = (kScreenSampledCands + kStepMaxTokens + 7) / 8;
+  // PICKLE_GREEDY_EXACT=1: exact argmax (full-vocabulary rescore of a row whose winner does not clear
+  // the dropped tokens' proxy bound by PICKLE_GREEDY_EXACT_DELTA logits). PICKLE_GREEDY_FULL=1: rescore
+  // every row (the full-head reference).
+  static const bool kFull = [] {
+    const char* v = std::getenv("PICKLE_GREEDY_FULL");
+    return v != nullptr && std::atoi(v) != 0;
+  }();
+  static const bool kExact = [] {
+    const char* v = std::getenv("PICKLE_GREEDY_EXACT");
+    return kFull || (v != nullptr && std::atoi(v) != 0);
+  }();
+  static const float kDelta = [] {
+    if (kFull) return INFINITY;
+    const char* v = std::getenv("PICKLE_GREEDY_EXACT_DELTA");
+    return (v != nullptr && *v) ? float(std::atof(v)) : 10.0f;
+  }();
+  if (kExact) {
+    if (kTop4) {
+      CUDA_CHECK(kernels::pdl_launch(screen_fp8_stage2_greedy_kernel<T, kScreenSampledCands, true, true>,
+                                     dim3(kCta4, T), dim3(256), 0, s, mix, lm_codes, lm_scales, in, out,
+                                     scratch, gdn_control, config, mtp, kDelta));
+    } else {
+      CUDA_CHECK(kernels::pdl_launch(screen_fp8_stage2_greedy_kernel<T, kScreenCands, true, true>,
+                                     dim3(kCta2, T), dim3(256), 0, s, mix, lm_codes, lm_scales, in, out,
+                                     scratch, gdn_control, config, mtp, kDelta));
+    }
+    CUDA_CHECK(kernels::pdl_launch(greedy_fallback_kernel<T>, dim3(kFallbackCtas), dim3(256), 0, s, mix,
+                                   lm_codes, lm_scales, vocab, in, out, scratch, gdn_control, config, mtp,
+                                   kDelta));
+    return;
+  }
+  if (kTop4 && kNoInject) {
+    CUDA_CHECK(kernels::pdl_launch(screen_fp8_stage2_greedy_kernel<T, kScreenSampledCands, false>,
+                                   dim3(kCta4, T), dim3(256), 0, s, mix, lm_codes, lm_scales, in, out,
+                                   scratch, gdn_control, config, mtp, 0.0f));
+  } else if (kTop4) {
+    CUDA_CHECK(kernels::pdl_launch(screen_fp8_stage2_greedy_kernel<T, kScreenSampledCands, true>,
+                                   dim3(kCta4, T), dim3(256), 0, s, mix, lm_codes, lm_scales, in, out,
+                                   scratch, gdn_control, config, mtp, 0.0f));
+  } else if (kNoInject) {
+    CUDA_CHECK(kernels::pdl_launch(screen_fp8_stage2_greedy_kernel<T, kScreenCands, false>,
+                                   dim3(kCta2, T), dim3(256), 0, s, mix, lm_codes, lm_scales, in, out,
+                                   scratch, gdn_control, config, mtp, 0.0f));
+  } else {
+    CUDA_CHECK(kernels::pdl_launch(screen_fp8_stage2_greedy_kernel<T>, dim3(kStage2Cta, T), dim3(256),
+                                   0, s, mix, lm_codes, lm_scales, in, out, scratch, gdn_control,
+                                   config, mtp, 0.0f));
+  }
 }
 
 template <int T>
@@ -634,13 +959,100 @@ void launch_screened_sampled(const __nv_bfloat16* mix, const std::uint8_t* q2_co
   CUDA_CHECK(kernels::pdl_launch(
       screen_q2_stage1_mma_kernel<T, 4>, dim3(kScreenCtas), dim3(256), 0, s, mix,
       reinterpret_cast<const uint2*>(q2_codes),
-      reinterpret_cast<const std::uint32_t*>(q2_scales), vocab, scratch));
+      reinterpret_cast<const std::uint32_t*>(q2_scales), vocab, scratch, static_cast<float*>(nullptr)));
   CUDA_CHECK(kernels::pdl_launch(
       screen_fp8_stage2_sampled_kernel<T>, dim3(kScreenSampledTiles, T), dim3(256), 0, s, mix,
       lm_codes, lm_scales, in, scratch, config, ws));
 }
 
+template <int T>
+void launch_proxy_dump(const __nv_bfloat16* mix, const uint2* q2c, const std::uint32_t* q2s,
+                       std::int32_t vocab, StepScratch* scratch, bool top4, float* proxy, cudaStream_t s) {
+  if (top4) {
+    screen_q2_stage1_mma_kernel<T, 4, true><<<kScreenCtas, 256, 0, s>>>(mix, q2c, q2s, vocab, scratch, proxy);
+  } else {
+    screen_q2_stage1_mma_kernel<T, 2, true><<<kScreenCtas, 256, 0, s>>>(mix, q2c, q2s, vocab, scratch, proxy);
+  }
+  CUDA_CHECK(cudaGetLastError());
+}
+
+// One CTA per row: where does the full head's top token t sit in the screen?
+__global__ void screen_probe_kernel(const float* __restrict__ logits, const float* __restrict__ proxy,
+                                    std::int32_t vocab, std::int32_t ncands, StepOutDev* __restrict__ out,
+                                    StepScratch* __restrict__ scratch) {
+  __shared__ int s_cnt_cta[256], s_cnt_glob[256], s_in[256];
+  __shared__ float s_err[256];
+  const int row = int(blockIdx.x);
+  const float* lrow = logits + std::int64_t(row) * vocab;
+  const float* prow = proxy + std::int64_t(row) * vocab;
+  const int t = out->probe_id[row][0];
+  const float top = lrow[t];
+  const float pt = prow[t];
+  const int total_tiles = (vocab + 15) / 16;
+  const int ti = t / 16;
+  int cta = int((std::int64_t(ti) * kScreenCtas) / total_tiles);
+  // the stage-1 split: tile_start(c) = c * tiles / kScreenCtas; find c with start <= ti < next start
+  while (cta > 0 && int((std::int64_t(cta) * total_tiles) / kScreenCtas) > ti) --cta;
+  while (cta + 1 < kScreenCtas && int((std::int64_t(cta + 1) * total_tiles) / kScreenCtas) <= ti) ++cta;
+  const int lo = int((std::int64_t(cta) * total_tiles) / kScreenCtas) * 16;
+  const int hi = min(vocab, int((std::int64_t(cta + 1) * total_tiles) / kScreenCtas) * 16);
+  int cc = 0, cg = 0, in = 0;
+  float err = -INFINITY;
+  for (int i = threadIdx.x; i < vocab; i += blockDim.x) {
+    const float pv = prow[i];
+    if (pv > pt) { ++cg; if (i >= lo && i < hi) ++cc; }
+    if (lrow[i] >= top - 4.0f) err = fmaxf(err, lrow[i] - pv);
+  }
+  for (int i = threadIdx.x; i < ncands; i += blockDim.x) in |= scratch->screen_ids[row][i] == t;
+  s_cnt_cta[threadIdx.x] = cc; s_cnt_glob[threadIdx.x] = cg; s_in[threadIdx.x] = in; s_err[threadIdx.x] = err;
+  __syncthreads();
+  for (int st = 128; st; st >>= 1) {
+    if (int(threadIdx.x) < st) {
+      s_cnt_cta[threadIdx.x] += s_cnt_cta[threadIdx.x + st];
+      s_cnt_glob[threadIdx.x] += s_cnt_glob[threadIdx.x + st];
+      s_in[threadIdx.x] |= s_in[threadIdx.x + st];
+      s_err[threadIdx.x] = fmaxf(s_err[threadIdx.x], s_err[threadIdx.x + st]);
+    }
+    __syncthreads();
+  }
+  if (threadIdx.x == 0) {
+    const std::uint32_t bk = scratch->screen_bound_probe[row];
+    scratch->screen_bound_probe[row] = 0u;
+    out->probe_inset[row] = s_in[0];
+    out->probe_rank_cta[row] = s_cnt_cta[0];
+    out->probe_rank_glob[row] = s_cnt_glob[0];
+    out->probe_proxy_t[row] = pt;
+    out->probe_bound[row] = bk ? kernels::score_from_order_key(std::uint64_t(bk) << 32) : -INFINITY;
+    out->probe_err[row] = s_err[0];
+    out->probe_fire[row] = scratch->fire[row];
+  }
+}
+
 }  // namespace
+
+void step_screen_proxy_dump(const __nv_bfloat16* mix, int32_t T, const std::uint8_t* q2_codes,
+                            const std::uint16_t* q2_scales, std::int32_t vocab, StepScratch* scratch,
+                            bool top4, float* proxy, cudaStream_t s) {
+  const auto* q2c = reinterpret_cast<const uint2*>(q2_codes);
+  const auto* q2s = reinterpret_cast<const std::uint32_t*>(q2_scales);
+  switch (T) {
+    case 1: launch_proxy_dump<1>(mix, q2c, q2s, vocab, scratch, top4, proxy, s); break;
+    case 2: launch_proxy_dump<2>(mix, q2c, q2s, vocab, scratch, top4, proxy, s); break;
+    case 3: launch_proxy_dump<3>(mix, q2c, q2s, vocab, scratch, top4, proxy, s); break;
+    case 4: launch_proxy_dump<4>(mix, q2c, q2s, vocab, scratch, top4, proxy, s); break;
+    case 5: launch_proxy_dump<5>(mix, q2c, q2s, vocab, scratch, top4, proxy, s); break;
+    case 6: launch_proxy_dump<6>(mix, q2c, q2s, vocab, scratch, top4, proxy, s); break;
+    case 7: launch_proxy_dump<7>(mix, q2c, q2s, vocab, scratch, top4, proxy, s); break;
+    case 8: launch_proxy_dump<8>(mix, q2c, q2s, vocab, scratch, top4, proxy, s); break;
+    default: throw std::invalid_argument("step_screen_proxy_dump: invalid T");
+  }
+}
+
+void step_screen_probe(const float* logits, const float* proxy, int32_t rows, int32_t ncands,
+                       StepOutDev* out, StepScratch* scratch, cudaStream_t s) {
+  screen_probe_kernel<<<rows, 256, 0, s>>>(logits, proxy, dims::kVocab, ncands, out, scratch);
+  CUDA_CHECK(cudaGetLastError());
+}
 
 void build_lm_head_q2_proxy(const std::uint8_t* lm_codes, const __nv_bfloat16* lm_scales,
                             std::int32_t rows, std::int32_t k, std::uint8_t* q2_codes,

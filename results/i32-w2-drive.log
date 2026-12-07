@@ -1,0 +1,58 @@
+03:57:40 bench off1 start ()
+04:04:18 bench off1 rc=0
+04:04:18 bench A1 start (PICKLE_QSA_FIXED_SPLITS=1)
+04:15:01 round 1 waiting for lock
+04:16:37 bench  start ()
+04:17:27 bench  rc=0
+04:17:27 round 2 waiting for lock
+04:25:49 round 1 waiting for lock
+04:30:12 bench A1 start (PICKLE_QSA_FIXED_SPLITS=1)
+04:31:02 bench A1 rc=0
+04:31:02 bench B1 start (PICKLE_SMALL_PREFILL=1)
+04:31:53 bench B1 rc=0
+04:31:53 bench AB1 start (PICKLE_QSA_FIXED_SPLITS=1 PICKLE_SMALL_PREFILL=1)
+04:32:41 bench AB1 rc=0
+04:32:41 round 2 waiting for lock
+04:43:17 round 1 waiting for lock
+04:58:04 bench off2 start ()
+04:58:57 bench off2 rc=0
+04:58:57 bench A2 start (PICKLE_QSA_FIXED_SPLITS=1)
+04:59:47 bench A2 rc=0
+04:59:47 bench B2 start (PICKLE_SMALL_PREFILL=1)
+05:00:37 bench B2 rc=0
+05:00:37 bench AB2 start (PICKLE_QSA_FIXED_SPLITS=1 PICKLE_SMALL_PREFILL=1)
+05:01:27 bench AB2 rc=0
+05:01:27 round 2 waiting for lock
+05:02:08 rounds 3,4,5 waiting for lock
+05:12:30 ab-real off-vs-B start
+05:12:40 rounds 3,4,5 waiting for lock
+05:32:41 bench off3 start ()
+05:32:41 ab-real B rc=0
+05:32:41 ab-real off-vs-A start
+05:33:31 bench off3 rc=0
+05:33:31 bench A3 start (PICKLE_QSA_FIXED_SPLITS=1)
+05:34:21 bench A3 rc=0
+05:34:21 bench B3 start (PICKLE_SMALL_PREFILL=1)
+05:35:12 bench B3 rc=0
+05:35:12 bench AB3 start (PICKLE_QSA_FIXED_SPLITS=1 PICKLE_SMALL_PREFILL=1)
+05:36:01 bench AB3 rc=0
+05:36:01 bench off4 start ()
+05:36:50 bench off4 rc=0
+05:36:50 bench A4 start (PICKLE_QSA_FIXED_SPLITS=1)
+05:37:40 bench A4 rc=0
+05:37:40 bench B4 start (PICKLE_SMALL_PREFILL=1)
+05:38:31 bench B4 rc=0
+05:38:31 bench AB4 start (PICKLE_QSA_FIXED_SPLITS=1 PICKLE_SMALL_PREFILL=1)
+05:39:20 bench AB4 rc=0
+05:39:20 bench off5 start ()
+05:40:10 bench off5 rc=0
+05:40:10 bench A5 start (PICKLE_QSA_FIXED_SPLITS=1)
+05:41:00 bench A5 rc=0
+05:41:00 bench B5 start (PICKLE_SMALL_PREFILL=1)
+05:41:50 bench B5 rc=0
+05:41:50 bench AB5 start (PICKLE_QSA_FIXED_SPLITS=1 PICKLE_SMALL_PREFILL=1)
+05:42:40 bench AB5 rc=0
+05:42:40 DONE bench
+05:43:35 ab-real A dropped (queue too long), AB instead
+06:07:21 ab-real AB rc=0
+06:13:29 flip confirm: lock not acquired within 330 s, not run (deadline)
