@@ -1,0 +1,22 @@
+pickle           QA 20/20  code 5/5  svg 1241  code-gen 1090  longcode 1066  chat 636  prose 616  prefill 26435 tok/s  | REAL chat 677.5 code 870.4 mixed 1047.4  real 851.6 tok/s  mem 14801 MHz profile serve
+metric   this    best(merged)   target(best engine)
+qa       20      20      
+code     5       5       
+svg      1241    1400    1278
+codegen  1090    1107    1034
+chat     636     645     501
+prose    616     617     413
+prefill  26435   26473   17447
+real     851.6   858.3   
+real_chat 677.5   713.3   
+real_code 870.4   894.9   
+real_mixed 1047.4  1074.1  
+best svg: 1400 -> 1241 (tag i32-w2-A2)
+best codegen: 1107 -> 1090 (tag i32-w2-A2)
+best chat: 645 -> 636 (tag i32-w2-A2)
+best prose: 617 -> 616 (tag i32-w2-A2)
+best prefill: 26473 -> 26435 (tag i32-w2-A2)
+best real: 858.3 -> 851.6 (tag i32-w2-A2)
+best real_chat: 713.3 -> 677.5 (tag i32-w2-A2)
+best real_code: 894.9 -> 870.4 (tag i32-w2-A2)
+best real_mixed: 1074.1 -> 1047.4 (tag i32-w2-A2)
