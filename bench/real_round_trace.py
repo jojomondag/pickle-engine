@@ -172,7 +172,7 @@ def run(a):
                 for i, line in enumerate(open(fpath)):
                     item = json.loads(line)
                     body = dict(SAMPLING, model="qwen4-35b-a3b", messages=item["messages"], tools=item["tools"],
-                                max_tokens=a.max_tokens, seed=i + 1)
+                                max_tokens=a.max_tokens, seed=i + 1 + a.seed_offset)
                     if variant == "nothink":
                         body.update(enable_thinking=False, reasoning_effort="none")
                     req = urllib.request.Request(f"http://127.0.0.1:{a.port}/v1/chat/completions",
@@ -215,6 +215,7 @@ def main():
     r.add_argument("--variants", default="think,nothink")
     r.add_argument("--port", type=int, default=8097)
     r.add_argument("--max-tokens", type=int, default=4096)
+    r.add_argument("--seed-offset", type=int, default=0, help="request seed = turn index + 1 + offset (other paths)")
     a = ap.parse_args()
     (run if a.cmd == "run" else extract)(a)
 
