@@ -20,7 +20,12 @@ ap.add_argument("--slr", type=float, default=1e-2)
 ap.add_argument("--loss", default="kl", choices=["ce", "kl", "tv"])
 ap.add_argument("--mode", default="head", choices=["scalar", "head", "head_cb"])
 ap.add_argument("--tdraft", type=float, default=0.7); ap.add_argument("--boot", type=int, default=2000)
-ap.add_argument("--ckpt", default="/home/josef/Work/basalt-test/ckpt/Qwen4-35B-A3B-Dflash2/model.safetensors")
+ap.add_argument("--ckpt", default=__import__("os").path.expanduser("~/Work/basalt-test/ckpt/Qwen4-35B-A3B-Dflash2/model.safetensors"))
+ap.add_argument("--load", default="", help="start from / evaluate a saved head (.pt from --save); --steps 0 = evaluate only")
+ap.add_argument("--classes", action="store_true", help="per-class tables (needs cls from real_label.py)")
+ap.add_argument("--qrounds", action="store_true", help="engine-level estimate on the trace rounds (q_*, real_label.py), per test spec")
+ap.add_argument("--json-out", default="")
+ap.add_argument("--no-select", action="store_true", help="keep the last step instead of the best validation step")
 ap.add_argument("--save", default="")
 ap.add_argument("--drop-test-turns", default="", help="comma list of test turn ids to drop (sensitivity)")
 ap.add_argument("--rounds", action="store_true", help="engine-level estimate on the test file's VRF2 rounds")
@@ -34,14 +39,21 @@ def load(specs, tag):
     parts = []
     for si, spec in enumerate(specs):
         path, _, sel = spec.partition(":")
-        d = {k: v for k, v in np.load(path).items() if not k.startswith("r_")}
-        if sel:   # turn range lo-hi (inclusive lo, exclusive hi); mN:lo-hi selects turn % N in [lo, hi)
+        d = {k: v for k, v in np.load(path).items() if not k.startswith(("r_", "q_"))}
+        if sel.startswith("s="):   # session list (real_label.py's sess)
+            ss = {int(x) for x in sel[2:].split(",")}
+            m = np.isin(d["sess"], list(ss)); d = {k: v[m] for k, v in d.items()}
+        elif sel:   # turn range lo-hi (inclusive lo, exclusive hi); mN:lo-hi selects turn % N in [lo, hi)
             tv = d["turn"]
             if sel.startswith("m"):
                 mod, _, sel = sel[1:].partition(":"); tv = tv % int(mod)
             lo, hi = (int(x) for x in sel.split("-"))
             m = (tv >= lo) & (tv < hi)
             d = {k: v[m] for k, v in d.items()}
+        d["file"] = np.full(len(d["y"]), si, np.int64); d["turn0"] = d["turn"].astype(np.int64)
+        if "cls" not in d:
+            d["cls"] = np.full(len(d["y"]), -1, np.int8)
+        d.pop("sess", None); d.pop("tin", None)
         d["turn"] = d["turn"].astype(np.int64) + 100000 * si
         d["block"] = d["block"].astype(np.int64) + 10_000_000 * si
         parts.append(d)
@@ -59,7 +71,7 @@ def to_dev(d):
     y = torch.from_numpy(d["y"].astype(np.int64)).to(dev)
     return dict(h=h, cid=cid, cval=torch.from_numpy(d["cval"]).to(dev), pred=torch.from_numpy(d["pred"].astype(np.int64)).to(dev),
                 y=y, ycand=(cid == y[:, None]), intool=torch.from_numpy(d["intool"].astype(bool)).to(dev), pc=pc, slot=torch.from_numpy(d["slot"].astype(np.int64)).to(dev),
-                turn=d["turn"], block=d["block"], slot_np=d["slot"])
+                turn=d["turn"], block=d["block"], slot_np=d["slot"], cls_np=d["cls"])
 
 f = safe_open(a.ckpt, "pt")
 Wg0 = f.get_tensor("candidate_selector.hidden_projection.weight").float().to(dev)      # [256, 2048]
@@ -156,6 +168,9 @@ with torch.no_grad():
 if a.mode == "head_cb":
     m.dpred = torch.nn.Embedding(pred_cb.shape[0], 256, device=dev); torch.nn.init.zeros_(m.dpred.weight)
     m.dsucc = torch.nn.Embedding(succ_cb.shape[0], 256, device=dev); torch.nn.init.zeros_(m.dsucc.weight)
+if a.load:
+    m.load_state_dict({k: v.to(dev) for k, v in torch.load(a.load).items()}, strict=False)
+    print(f"loaded head {a.load}")
 params = [m.a, m.b] + ([] if a.mode == "scalar" else [m.dWg, m.A]) + \
          (list(m.dpred.parameters()) + list(m.dsucc.parameters()) if m.dpred is not None else [])
 opt = torch.optim.AdamW([{"params": [m.a, m.b], "lr": a.slr, "weight_decay": 0.0},
@@ -181,6 +196,9 @@ with torch.no_grad():
 print(f"val stock alpha {al0.mean():.4f}")
 pool = torch.where(TR["intool"])[0] if a.gate else torch.arange(len(TR["y"]), device=dev)
 print(f"training pool {len(pool)} slots" + (" (inside tool calls)" if a.gate else ""))
+if a.load:
+    with torch.no_grad():
+        al0, _ = metrics(VA, m.scores(VA))
 N = len(pool); best = (float(al0.mean()), {k: p.detach().clone() for k, p in m.state_dict().items()}, 0); t0 = time.time()
 for step in range(1, a.steps + 1):
     idx = pool[torch.randint(0, N, (min(a.bs, N),), device=dev)]
@@ -193,9 +211,12 @@ for step in range(1, a.steps + 1):
         if v > best[0]:
             best = (v, {k: p.detach().clone() for k, p in m.state_dict().items()}, step)
         print(f"step {step} loss {loss.item():.4f} val alpha {v:.4f} ({time.time() - t0:.0f}s)", flush=True)
-m.load_state_dict(best[1]); print(f"best val step {best[2]} alpha {best[0]:.4f}")
+if a.no_select:
+    print(f"(--no-select: keeping the final step {a.steps}; best val step was {best[2]} alpha {best[0]:.4f})")
+else:
+    m.load_state_dict(best[1]); print(f"best val step {best[2]} alpha {best[0]:.4f}")
 print("a", [round(x, 3) for x in m.a.tolist()], "b", [round(x, 3) for x in m.b.tolist()],
-      "|dWg|/|Wg|", round(float(m.dWg.norm() / Wg0.norm()), 4), "|A|/|Wg|", round(float(m.A.norm() / Wg0.norm()), 4))
+      "|dWg|/|Wg|", round(float(m.dWg.detach().norm() / Wg0.norm()), 4), "|A|/|Wg|", round(float(m.A.detach().norm() / Wg0.norm()), 4))
 with torch.no_grad():
     al0, t0_ = metrics(TE, m.scores(TE, stock=True)); al1, t1_ = metrics(TE, m.scores(TE)); sl = TE["slot_np"]
     print("TEST per-slot alpha stock/tuned:", " ".join(f"{i}:{al0[sl == i].mean():.3f}/{al1[sl == i].mean():.3f}" for i in range(7)))
@@ -233,6 +254,114 @@ if a.rounds:
     print(f"ROUNDS: {R} rounds, {tok} tokens, {tok / R:.3f} tok/round measured; DFlash-kind rounds {nd} (unmatched {miss}); "
           f"on them measured accepted {meas}, teacher-forced stock {gain0:.1f}, tuned {gain1:.1f}; "
           f"estimated tok/round with tuned head {(tok + gain1 - gain0) / R:.3f} ({100 * (gain1 - gain0) / tok:+.1f} %, same widths)")
+CLSN = ["xml", "name", "copy", "arg", "prose", "think", "think_end", "eot", "none", "nodraft"]
+GROUP = {"structure": ["xml", "name"], "copy": ["copy"], "arg": ["arg"], "think": ["think", "think_end"],
+         "prose": ["prose"], "eot": ["eot"], "none": ["none"]}
+OUT = {"test": te}
+
+def boot_ratio(num1, num0, den1, den0, turns, boot=a.boot):
+    """relative change of (sum num1/sum den1) vs (sum num0/sum den0), bootstrap over turns."""
+    ut = np.unique(turns); ix = np.searchsorted(ut, turns)
+    s = [np.bincount(ix, x, len(ut)) for x in (num1, num0, den1, den0)]
+    val = (s[0].sum() / s[2].sum()) / (s[1].sum() / s[3].sum()) - 1
+    rng = np.random.default_rng(1); rel = []
+    for _ in range(boot):
+        r = rng.integers(0, len(ut), len(ut))
+        rel.append((s[0][r].sum() / s[2][r].sum()) / (s[1][r].sum() / s[3][r].sum()) - 1)
+    return float(val), [float(x) for x in np.percentile(rel, [2.5, 97.5])]
+
+if a.classes:
+    with torch.no_grad():
+        sc0 = m.scores(TE, stock=True); sc1 = m.scores(TE)
+        al0, t10 = metrics(TE, sc0); al1, _ = metrics(TE, sc1)
+    cl = TE["cls_np"]; turns = TE["turn"]
+    print("CLASS per-slot acceptance alpha (class of the true token):")
+    tab = {}
+    for g, names in GROUP.items():
+        mk = np.isin(cl, [CLSN.index(x) for x in names])
+        if not mk.any():
+            continue
+        v, ci = boot_ratio(al1[mk], al0[mk], np.ones(mk.sum()), np.ones(mk.sum()), turns[mk])
+        tab[g] = dict(share=float(mk.mean()), stock=float(al0[mk].mean()), tuned=float(al1[mk].mean()), rel=v, ci=ci)
+        print(f"  {g:9s} share {mk.mean():.3f}  alpha {al0[mk].mean():.3f} -> {al1[mk].mean():.3f}  ({100*v:+.1f} % [{100*ci[0]:+.1f}, {100*ci[1]:+.1f}])")
+    OUT["slot_class"] = tab
+    # block class = class of the true token at the stock greedy draft's first mismatch ('none' = all slots right)
+    blk = TE["block"]; order = np.lexsort((TE["slot_np"], blk))
+    bcls = {}; e0 = {}; e1 = {}; bturn = {}; p0 = {}; p1 = {}
+    for i in order:
+        b = blk[i]
+        if b not in bcls:
+            bcls[b] = None; e0[b] = e1[b] = 0.0; p0[b] = p1[b] = 1.0; bturn[b] = turns[i]
+        if bcls[b] is None and t10[i] < 0.5:
+            bcls[b] = int(cl[i])
+        p0[b] *= al0[i]; p1[b] *= al1[i]; e0[b] += p0[b]; e1[b] += p1[b]
+    bl = list(bcls); bc = np.array([CLSN.index("none") if bcls[b] is None else bcls[b] for b in bl])
+    E0 = np.array([e0[b] for b in bl]); E1 = np.array([e1[b] for b in bl]); BT = np.array([bturn[b] for b in bl])
+    print("CLASS per block (class at the stock greedy first mismatch): expected accepted drafts/block")
+    tab = {}
+    for g, names in GROUP.items():
+        mk = np.isin(bc, [CLSN.index(x) for x in names])
+        if not mk.any():
+            continue
+        v, ci = boot_ratio(E1[mk], E0[mk], np.ones(mk.sum()), np.ones(mk.sum()), BT[mk])
+        tab[g] = dict(share=float(mk.mean()), stock=float(E0[mk].mean()), tuned=float(E1[mk].mean()), rel=v, ci=ci,
+                      delta_share=float((E1[mk] - E0[mk]).sum() / max(1e-9, (E1 - E0).sum())))
+        print(f"  {g:9s} blocks {mk.mean():.3f}  acc/block {E0[mk].mean():.3f} -> {E1[mk].mean():.3f}  ({100*v:+.1f} % [{100*ci[0]:+.1f}, {100*ci[1]:+.1f}])  share of total gain {tab[g]['delta_share']:+.2f}")
+    OUT["block_class"] = tab
+if a.qrounds:
+    # Engine-level estimate on the replay's real rounds (auto policy, PICKLE_ROUND_TRACE via real_label.py):
+    # on rounds that verified DFlash drafts (source M/N), add (tuned - stock) teacher-forced expected accepted
+    # drafts of the block anchored there, truncated at the round's width k; lookup / splice / forced rounds keep
+    # their measured tokens. Same widths, same lookup choice (the controller is not re-simulated).
+    with torch.no_grad():
+        al0, _ = metrics(TE, m.scores(TE, stock=True)); al1, _ = metrics(TE, m.scores(TE))
+    key = {}
+    for i in range(len(te_np["y"])):
+        key.setdefault((int(te_np["file"][i]), int(te_np["turn0"][i]), int(te_np["F"][i])), {})[int(te_np["slot"][i])] = i
+    allq = {k: [] for k in ["turn", "n", "g0", "g1", "src", "cls"]}
+    for si, spec in enumerate(a.test):
+        path, _, sel = spec.partition(":")
+        z = np.load(path)
+        if "q_turn" not in z:
+            continue
+        keepm = z["q_sess"] >= 0
+        if sel.startswith("s="):
+            keepm &= np.isin(z["q_sess"], [int(x) for x in sel[2:].split(",")])
+        miss = 0
+        for t, p0_, k, n, src, c in zip(z["q_turn"][keepm], z["q_p0"][keepm], z["q_k"][keepm], z["q_n"][keepm],
+                                        z["q_src"][keepm], z["q_cls"][keepm]):
+            g0 = g1 = 0.0
+            if src in ("M", "N") and k > 0:
+                sl = key.get((si, int(t), int(p0_)))
+                if sl is None:
+                    miss += 1
+                else:
+                    q0 = q1 = 1.0
+                    for j in range(k):
+                        if j not in sl:
+                            break
+                        q0 *= al0[sl[j]]; q1 *= al1[sl[j]]; g0 += q0; g1 += q1
+            allq["turn"].append(si * 100000 + int(t)); allq["n"].append(int(n)); allq["g0"].append(g0); allq["g1"].append(g1)
+            allq["src"].append(str(src)); allq["cls"].append(int(c))
+        print(f"qrounds {path}: {int(keepm.sum())} rounds, DFlash rounds without a dumped block {miss}")
+    Q = {k: np.array(v) for k, v in allq.items()}
+    if len(Q["n"]):
+        R = len(Q["n"]); base = Q["n"].sum() / R; est = (Q["n"] + Q["g1"] - Q["g0"]).sum() / R
+        v, ci = boot_ratio(Q["n"] + Q["g1"] - Q["g0"], Q["n"].astype(float), np.ones(R), np.ones(R), Q["turn"])
+        lk = float(np.mean(Q["src"] == "L")); dfl = float(np.mean(np.isin(Q["src"], ["M", "N"])))
+        tfm = float(Q["g0"][np.isin(Q["src"], ["M", "N"])].mean())
+        print(f"QROUNDS: {R} rounds, measured {base:.3f} tok/round; lookup share {lk:.3f}, DFlash share {dfl:.3f}; "
+              f"teacher-forced stock accepted on DFlash rounds {tfm:.3f}; ESTIMATED tok/round with tuned head {est:.3f} "
+              f"({100 * v:+.2f} % [{100 * ci[0]:+.2f}, {100 * ci[1]:+.2f}])")
+        bycls = {}
+        for g, names in GROUP.items():
+            mk = np.isin(Q["cls"], [CLSN.index(x) for x in names])
+            if mk.any():
+                bycls[g] = dict(rounds=float(mk.mean()), gain_tok_per_round=float((Q["g1"] - Q["g0"])[mk].sum() / R))
+        print("  gain by round class (tokens/round contributed):", {g: round(x["gain_tok_per_round"], 4) for g, x in bycls.items()})
+        OUT["qrounds"] = dict(rounds=R, measured=base, est=est, rel=v, ci=ci, lookup_share=lk, dflash_share=dfl, bycls=bycls)
+if a.json_out:
+    json.dump(dict(args=vars(a), **OUT), open(a.json_out, "w"), indent=1)
 if a.examples:
     import json as _j
     vocab = {v: k for k, v in _j.load(open(a.examples))["model"]["vocab"].items()}
