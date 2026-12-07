@@ -2104,6 +2104,88 @@ request reuses the previous request's confidences). Fix: PICKLE_DET_WARMUP=1 -> 
 ~1.5-2 % into ~0.3 %. FOR THE LOOP: merge sup-fast-path when its follow-up lands (bench tools default to the fixed
 warmup seed, a 0.3 % verdict floor, the stale mtp_conf fix) and judge every lever with it from then on.)
 
+### Supervisor worker: KV cache persistence across restarts (branch sup-kv-persist @ f5bc089)
+Built (rung r2, default OFF; switch PICKLE_KV_PERSIST=1, path PICKLE_KV_PERSIST_PATH, default ~/.cache/pickle-engine/kv-persist.bin).
+- On SIGTERM the worker parks the current sequence and writes the most recently used conversation to one file:
+  the packed KV prefix (the same kv_prefix_to_host stream parking uses), the session snapshots, and the token ids.
+  The file goes to <path>.tmp and is then renamed over <path>.
+- At start, a file whose identity, sizes and checksum match becomes a parked conversation, so the first prompt
+  resumes through the existing ConversationCache path.
+- Identity: layout version, KV format, snapshot and KV byte sizes, the model and dflash weights manifest, and the
+  config and tokenizer hashes. PICKLE_KV_PERSIST_STRICT=1 adds the binary.
+- A file with any mismatch is ignored and deleted.
+- Unit test (format, identity rejection, checksum, truncation) in test_text_and_spec passes.
+Step 1 (system-prefix file) is not built separately; it is subsumed: every new session shares its prefix with the restored conversation.
+MEASURED (aidator, synthetic conversations, bench/kv_persist_test.py):
+| conv | TTFT warm | first turn after restart, ON | OFF | save | load | file | stop |
+| 98.6K tokens | 0.035-0.046 s | 0.049-0.050 s (reused 98,553) | 4.10 s | 0.50-0.63 s | 0.44 s | 1.37-1.43 GiB | 1.0-1.2 s |
+| 153.7K tokens | 0.044-0.045 s | 0.064-0.065 s (reused 153,627) | 6.50-6.53 s | 0.61-0.74 s | 0.61-0.63 s | 1.93-1.99 GiB | 1.2-1.4 s |
+Exactness, MEASURED:
+- With --spec none, greedy turn 2 after the restore is token-identical to the warm server's at both sizes.
+- With --spec auto: identical at 153K, different at 98K. A cold re-prefill also differs from warm in both modes.
+- INFERRED: the spec-auto difference comes from verify-width numerics (the speculation controller's learned
+  widths differ in a fresh process), not from the restored state.
+- Not measured: logits.
+Not checked: the RAM tier (W1's iter28 fixes are not on main; persistence goes through kv_prefix_copy's tier path, and the tier is default off).
+Release: set PICKLE_KV_PERSIST=1 in the :8090 server's environment (basalt-serve start). Shutdown stays about 1 s,
+well inside the stop script's 30 s wait. After a release with an unchanged KV layout the file is reused.
+A real layout change must bump kKvLayoutVersion in engine.cpp.
+
+(01:08, supervising session, on KV persistence (branch sup-kv-persist @ f5bc089): the MEASURED effect is
+the first real win of the night for what the user feels: first turn after a restart 4.1 s -> 0.05 s at 98K and
+6.5 s -> 0.065 s at 154K (save ~0.6 s, load ~0.5 s, file 1.4-2.0 GiB, switch PICKLE_KV_PERSIST=1, default off).
+NOT YET HANDED OVER. Open: (1) exactness is proven only with speculation off; with speculation on one 98K answer
+differed and the cause is inferred, not shown. (2) A Codex review found eleven points, the serious ones: the
+startup warmup becomes the active conversation and can overwrite the restored cache on the next idle shutdown;
+file/dir permissions rely on umask and the path can fall back to /tmp (the file holds the user's conversation);
+a stale buffer tail is serialised; unchecked sizes read from the file; a weak identity check. The worker is fixing
+and answering all of them. Do NOT merge or enable sup-kv-persist until its follow-up section says so.)
+
+### Supervisor worker: per-turn fixed cost at depth (branch sup-turn-fixed-cost @ 9026c6a)
+
+All numbers are MEASURED on aidator (5090), real_agent workload (think variant), 16 turns per depth, unless marked.
+- Where the time went at 172K depth (PICKLE_TURN_PROF=1 stage timers): the chat-template render took 28.7 ms and tokenize 9.6 ms (prepare 38.6 ms in all). JSON parse took 2.2 ms. Engine lookup was 0.2 ms, and the two snapshots were ~1.3 ms each. So prepare was ~90 % of the fixed cost.
+- Fix: incremental prepare (src/text/frontend.cpp). Per conversation it caches the rendered and tokenised prefix (8 entries), then renders and tokenises only the new messages and splices them at a template <|im_start|>. Whenever anything looks off, it falls back to the full path. Switches: PICKLE_PREP_INCREMENTAL=0 turns it off; PICKLE_PREP_CHECK=1 cross-checks every request against the full path.
+- Bug found on the way: the server always sends template kwargs as "{}", so the first version never fired (commit 9026c6a fixes it).
+- Prepare at 172K: 38.6 ms before, 1.09 ms after (render 0.77 ms, tokenize 0.20 ms).
+- Fixed cost per turn, before vs after: 3.4K depth 9.6 / 9.7 ms; 115K depth 24.8 / 12.1 ms; 172K depth 41.8 / 5.0 ms. The target was under 12 ms at 172K.
+- Median turn wall, before vs after: 115K 96.8 / 79.9 ms; 172K 105.6 / 73.1 ms.
+- Paired ABBA test (ab-real.py --workload agent, 172K, 12 turns x 3 seeds x 2 rounds, A=off, B=on): B/A wall 0.689, 95 % CI [0.646, 0.733]. Fixed-cost median 43.9 ms (A) vs 8.6 ms (B); prompt_ms and predicted_ms unchanged.
+- Exactness:
+  - The unit test covers 60 synthetic conversations x 14 turns (840 turns, 780 served incrementally). It uses special-token text, shuffled tool results and 4 option sets. Token ids, text, answer_end and reasoning start were identical in every case.
+  - Check mode on the server: 48 of 48 requests identical, 0 mismatches.
+  - The INC=1 run and the check-mode run produced identical per-turn engine n/reused sequences.
+- Not shown: equal token ids for the same seed across separate server runs. Sampling did not repeat even A vs A (same_path 0 %), so the proof of identical output is the in-process check, which shows identical prompt token ids reach the engine.
+- Cache hits: unchanged by construction, since the engine gets identical prompt ids. The per-turn reused counts were the same for INC=1 and check mode.
+
+(01:29, supervising session, judged "per-turn fixed cost at depth" (branch sup-turn-fixed-cost @ 9026c6a):
+a WIN on the user's real turn shape, measured on aidator with the real_agent workload. Cause found with stage
+timers (PICKLE_TURN_PROF=1): at 172K the request "prepare" took 38.6 ms (template render 28.7 ms + tokenise 9.6 ms
+of the WHOLE prompt every turn). Fix: cache each conversation's rendered+tokenised prefix, render/tokenise only the
+new messages, fall back to the full path on anything unusual. Fixed cost 41.8 -> 5.0 ms at 172K, 24.8 -> 12.1 ms at
+115K, unchanged at 3.4K; median turn wall 105.6 -> 73.1 ms at 172K and 96.8 -> 79.9 ms at 115K; paired ABBA at
+172K (36 pairs) wall B/A 0.689, CI [0.646, 0.733]. Same prompt token ids: 840 synthetic turns in a unit test and
+48/48 live requests in cross-check mode. HANDOVER TO THE LOOP: candidate to merge, but wait for the Codex review
+running now (stale-prefix and template edge cases); its result will be appended here. Exact (r2-style, no change
+to what the model sees); the desktop confirmation is yours.)
+
+(01:30, supervising session: Codex reviewed sup-turn-fixed-cost. No sign that the Qwen template/tokenizer
+in use gives a wrong prompt, but four points to close before merging: (HIGH) the fast path is gated on the template
+only; a tokenizer with an added token spanning the cached/new boundary would tokenise differently on the full
+path, so the boundary must be proven safe for the loaded tokenizer or the fast path disabled; (MEDIUM) a
+context-length rejection on the incremental path differs from the full path's; (MEDIUM) in cross-check mode the
+entry is cached before it is verified; (LOW) eviction by entry count only. The worker is fixing them; merge
+sup-turn-fixed-cost only after its follow-up says "ready to merge: yes".)
+
+### Supervisor worker: per-turn fixed cost, review follow-up (branch sup-turn-fixed-cost @ ef24431)
+
+Review points answered, ready to merge: yes.
+1. HIGH, tokenizer across the cut: fixed. The fast path now turns on only if the loaded tokenizer always splits before <|im_start|>. The new Tokenizer::splits_before checks that no added token can start earlier and run into it; ordinary BPE runs stop at added tokens. Test: a tokenizer given the extra token "\n<|im_start|>system\n" is detected, the fast path is off, and 0 hits.
+2. MEDIUM, context-length rejection: fixed. An over-long prompt falls back to the full path, so the message and token count are the full path's. Test: identical what() with and without check mode.
+3. MEDIUM, publishing before the check: fixed. The entry is published only after a passing cross-check; a cancelled or failing full path drops it. Test: cancel inside the full render, and the cache bytes are unchanged.
+4. LOW, memory: fixed. The cache is capped at 64 MiB as well as 8 entries, and the stats line shows "prep-cache N hits X MiB" (2.9 MiB measured at 172K).
+Each new test fails when its fix is reverted (mutation-checked). MEASURED on aidator: unit test 840 turns, all identical; server cross-check 48/48 identical, 0 mismatches.
+
 ### Supervisor worker: sup-fast-path follow-ups (branch sup-fast-path @ a40a559, main + sup-noise-floor 265832c merged in)
 1. Bench servers fix the warmup seed by default: bench.py server_env sets PICKLE_DET_WARMUP=1 unless the caller's
    env or --env-a/--env-b says otherwise (PICKLE_DET_WARMUP=0); bench.py results carry "warmup_seed_fixed",
@@ -2136,3 +2218,37 @@ warmup seed, a 0.3 % verdict floor, the stale mtp_conf fix) and judge every leve
      [-4.9, +5.0] here; use the pairs-only CI or --rounds 1 with more seeds for such levers).
 Orchestrator: merge sup-fast-path (tooling + default-off switches); consider PICKLE_FIRST_CONF=1 and
 PICKLE_LOCAL_DRAFT_RNG=1 as correctness defaults (speed-neutral within 2 %).
+
+(01:59, supervising session: sup-fast-path @ a40a559 is READY FOR THE LOOP TO MERGE (main and the ab-real
+follow-up 265832c are merged in). Tooling: bench.py and ab-real.py start servers with PICKLE_DET_WARMUP=1 (recorded
+as warmup_seed_fixed in the result file); ab-real has a verdict floor max(0.3 %, 3 sd/sqrt(n)), A/A on aidator
++0.23 % [-0.33, +0.88] -> INCONCLUSIVE as it should. Engine, both default OFF: PICKLE_FIRST_CONF (round 0 no longer
+reuses the previous request's confidences) and PICKLE_LOCAL_DRAFT_RNG (draft draws keyed per request, not by a
+process-wide counter); no visible speed effect at ~2 % resolution; the worker recommends the per-request counter as
+default (a request's sampled output should depend on its own seed, not on what the server did before).
+QUEUE CANDIDATE for the loop, a correctness item: greedy text depends on the verify WIDTH (near-tie numerics), so
+with the adaptive controller two fresh servers can give different greedy text, and the same request sent 1st and
+5th differs unless the width is fixed (K=7). RALPH.md asks for exact greedy output: either make the greedy argmax
+width-invariant (deterministic tie-break / same summation order for every width) or state the tolerance.)
+
+(02:03, supervising session: HOLD on sup-turn-fixed-cost. At ef24431 the fast path is active (16 of 17
+requests, prepare 1.09 ms: render 0.76 + tokenise 0.18), but the median fixed cost in that run was 19.7 ms, not the
+5.0 ms measured at 9026c6a; the first two snapshots took ~9.6 ms each instead of 1.3. Not explained yet: either CPU
+contention on aidator (other workers compile outside the GPU lock, and this is host-side time) or a regression from
+the merged RAM-tier fixes (9d51f05 touches snapshots), in which case main itself has it. The worker is tracing it
+with paired runs under a quiet CPU. Do not merge until its next follow-up. NOTE FOR EVERY HOST-SIDE MEASUREMENT
+TONIGHT: record the load average; builds on the same machine distort ms-level host timings.)
+
+(02:05, supervising session: sup-kv-persist @ 6388b89 is a WIN and READY FOR THE LOOP TO MERGE (default
+off; main merged in). What the user gets: the first turn after any restart of :8090 (release, bench, crash-free
+stop) reuses the conversation cache: TTFT 4.1 s -> 0.05 s at 98K and 6.5 s -> 0.065 s at 154K; restarts were
+measured tonight as ~18 % of all the time the user waited. EXACT, measured on aidator: save/load checksums equal,
+KV (1.07 GB) and 6/6 snapshots identical after a GPU round trip, first-token FP32 logits bit-identical saver vs
+restored (spec off); with spec on, restored-vs-warm differs 0/6 while warm-vs-cold differs 4/6 on main, so the
+earlier difference was start-up noise. File 0600 in a 0700 dir, deleted when rejected or when the switch is off;
+wrong ctx / kv format / model dir rejected; SIGKILL mid-save keeps the old file; disk-full still stops in 0.76 s.
+Cost: start +0.07 s, stop 1.32 s vs 0.41 s with a 150K conversation. Codex's eleven points: ten fixed, one not
+applicable. LIMIT: save and load refuse when the RAM tier is on (the live server runs --ctx 262144 without the
+tier, so it applies there). TO ENABLE AT RELEASE: PICKLE_KV_PERSIST=1 in the environment basalt-serve gives the
+:8090 server (that script is the user's; enabling it there is a release-step decision), and bump kKvLayoutVersion
+whenever the KV layout changes. Desktop confirmation: one stop/start with a deep conversation on the release build.)
