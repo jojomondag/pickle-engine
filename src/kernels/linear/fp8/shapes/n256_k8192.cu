@@ -29,15 +29,11 @@ Fp8LaunchFn select_a16(std::int32_t tokens) {
 using Gemm      = Fp8A16GemmSchedule<32, 64, 64, 32, 16, 2, 4, Cache::cg, Cache::cg, true>;
 using GemmSmall = Fp8A16GemmSchedule<32, 32, 128, 32, 8, 2, 4, Cache::cg, Cache::cg, true>;
 
-// PICKLE_SPLITK_MAX=<T> (default 0 = off): A16 calls with 16 < T <= <T> split K over 16 CTAs
-// per tile (8 row tiles x T/32 token tiles otherwise leave the GPU idle with K = 8192 serial:
-// ~55 us per GR read at T = 17..128, 80 reads per prefill chunk). FP32 summation order differs.
+// Split-K (PICKLE_SPLITK_MAX, shape bit 1): 16 CTAs per tile (8 row tiles x T/32 token tiles
+// otherwise leave the GPU idle with K = 8192 serial: ~55 us per GR read at T = 17..128, 80 reads
+// per prefill chunk). FP32 summation order differs from the unsplit GEMM.
 void launch_a16(const Fp8Call& call) {
-    static const int kSplitMax = [] {
-        const char* e = std::getenv("PICKLE_SPLITK_MAX");
-        return (e != nullptr && e[0] != '\0') ? std::atoi(e) : 0;
-    }();
-    if (call.tokens > kFp8A16MaxVerifyTokens && call.tokens <= kSplitMax &&
+    if (splitk_enabled(call.tokens, 1) &&
         launch_fp8_a16_gemm_splitk<Geometry, kKind, GemmSmall, 16>(call)) {
         return;
     }

@@ -3,7 +3,11 @@
 #include "kernels/qsa/qsa.h"
 
 #include "core/device.h"
+
+#include <algorithm>
+#include <cstdlib>
 #include "kernels/common/math.cuh"
+#include "kernels/fast_prefill.h"
 #include "kernels/common/memory.cuh"
 #include "kernels/common/mma.cuh"
 #include "kernels/common/pdl.cuh"
@@ -43,6 +47,17 @@ constexpr int kSStride      = kChunkKeys + 4;   // floats per score row
 constexpr int kPStride      = kChunkKeys + 8;   // halves per P row
 constexpr int kOStride      = kD + 4;           // floats per output row (finalization)
 constexpr int kSplitTokenLimit = 16;  // decode/verify widths use split-K + merge
+// PICKLE_ATTN_SPLIT_MAX=<T> (default 16): small prefill chunks up to <T> tokens split the key
+// range too (above 16 tokens an unsplit launch is only 2*T CTAs over ~2K keys each). FP32 merge
+// order differs from the unsplit kernel (the decode/verify widths already merge splits).
+int split_token_limit() {
+    static const int limit = [] {
+        const char* e = std::getenv("PICKLE_ATTN_SPLIT_MAX");
+        return (e != nullptr && e[0] != '\0') ? std::max(kSplitTokenLimit, std::atoi(e))
+                                               : (small_prefill() ? 64 : kSplitTokenLimit);
+    }();
+    return limit;
+}
 // At most 33 splits: every split of a full 2051-key list gets >= 2 chunks, which measured as fast
 // as 1-chunk splits while halving the merge traffic.
 constexpr int kMaxSplits    = 33;
@@ -826,7 +841,7 @@ void launch(const QsaKvCache& cache, const __nv_bfloat16* q, const __nv_bfloat16
 }  // namespace
 
 int32_t qsa_attention_splits(int32_t tokens) {
-    if (tokens > kSplitTokenLimit) return 1;
+    if (tokens > split_token_limit()) return 1;
     // ~2 CTAs per SM on 170 SMs for the two KV heads: tokens * splits ~ 170 (capped at 33).
     const int32_t want = (170 + tokens - 1) / tokens;
     return std::clamp(want, 1, kMaxSplits);
@@ -842,7 +857,7 @@ size_t qsa_attention_workspace_bytes(int32_t max_tokens) {
     // Enough for every call with 1..max_tokens tokens (splits shrink as T grows, so the
     // requirement is not monotonic in T).
     std::size_t bytes = 0;
-    for (int32_t t = 1; t <= std::min(max_tokens, kSplitTokenLimit); ++t) {
+    for (int32_t t = 1; t <= std::min(max_tokens, split_token_limit()); ++t) {
         bytes = std::max(bytes, split_workspace_bytes(t, qsa_attention_splits(t)));
     }
     return bytes;

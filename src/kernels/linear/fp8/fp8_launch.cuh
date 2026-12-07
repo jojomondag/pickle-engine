@@ -6,6 +6,7 @@
 
 #include "core/device.h"
 #include "kernels/common/math.h"
+#include "kernels/fast_prefill.h"
 #include "kernels/linear/fp8/fp8_a16_gemm_mma.cuh"
 #include "kernels/linear/fp8/fp8_a16_ksplit_mma.cuh"
 #include "kernels/linear/fp8/fp8_a8.h"
@@ -16,6 +17,7 @@
 #include "kernels/linear/linear_output.cuh"
 
 #include <algorithm>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace qwengine::kernels::detail {
@@ -119,6 +121,22 @@ void launch_fp8_a16_gemm_tiles(const Fp8Call& call) {
 // each reduce K / KSplit, then one reduce kernel sums the partials in fixed order and applies the
 // row scale and epilogue. Needs KSplit * T * N * 4 bytes of call.workspace; returns false (and
 // launches nothing) when the workspace is missing or too small.
+// PICKLE_SPLITK_MAX=<T> (default 0 = off): A16 calls of small prefill chunks (16 < T <= <T>) on
+// the shapes whose tiled GEMM grid is too small at that T use launch_fp8_a16_gemm_splitk.
+// PICKLE_SPLITK_SHAPES=<mask> limits it: 1 = GR down [256,8192], 2 = GR write [2048,4096]
+// (gdn.out, qsa.o), 4 = wide [N>=8192,2048] stores (gdn.qkvz, qsa.qkv, ...). Default 7.
+inline bool splitk_enabled(std::int32_t tokens, int shape_bit) {
+    static const int max_tokens = [] {
+        const char* e = std::getenv("PICKLE_SPLITK_MAX");
+        return (e != nullptr && e[0] != '\0') ? std::atoi(e) : (small_prefill() ? 2048 : 0);
+    }();
+    static const int mask = [] {
+        const char* e = std::getenv("PICKLE_SPLITK_SHAPES");
+        return (e != nullptr && e[0] != '\0') ? std::atoi(e) : 7;
+    }();
+    return tokens > kFp8A16MaxVerifyTokens && tokens <= max_tokens && (mask & shape_bit) != 0;
+}
+
 template <class Geometry, LinearEpilogue Kind, class Schedule, int KSplit>
 bool launch_fp8_a16_gemm_splitk(const Fp8Call& call) {
     using Traits = EpilogueTraits<Kind>;

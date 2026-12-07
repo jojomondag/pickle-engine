@@ -39,10 +39,19 @@ Fp8LaunchFn select_a16(std::int32_t tokens) {
     if (tokens <= 8) return launch_fp8_simt<Geometry, kKind, 8, C8>;
     return launch_fp8_ksplit<Geometry, kKind, 16, Tile16>;
 }
+// Split-K (PICKLE_SPLITK_MAX, shape bit 2): 64 row tiles of K = 4096 leave most SMs idle below
+// T = 64; four K ranges per tile.
+void launch_a16(const Fp8Call& call) {
+    if (call.tokens <= 256 && splitk_enabled(call.tokens, 2) &&
+        launch_fp8_a16_gemm_splitk<Geometry, kKind, Fp8A16GemmTile32K128, 4>(call)) {
+        return;
+    }
+    launch_fp8_a16_narrow<Geometry, kKind, launch_fp8_a16_chunks<16, select_a16, Geometry>>(call);
+}
 } // namespace
 
 const Fp8ShapeEntry kFp8N2048K4096{
-    2048, 4096, kKind, launch_fp8_a16_narrow<Geometry, kKind, launch_fp8_a16_chunks<16, select_a16, Geometry>>,
+    2048, 4096, kKind, launch_a16,
     launch_fp8_a8<Geometry, kKind, Fp8A8SmallTokenSchedule, 128, Fp8A8DefaultSchedule>,
     kFp8AutoNeverA8};
 } // namespace qwengine::kernels::detail
