@@ -14,14 +14,14 @@ for i in ${ROUNDS:-1 2 3 4 5}; do
   log "round $i waiting for lock"
   flock $HOME/.pickle-gpu.lock env PICKLE_LOCK_HELD=1 bash -c '
     for side in off A B AB; do
-      [[ -f results/bench-i32-w2-$side'$i'.json ]] && continue
+      [[ -f results/bench-i32-w2-${side}'$i'.json ]] && continue
       envs=""
       [[ $side == A ]] && envs="PICKLE_QSA_FIXED_SPLITS=1"
       [[ $side == B ]] && envs="PICKLE_SMALL_PREFILL=1"
       [[ $side == AB ]] && envs="PICKLE_QSA_FIXED_SPLITS=1 PICKLE_SMALL_PREFILL=1"
-      echo "$(date +%T) bench $side'$i' start ($envs)" >> '$L'
-      env $envs PICKLE_HOST= PICKLE_SKIP_CTEST=1 timeout 900 bench/pickle-bench i32-w2-$side'$i' > results/i32-w2-$side'$i'.out 2>&1
-      echo "$(date +%T) bench $side'$i' rc=$?" >> '$L'
+      echo "$(date +%T) bench ${side}'$i' start ($envs)" >> '$L'
+      env $envs PICKLE_HOST= PICKLE_SKIP_CTEST=1 timeout 900 bench/pickle-bench i32-w2-${side}'$i' > results/i32-w2-${side}'$i'.out 2>&1
+      echo "$(date +%T) bench ${side}'$i' rc=$?" >> '$L'
     done'
 done
 fi
