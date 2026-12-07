@@ -13,6 +13,10 @@
 #include "kernels/qsa/qsa.h"
 #include "model/runtime.h"
 #include "model/step_graph.h"
+#include "text/tokenizer.h"
+
+#include <fstream>
+#include <sstream>
 
 #include <cuda_runtime.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
@@ -492,6 +496,7 @@ int main(int argc, char** argv) {
         bool draft_graph = false;
         bool rounds_only = false;
         std::vector<int32_t> delta_sweep;  // --delta-sweep 8,16,...: small-delta TTFT at depth
+        std::string text_file, logit_dump;  // --text F --logit-dump OUT: exactness dump of deltas
         for (int i = 1; i < argc; ++i) {
             std::string_view a = argv[i];
             if (a == "--model-dir" && i + 1 < argc) opt.model_dir = argv[++i];
@@ -507,6 +512,8 @@ int main(int argc, char** argv) {
             else if (a == "--no-mtp") opt.mtp = false;
             else if (a == "--draft-graph") draft_graph = true;
             else if (a == "--rounds-only") rounds_only = true;
+            else if (a == "--text" && i + 1 < argc) text_file = argv[++i];
+            else if (a == "--logit-dump" && i + 1 < argc) logit_dump = argv[++i];
             else if (a == "--delta-sweep" && i + 1 < argc) {
                 std::string_view list = argv[++i];
                 while (!list.empty()) {
@@ -521,6 +528,65 @@ int main(int argc, char** argv) {
 
         ModelRuntime rt(opt);
         StepRunner runner(rt, /*use_graphs=*/true, rt.options().mtp, false, rt.has_dflash());
+
+        if (!logit_dump.empty()) {
+            // Exactness dump: real text tokens (--text), `ctx_pos` of them as the cached context
+            // (prefilled in prefill_chunk slices), then one delta chunk per --delta-sweep size
+            // with every row's FP32 logits written to --logit-dump, then the state bytes hash and
+            // 64 greedy tokens (first_token + T=1 steps). Two runs (switch off/on) compare with
+            // bench/logit_compare.py.
+            auto read = [](const std::filesystem::path& f) {
+                std::ifstream in(f, std::ios::binary);
+                std::stringstream ss;
+                ss << in.rdbuf();
+                return ss.str();
+            };
+            const std::filesystem::path tdir = std::filesystem::path(opt.model_dir) / "tokenizer-compat";
+            const std::string tj = read(tdir / "tokenizer.json"), tc = read(tdir / "tokenizer_config.json");
+            std::string gc = read(tdir / "generation_config.json");
+            if (gc.empty()) gc = read(std::filesystem::path(opt.model_dir) / "generation_config.json");
+            const text::Tokenizer tok(text::TokenizerResources{tj, tc, gc});
+            const std::vector<int> ids = tok.encode(read(text_file));
+            int64_t need = ctx_pos;
+            for (int32_t T : delta_sweep) need += T;
+            if (int64_t(ids.size()) < need + 1) throw std::invalid_argument("--text too short");
+            rt.reset_sequence();
+            rt.prefill(std::span<const int32_t>(ids.data(), std::size_t(ctx_pos)));
+            std::ofstream out(logit_dump, std::ios::binary);
+            std::vector<float> row(std::size_t(dims::kVocab));
+            std::size_t off = std::size_t(ctx_pos);
+            int64_t rows_written = 0;
+            PrefillHooks hooks;
+            hooks.on_logits = [&](int32_t, int32_t rows, const float* logits) {
+                for (int32_t r = 0; r < rows; ++r) {
+                    CUDA_CHECK(cudaMemcpy(row.data(), logits + std::size_t(r) * dims::kVocab,
+                                          row.size() * 4, cudaMemcpyDeviceToHost));
+                    out.write(reinterpret_cast<const char*>(row.data()), std::streamsize(row.size() * 4));
+                    ++rows_written;
+                }
+            };
+            for (int32_t T : delta_sweep) {
+                rt.prefill(std::span<const int32_t>(ids.data() + off, std::size_t(T)), &hooks);
+                off += std::size_t(T);
+            }
+            std::vector<unsigned char> snap(rt.snapshot_bytes());
+            rt.snapshot_to(snap.data());
+            uint64_t h = 1469598103934665603ULL;
+            for (unsigned char c : snap) { h ^= c; h *= 1099511628211ULL; }
+            auto f = runner.first_token(rt.position());
+            int32_t a = f.licensed[0];
+            std::cout << "logit-dump rows " << rows_written << " state_hash " << std::hex << h
+                      << std::dec << " state_bytes " << snap.size() << "\ngreedy " << a;
+            for (int i = 1; i < 64; ++i) {
+                auto r = runner.step(a, {}, false);
+                a = r.licensed[r.count - 1];
+                std::cout << ' ' << a;
+            }
+            std::cout << '\n';
+            std::ofstream(logit_dump + ".state", std::ios::binary)
+                .write(reinterpret_cast<const char*>(snap.data()), std::streamsize(snap.size()));
+            return 0;
+        }
 
         // Prefill `ctx_pos` tokens
         std::vector<int32_t> prompt(std::size_t(ctx_pos), 100);
