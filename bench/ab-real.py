@@ -321,7 +321,18 @@ def flipped_runs(records):
     return out
 
 
-def verdict(point, lo, hi):
+MIN_EFFECT_PCT = 0.3        # the smallest |delta| any verdict may call a WIN or LOSS
+
+
+def min_effect_pct(pair_sd_pct, n_pairs):
+    """Verdict floor: max(0.3 %, 3 x per-pair sd / sqrt(n)). With identical token paths the per-pair sd is
+    ~0.13 % and the CI gets narrower than the run-to-run drift of a server (an A/A printed WIN +0.05 %);
+    a difference below the floor is not a result, whatever the CI says."""
+    se = 3.0 * pair_sd_pct / math.sqrt(n_pairs) if n_pairs > 0 else float("inf")
+    return max(MIN_EFFECT_PCT, se)
+
+
+def verdict(point, lo, hi, floor_pct=0.0):
     pct = lambda x: 100.0 * (x - 1.0)
     if lo > 1.0:
         v = "WIN"
@@ -330,6 +341,8 @@ def verdict(point, lo, hi):
     else:   # a CI spanning 0 is not evidence of no difference: say what this run could have seen
         res = max(pct(point) - pct(lo), pct(hi) - pct(point))
         v = f"INCONCLUSIVE (CI spans 0; this run resolves only |delta| > ~{res:.1f}%)"
+    if v in ("WIN", "LOSS") and abs(pct(point)) < floor_pct:
+        v = f"INCONCLUSIVE (|delta| {abs(pct(point)):.2f}% < minimum effect {floor_pct:.2f}%)"
     return f"B vs A: {pct(point):+.1f}% [{pct(lo):+.1f}, {pct(hi):+.1f}] -> {v}", v.split()[0]
 
 
@@ -347,7 +360,10 @@ def summarize(records, prompts, seeds, n_boot=10000, same_path_needed=0.9):
     flips = flipped_runs(records)
     primary = "geomean_pair_ratio" if same >= same_path_needed else "tokens_weighted_ratio"
     point, lo, hi = g if primary == "geomean_pair_ratio" else t
-    line, word = verdict(point, lo, hi)
+    logs = [math.log(p["ratio"]) for p in pairs]
+    pair_sd = 100 * max(0.0, sum(x * x for x in logs) / len(logs) - (sum(logs) / len(logs)) ** 2) ** 0.5
+    floor = min_effect_pct(pair_sd, len(pairs))
+    line, word = verdict(point, lo, hi, floor)
     failed = {}                                   # run -> failed requests; a short run shifts the prompt mix
     for r in records:
         if r["decode"] <= 0:
@@ -388,7 +404,7 @@ def summarize(records, prompts, seeds, n_boot=10000, same_path_needed=0.9):
         "pairs_only_ci": {"geomean_pair_ratio": [g_pairs[1], g_pairs[2]], "tokens_weighted_ratio": [t_pairs[1], t_pairs[2]]},
         "runs_per_side": runs_per_side, "failed_requests_per_run": failed,
         "flipped_runs": flips,
-        "primary": primary, "verdict": word, "verdict_line": line, "per_prompt": per_prompt,
+        "primary": primary, "min_effect_pct": floor, "verdict": word, "verdict_line": line, "per_prompt": per_prompt,
         "pair_log_ratio_sd_pct": 100 * (sum(math.log(p["ratio"]) ** 2 for p in pairs) / len(pairs)
                                         - (sum(math.log(p["ratio"]) for p in pairs) / len(pairs)) ** 2) ** 0.5,
     }
@@ -596,6 +612,7 @@ def main(argv=None):
     order = run_order(args.rounds)
     plan = [(s, k) for s in args.seed_list for k in args.prompts]
     meta = {"tag": args.tag, "a": os.path.abspath(args.a), "b": os.path.abspath(args.b), "env_a": env_a, "env_b": env_b,
+            "warmup_seed_fixed": {sd: bench.warmup_seed_fixed(bench.server_env(e)) for sd, e in (("A", env_a), ("B", env_b))},
             "rounds": args.rounds, "order": order, "prompts": args.prompts, "seeds": args.seed_list,
             "max_tokens": args.max_tokens or None, "temperature": bench.REAL_TEMP, "top_p": bench.REAL_TOP_P,
             "warmup": args.warmup, "server_cmd_a": cmd_fn(args.a, args.port), "started": time.strftime("%Y-%m-%d %H:%M:%S")}

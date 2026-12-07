@@ -401,9 +401,22 @@ def server_cmd(serve, stem, port, agent=False):
 
 def server_env(extra=None):
     # The loop guard stays off: a bench measures what the model writes, to its last token.
+    # PICKLE_DET_WARMUP=1: the server's startup warmup uses a fixed seed, so every fresh bench server
+    # samples the same token path (sup-fast-path: a random warmup seed made ~1 in 4 servers "flip" to a
+    # different path for every request, 1-5 % per run). Overridable: PICKLE_DET_WARMUP=0 in the caller's
+    # environment or in `extra`. The live server's default is unchanged (off).
     env = dict(os.environ, PICKLE_LOOP_GUARD="0", PATH=f"{B}/venv/bin:/opt/cuda/bin:" + os.environ["PATH"])
+    env.setdefault("PICKLE_DET_WARMUP", "1")
     env.update(extra or {})
     return env
+
+
+def warmup_seed_fixed(env):
+    """True when a server started with `env` gives its startup warmup a fixed seed."""
+    try:
+        return int(env.get("PICKLE_DET_WARMUP", "0") or 0) != 0
+    except ValueError:
+        return False
 
 
 def bench(label, stem):
@@ -411,7 +424,7 @@ def bench(label, stem):
     log = open(OUT + ".server.log", "w")
     p = subprocess.Popen(server_cmd(SERVE, stem, PORT, agent=AGENT_ONLY), stdout=log, stderr=log, env=env,
                          start_new_session=True)
-    res = {"pack": stem}
+    res = {"pack": stem, "warmup_seed_fixed": warmup_seed_fixed(env)}
     try:
         if not wait_loaded(p):
             res["error"] = "did not load"
