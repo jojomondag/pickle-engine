@@ -10,7 +10,7 @@ Method (simple script detection, stated in PROGRESS.md):
   euc_jis_2004, i.e. Chinese-only forms such as simplified characters) count.
 - Other foreign script = kana outside Japanese, Hangul outside Korean, Thai outside Thai, Cyrillic,
   Arabic, Hebrew, Devanagari anywhere.
-- English word = a lower-cased Latin word of >= 3 letters from a fixed list of common English words
+- English word = a lower-cased whole ASCII word of >= 3 letters from a fixed list of common English words
   (EN below, minus words that are also ordinary words in that language), not written in ALL CAPS,
   not inside `code`, and not present in the prompt. Counted in sv, de, ja, ko, th.
 A response "leaks" when it has at least one hit; the table gives leaking responses / responses.
@@ -43,9 +43,10 @@ whether although though unless until since while yet nor
 """.split())
 # ordinary words of the language that collide with an English word above
 COLLIDE = {
-    "sv": set("for man bad hard lite little sin sent mean slut hit bra glad kind under".split()),
+    "sv": set("for man bad hard lite sin sent mean slut hit bra glad kind under just let problem problems person "
+              "start set slut gift fast".split()),
     "de": set("also was will man bad hat die see hand art kind still fast best rest list gift "
-              "under hard lift station wind".split()),
+              "under hard lift station wind problem person start".split()),
     "ja": set(), "ko": set(), "th": set(),
 }
 SCRIPTS = {
@@ -59,7 +60,7 @@ SCRIPTS = {
 }
 OWN = {"ja": {"kana"}, "ko": {"hangul"}, "th": {"thai"}, "sv": set(), "de": set()}
 HAN = re.compile(r"[㐀-䶿一-鿿豈-﫿\U00020000-\U0002ffff]")
-WORD = re.compile(r"[A-Za-z][A-Za-z']+")
+WORD = re.compile(r"[^\W\d_]+")   # whole words incl. non-ASCII letters (so "bestämma" is not "best")
 CODE = re.compile(r"`[^`]*`")
 
 
@@ -86,7 +87,7 @@ def english(text, lang, prompt):
     out = []
     for w in WORD.findall(text):
         lw = w.lower()
-        if len(lw) < 3 or w.isupper() or lw in pw or lw in COLLIDE[lang]:
+        if len(lw) < 3 or not lw.isascii() or w.isupper() or lw in pw or lw in COLLIDE[lang]:
             continue
         if lw in EN:
             out.append(lw)
