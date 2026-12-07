@@ -45,6 +45,8 @@ struct alignas(16) StepOutDev {
   int32_t target[kStepMaxTokens];    // per-column argmax of the verify logits (diagnostics)
   float target_gap[kStepMaxTokens];  // optional diagnostics: top-1 minus top-2 before MTP
   float draft_conf[kStepMaxTokens];  // DFlash2: selected-token prob per draft slot (0 = none)
+  int32_t probe_id[kStepMaxTokens][2];  // PICKLE_GREEDY_PROBE: full-head top-2 ids per row
+  float probe_v[kStepMaxTokens][2];     // PICKLE_GREEDY_PROBE: full-head top-2 logits per row
 };
 
 // Device scratch of the step (MTP bridge/AR bookkeeping).
@@ -81,6 +83,8 @@ void step_finish_single(const StepInDev* in, StepOutDev* out, cudaStream_t s);
 
 // Optional verification diagnostics. No launch on the production path.
 void step_logit_gaps(const float* logits, int32_t rows, StepOutDev* out, cudaStream_t s);
+// PICKLE_GREEDY_PROBE (diagnostic): top-2 ids and logits of each row -> out->probe_id/probe_v.
+void step_logit_probe(const float* logits, int32_t rows, StepOutDev* out, cudaStream_t s);
 
 // After speculative_accept (verify, T = k + 1): GDN fold commit count = accepted + 1.
 void step_set_gdn_commit(const StepOutDev* out, kernels::GdnStepControl* control, cudaStream_t s);

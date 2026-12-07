@@ -28,9 +28,15 @@ struct StepResult {
   int32_t mtp_count = 0;  // valid drafts; zero when drafting would exceed the context
   float target_gap[kStepMaxTokens] = {};  // populated only with logit diagnostics enabled
   float draft_conf[kStepMaxTokens] = {};  // DFlash2: selected-token prob per draft slot (0 = none)
+  int32_t probe_id[kStepMaxTokens][2] = {};  // PICKLE_GREEDY_PROBE: full-head top-2 per row
+  float probe_v[kStepMaxTokens][2] = {};
   double seconds = 0;    // launch -> outputs available
   [[nodiscard]] std::span<const int32_t> tokens() const { return {licensed, std::size_t(count)}; }
 };
+
+// PICKLE_GREEDY_PROBE=1 (diagnostic): every step also runs the full lm_head and reports each row's
+// top-2 ids and logits in StepResult::probe_id/probe_v.
+bool greedy_probe();
 
 class StepRunner {
  public:

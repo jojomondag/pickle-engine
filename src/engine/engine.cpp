@@ -649,6 +649,21 @@ void Engine::Impl::process(RequestState& rq) {
         local_.prefill_seconds += result.timings.prefill_seconds;
 
         TokenId anchor = step.licensed[0];
+        // PICKLE_GREEDY_PROBE=1 (diagnostic, sup-greedy-width): one line per generated position
+        // with the width of the pass that produced it, the chosen token and the full-head top-2.
+        const auto probe_log = [&](const model::StepResult& sr, std::int32_t first_pos, int width) {
+            for (int j = 0; j < sr.count; ++j) {
+                std::uint32_t b1 = 0;
+                std::memcpy(&b1, &sr.probe_v[j][0], sizeof(b1));
+                spdlog::info("gprobe p={} T={} j={} c={} a={} {:.5f} b={} {:.5f} x={:08x}",
+                             first_pos + j, width, j, sr.licensed[j], sr.probe_id[j][0],
+                             sr.probe_v[j][0], sr.probe_id[j][1], sr.probe_v[j][1], b1);
+            }
+        };
+        if (model::greedy_probe()) {
+            spdlog::info("gprobe begin n={}", n);
+            probe_log(step, rt_->position(), 0);
+        }
         seq_.push_back(anchor);
         std::array<std::int32_t, model::kStepMaxTokens> mtp_drafts{};
         std::array<float, model::kStepMaxTokens> mtp_conf{};
@@ -767,10 +782,20 @@ void Engine::Impl::process(RequestState& rq) {
                 look_n = until_stop(look.data(), look_n);
                 if (look_n > 0) look_p = std::exp(lookup_.log_probability());
             }
-            const engine::SpecDecision choice = controller_->decide(
+            engine::SpecDecision choice = controller_->decide(
                 until_stop(mtp_drafts.data(), std::min(mtp_available, kmax)), look_n, look_p, 0,
                 rt_->has_dflash() && mtp_available > 0 ? mtp_conf.data() : nullptr,
                 rq.sampling.temperature <= 0.0f);
+            // PICKLE_PROBE_K1_AFTER=<n> (diagnostic): plain width-1 steps once n tokens are generated,
+            // so a state built by wide verify passes can be compared with one built at width 1.
+            static const long kK1After = [] {
+                const char* v = std::getenv("PICKLE_PROBE_K1_AFTER");
+                return (v != nullptr && *v) ? std::atol(v) : -1L;
+            }();
+            if (kK1After >= 0 && long(generated.size()) >= kK1After) {
+                choice.source = engine::SpecSource::None;
+                choice.k      = 0;
+            }
             record_timed();
             static const bool kLookupSplice = [] {
                 const char* v = std::getenv("WEZGINE_LOOKUP_SPLICE");
@@ -830,9 +855,11 @@ void Engine::Impl::process(RequestState& rq) {
                 drafts = std::span<const std::int32_t>(look.data(), std::size_t(choice.k));
             }
 
+            const std::int32_t probe_p0 = rt_->position();
             const model::StepResult r =
                 runner_->step(anchor, drafts, choice.source == engine::SpecSource::Mtp);
             const int width = 1 + choice.k;
+            if (model::greedy_probe()) probe_log(r, probe_p0 + 1, int(drafts.size()) + 1);
             ++local_.decode_steps;
             local_.committed_decode_tokens += static_cast<std::uint64_t>(r.count);
             timed = {width, r.seconds};

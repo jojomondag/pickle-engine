@@ -25,6 +25,7 @@
 #include <cuda_fp8.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <stdexcept>
 
@@ -368,7 +369,11 @@ __device__ __forceinline__ float warp_sum_32(float v) {
   return v;
 }
 
-template <int T>
+// NCands: screen candidates per row (kScreenCands = top-2 per stage-1 CTA, kScreenSampledCands =
+// top-4). Inject: also score the verify drafts as candidates of every row. Injection makes a row's
+// argmax depend on the drafts offered (a draft the screen missed can win only when it is offered), so
+// greedy text depends on the verify width; PICKLE_GREEDY_NO_INJECT=1 turns it off (sup-greedy-width).
+template <int T, int NCands = kScreenCands, bool Inject = true>
 __launch_bounds__(256) __global__
     void screen_fp8_stage2_greedy_kernel(const __nv_bfloat16* __restrict__ mix,
                                          const std::uint8_t* __restrict__ lm_codes,
@@ -391,10 +396,10 @@ __launch_bounds__(256) __global__
   const int r    = int(blockIdx.x) * 8 + warp;
 
   std::int32_t tok = -1;
-  if (r < kScreenCands) {
+  if (r < NCands) {
     tok = scratch->screen_ids[col][r];
-  } else if constexpr (T > 1) {
-    const int d = r - kScreenCands;
+  } else if constexpr (T > 1 && Inject) {
+    const int d = r - NCands;
     if (d < T - 1) tok = in->drafts[d];
   }
 
@@ -507,13 +512,45 @@ void launch_screened(const __nv_bfloat16* mix, const std::uint8_t* q2_codes,
                      StepOutDev* out, StepScratch* scratch, kernels::GdnStepControl* gdn_control,
                      const kernels::SamplingConfig* config, bool do_mtp_transition,
                      cudaStream_t s) {
-  CUDA_CHECK(kernels::pdl_launch(
-      screen_q2_stage1_mma_kernel<T>, dim3(kScreenCtas), dim3(256), 0, s, mix,
-      reinterpret_cast<const uint2*>(q2_codes),
-      reinterpret_cast<const std::uint32_t*>(q2_scales), vocab, scratch));
-  CUDA_CHECK(kernels::pdl_launch(screen_fp8_stage2_greedy_kernel<T>, dim3(kStage2Cta, T), dim3(256),
-                                 0, s, mix, lm_codes, lm_scales, in, out, scratch, gdn_control,
-                                 config, do_mtp_transition ? 1 : 0));
+  // PICKLE_GREEDY_NO_INJECT=1: the drafts are not extra candidates (width-invariant argmax).
+  // PICKLE_SCREEN_TOP4=1: keep the top-4 proxy scores per stage-1 CTA instead of the top-2.
+  static const bool kNoInject = [] {
+    const char* v = std::getenv("PICKLE_GREEDY_NO_INJECT");
+    return v != nullptr && std::atoi(v) != 0;
+  }();
+  static const bool kTop4 = [] {
+    const char* v = std::getenv("PICKLE_SCREEN_TOP4");
+    return v != nullptr && std::atoi(v) != 0;
+  }();
+  const auto* q2c = reinterpret_cast<const uint2*>(q2_codes);
+  const auto* q2s = reinterpret_cast<const std::uint32_t*>(q2_scales);
+  const int32_t mtp = do_mtp_transition ? 1 : 0;
+  if (kTop4) {
+    CUDA_CHECK(kernels::pdl_launch(screen_q2_stage1_mma_kernel<T, 4>, dim3(kScreenCtas), dim3(256), 0,
+                                   s, mix, q2c, q2s, vocab, scratch));
+  } else {
+    CUDA_CHECK(kernels::pdl_launch(screen_q2_stage1_mma_kernel<T>, dim3(kScreenCtas), dim3(256), 0, s,
+                                   mix, q2c, q2s, vocab, scratch));
+  }
+  constexpr int kCta2 = (kScreenCands + kStepMaxTokens + 7) / 8;
+  constexpr int kCta4 = (kScreenSampledCands + kStepMaxTokens + 7) / 8;
+  if (kTop4 && kNoInject) {
+    CUDA_CHECK(kernels::pdl_launch(screen_fp8_stage2_greedy_kernel<T, kScreenSampledCands, false>,
+                                   dim3(kCta4, T), dim3(256), 0, s, mix, lm_codes, lm_scales, in, out,
+                                   scratch, gdn_control, config, mtp));
+  } else if (kTop4) {
+    CUDA_CHECK(kernels::pdl_launch(screen_fp8_stage2_greedy_kernel<T, kScreenSampledCands, true>,
+                                   dim3(kCta4, T), dim3(256), 0, s, mix, lm_codes, lm_scales, in, out,
+                                   scratch, gdn_control, config, mtp));
+  } else if (kNoInject) {
+    CUDA_CHECK(kernels::pdl_launch(screen_fp8_stage2_greedy_kernel<T, kScreenCands, false>,
+                                   dim3(kCta2, T), dim3(256), 0, s, mix, lm_codes, lm_scales, in, out,
+                                   scratch, gdn_control, config, mtp));
+  } else {
+    CUDA_CHECK(kernels::pdl_launch(screen_fp8_stage2_greedy_kernel<T>, dim3(kStage2Cta, T), dim3(256),
+                                   0, s, mix, lm_codes, lm_scales, in, out, scratch, gdn_control,
+                                   config, mtp));
+  }
 }
 
 template <int T>
