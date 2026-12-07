@@ -350,24 +350,49 @@ struct PinnedPrealloc {
     double ms         = 0.0;
     std::string error;
 
-    static PinnedPrealloc run(const Plan& plan, int device) {
+    // Builds the buffers on `threads` threads (mmap + page faults in parallel, registration
+    // serialised in the driver). Order of the result vectors is irrelevant.
+    static PinnedPrealloc run(const Plan& plan, int device, unsigned threads) {
         PinnedPrealloc out;
         const auto t0 = std::chrono::steady_clock::now();
-        try {
-            if (cudaSetDevice(device) != cudaSuccess) throw std::runtime_error("cudaSetDevice failed");
-            const auto fill = [&](std::vector<std::unique_ptr<PinnedHostBuffer>>& v, std::size_t n,
-                                  std::size_t bytes) {
-                for (std::size_t i = 0; i < n && bytes > 0; ++i) {
-                    v.push_back(std::make_unique<PinnedHostBuffer>(bytes));
-                    out.bytes += bytes;
+        struct Job {
+            std::vector<std::unique_ptr<PinnedHostBuffer>>* into;
+            std::size_t bytes;
+        };
+        std::vector<Job> jobs;
+        // Engine-critical first: SessionStore buffers, then KV chunks, then spare snapshots.
+        for (std::size_t i = 0; i < plan.store && plan.snap_bytes > 0; ++i) jobs.push_back({&out.store, plan.snap_bytes});
+        for (std::size_t i = 0; i < plan.chunks; ++i)
+            jobs.push_back({&out.chunks, engine::ConversationCache::kChunkBytes});
+        for (std::size_t i = 0; i < plan.spare && plan.snap_bytes > 0; ++i) jobs.push_back({&out.spare, plan.snap_bytes});
+        std::atomic<std::size_t> next{0};
+        std::atomic<bool> stop{false};
+        std::mutex mu;
+        const auto worker = [&] {
+            if (cudaSetDevice(device) != cudaSuccess) {
+                std::lock_guard lock(mu);
+                if (out.error.empty()) out.error = "cudaSetDevice failed";
+                stop = true;
+                return;
+            }
+            for (std::size_t j = next++; j < jobs.size() && !stop; j = next++) {
+                try {
+                    auto buffer = std::make_unique<PinnedHostBuffer>(PinnedHostBuffer::Registered{},
+                                                                     jobs[j].bytes);
+                    std::lock_guard lock(mu);
+                    jobs[j].into->push_back(std::move(buffer));
+                    out.bytes += jobs[j].bytes;
+                } catch (const std::exception& error) {
+                    std::lock_guard lock(mu);
+                    if (out.error.empty()) out.error = error.what();  // the rest is pinned lazily
+                    stop = true;
                 }
-            };
-            fill(out.store, plan.store, plan.snap_bytes);
-            fill(out.chunks, plan.chunks, engine::ConversationCache::kChunkBytes);
-            fill(out.spare, plan.spare, plan.snap_bytes);
-        } catch (const std::exception& error) {
-            out.error = error.what();  // keep what was pinned; the rest is pinned lazily
-        }
+            }
+        };
+        std::vector<std::thread> pool;
+        for (unsigned t = 1; t < std::max(1u, threads); ++t) pool.emplace_back(worker);
+        worker();
+        for (auto& t : pool) t.join();
         out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
                      .count();
         return out;
@@ -484,8 +509,12 @@ void Engine::Impl::start_runtime() {
             plan.chunks = chunks;
         }
         const int device = options.device;
-        prealloc = std::async(std::launch::async, [plan, device] {
-            return PinnedPrealloc::run(plan, device);
+        unsigned threads = 8;
+        if (const char* e = std::getenv("PICKLE_PIN_PREALLOC_THREADS"); e != nullptr && *e) {
+            threads = static_cast<unsigned>(std::max(1L, std::strtol(e, nullptr, 10)));
+        }
+        prealloc = std::async(std::launch::async, [plan, device, threads] {
+            return PinnedPrealloc::run(plan, device, threads);
         });
     }
     runner_ = std::make_unique<model::StepRunner>(*rt_, options.use_cuda_graph, mtp,
