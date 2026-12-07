@@ -3291,3 +3291,10 @@ in the engine; it is switched on for the live server by one line in ~/.local/bin
 (PICKLE_LMHEAD_LORA, backup of the script kept). Owed: a paired speed comparison (the single runs gave real
 857 -> 825, inside one run's spread; draft acceptance unchanged 0.290 -> 0.288) and the unanalysed Thai /
 screen-miss runs.)
+
+(08:36, supervising session: LoRA released to :8090 (build 3f57784, PICKLE_LMHEAD_LORA set in
+~/.local/bin/basalt-serve). Paired off/on on aidator (bench/ab-real.py, 8 pairs, results/ab-1207-0829.json in the
+lora worktree there): tokens-weighted +3.0 % [-3.6, +10.1], acceptance 0.453/0.518/0.642 -> 0.470/0.543/0.653:
+INCONCLUSIVE, no measured loss. Desktop single run with the live configuration (bench-live-lora-0835): QA 20/20,
+code 5/5, svg 1264, codegen 1112, longcode 1035, chat 593, prose 582, prefill 25651, real 810; agent-only run
+bench-live-lora-0832: fixed cost 4.6-6.2 ms per turn at 115K/172K, 0 cache misses in 64 turns.)
