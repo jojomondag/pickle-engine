@@ -521,31 +521,6 @@ def parse_env(items):
     return env
 
 
-def agent_wall_summary(records, n_boot=10000, rng_seed=12345):
-    """Agent workload: per (turn, seed) pair the mean turn wall time per side over its runs; the
-    statistic is the geomean of the B/A wall ratios (<1 = B faster) with a pair bootstrap CI, plus
-    per-side medians of wall, fixed cost, prefill and decode ms and the same-path fraction."""
-    by = {}
-    for r in records:
-        if r.get("error") or not r.get("wall"):
-            continue
-        by.setdefault((r["prompt"], r["seed"]), {}).setdefault(r["side"], []).append(r)
-    pairs = [(sum(x["wall"] for x in v["A"]) / len(v["A"]), sum(x["wall"] for x in v["B"]) / len(v["B"]),
-              {x["path"] for x in v["A"]} == {x["path"] for x in v["B"]})
-             for v in by.values() if "A" in v and "B" in v]
-    if not pairs:
-        return {"error": "no pairs"}
-    logr = [math.log(b / a) for a, b, _ in pairs]
-    rng = random.Random(rng_seed)
-    boots = sorted(math.exp(sum(rng.choice(logr) for _ in logr) / len(logr)) for _ in range(n_boot))
-    med = lambda side, k: round(statistics.median(r[k] for r in records if r["side"] == side and not r.get("error")
-                                                  and k in r), 2)
-    return {"pairs": len(pairs), "wall_ratio_b_over_a": round(math.exp(sum(logr) / len(logr)), 4),
-            "ci95": [round(boots[int(0.025 * n_boot)], 4), round(boots[int(0.975 * n_boot)], 4)],
-            "same_path": round(sum(1 for *_, same in pairs if same) / len(pairs), 3),
-            **{f"{side}_{k}_med": med(side, k) for side in "AB" for k in ("wall", "fixed_ms", "prompt_ms", "predicted_ms")}}
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split("\n\n", 1)[1])
@@ -558,8 +533,10 @@ def main(argv=None):
     ap.add_argument("--seed-base", type=int, default=1, help="first seed (default 1 = bench.py's seeds 1-4 first)")
     ap.add_argument("--prompts", default=",".join(bench.REAL), help="comma list of bench.REAL keys")
     ap.add_argument("--max-tokens", type=int, default=0, help="override bench's max tokens (0 = bench's, 1500)")
-    ap.add_argument("--workload", choices=["real", "agent"], default="real",
-                    help="real = bench.REAL prompts; agent = bench.py real_agent sessions (pairs = (turn, seed))")
+    ap.add_argument("--workload", choices=["real", "agent", "agent2"], default="real",
+                    help="real = bench.REAL prompts; agent = bench.py real_agent sessions (pairs = (turn, seed)); "
+                         "agent2 = real_agent2 (bench/agent2.py, the representative agent shape; seed s replays history "
+                         "(s-1)%%3 at its depth with sampling seed s; pairs = (turn, seed))")
     ap.add_argument("--agent-depth", type=int, default=150000, help="agent: stable prefix size in tokens")
     ap.add_argument("--agent-turns", type=int, default=12, help="agent: scored short turns per session")
     ap.add_argument("--agent-nothink", action="store_true",
@@ -628,7 +605,7 @@ def main(argv=None):
 
     bench.PORT = args.port               # bench.post() reads the module global at call time
     stem = args.pack
-    agent = args.workload == "agent"
+    agent = args.workload in ("agent", "agent2")
     if agent:
         args.prompts = [f"t{i}" for i in range(1, args.agent_turns + 1)]
         args.warmup = 0            # the session's first (full-prefix) turn is unscored and warms up
@@ -669,11 +646,18 @@ def main(argv=None):
                 run["gpu"] = gpu_state(not args.no_gpu_tools)
                 mine = []
                 if agent:
-                    for seed in args.seed_list:
+                    seeds = args.seed_list
+                    if args.workload == "agent2":   # group by history: one full prefill per history and run
+                        seeds = sorted(seeds, key=lambda s: ((s - 1) % 3, s))
+                    for seed in seeds:
                         try:
-                            first, recs = bench.agent_session(args.agent_depth, args.agent_turns, seed,
-                                                              timeout=args.request_timeout,
-                                                              nothink=args.agent_nothink)
+                            if args.workload == "agent2":
+                                first, recs = bench.agent2_session(seed - 1, args.agent_turns, seed,
+                                                                   timeout=args.request_timeout, nothink=args.agent_nothink)
+                            else:
+                                first, recs = bench.agent_session(args.agent_depth, args.agent_turns, seed,
+                                                                  timeout=args.request_timeout,
+                                                                  nothink=args.agent_nothink)
                         except Exception as e:
                             if p.poll() is not None:
                                 raise RuntimeError(f"server died during run {idx} (log {logpath})")
@@ -713,9 +697,6 @@ def main(argv=None):
             save()
         s, pairs = summarize(records, args.prompts, args.seed_list, args.bootstrap)
         result["summary"], result["pairs"] = s, pairs
-        if agent:
-            result["agent_wall"] = agent_wall_summary(records, args.bootstrap)
-            log("agent turn wall: " + json.dumps(result["agent_wall"]))
         result["wall_s"] = time.time() - t_start
         save()
         if "error" in s:
