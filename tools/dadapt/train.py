@@ -14,6 +14,7 @@ from safetensors import safe_open
 ap = argparse.ArgumentParser()
 ap.add_argument("--train", nargs="+", required=True); ap.add_argument("--test", nargs="+", required=True)
 ap.add_argument("--val-frac", type=float, default=0.2)
+ap.add_argument("--val-sess", default="", help="comma list of training sessions used as validation (step selection)")
 ap.add_argument("--steps", type=int, default=600); ap.add_argument("--bs", type=int, default=4096)
 ap.add_argument("--lr", type=float, default=3e-4); ap.add_argument("--wd", type=float, default=1e-2)
 ap.add_argument("--slr", type=float, default=1e-2)
@@ -53,7 +54,7 @@ def load(specs, tag):
         d["file"] = np.full(len(d["y"]), si, np.int64); d["turn0"] = d["turn"].astype(np.int64)
         if "cls" not in d:
             d["cls"] = np.full(len(d["y"]), -1, np.int8)
-        d.pop("sess", None); d.pop("tin", None)
+        d["sessv"] = d.pop("sess").astype(np.int64) if "sess" in d else np.full(len(d["y"]), -1, np.int64); d.pop("tin", None)
         d["turn"] = d["turn"].astype(np.int64) + 100000 * si
         d["block"] = d["block"].astype(np.int64) + 10_000_000 * si
         parts.append(d)
@@ -151,6 +152,9 @@ if DROP:
 # validation = last val_frac of the training turns (by turn id), for step selection only
 ut = np.unique(tr_np["turn"]); nval = max(1, int(len(ut) * a.val_frac)); vturns = set(ut[-nval:])
 vm = np.array([t in vturns for t in tr_np["turn"]])
+if a.val_sess:   # validation = whole training sessions (all files), so no prompt is in both train and val
+    vm = np.isin(tr_np["sessv"], [int(x) for x in a.val_sess.split(",")])
+print(f"validation: {len(np.unique(tr_np['turn'][vm]))} turns" + (f" (sessions {a.val_sess})" if a.val_sess else " (last turns)"))
 TR = to_dev({k: v[~vm] for k, v in tr_np.items()}); VA = to_dev({k: v[vm] for k, v in tr_np.items()}); TE = to_dev(te_np)
 print(f"train slots {len(TR['y'])}  val slots {len(VA['y'])}  y-in-cands train {TR['ycand'].any(-1).float().mean():.3f} test {TE['ycand'].any(-1).float().mean():.3f}")
 
@@ -221,7 +225,7 @@ with torch.no_grad():
     al0, t0_ = metrics(TE, m.scores(TE, stock=True)); al1, t1_ = metrics(TE, m.scores(TE)); sl = TE["slot_np"]
     print("TEST per-slot alpha stock/tuned:", " ".join(f"{i}:{al0[sl == i].mean():.3f}/{al1[sl == i].mean():.3f}" for i in range(7)))
 with torch.no_grad():
-    tr = report("train(in-sample)", TR, m.scores(TR, stock=True), m.scores(TR), boot=200)
+    tr = report("train(in-sample)", TR, m.scores(TR, stock=True), m.scores(TR), boot=200) if len(TR["y"]) else {}
     te = report("TEST", TE, m.scores(TE, stock=True), m.scores(TE))
 print("JSON " + json.dumps(dict(args=vars(a), train=tr, test=te, best_step=best[2])))
 if a.rounds:
@@ -305,7 +309,7 @@ if a.classes:
             continue
         v, ci = boot_ratio(E1[mk], E0[mk], np.ones(mk.sum()), np.ones(mk.sum()), BT[mk])
         tab[g] = dict(share=float(mk.mean()), stock=float(E0[mk].mean()), tuned=float(E1[mk].mean()), rel=v, ci=ci,
-                      delta_share=float((E1[mk] - E0[mk]).sum() / max(1e-9, (E1 - E0).sum())))
+                      delta_share=float((E1[mk] - E0[mk]).sum() / ((E1 - E0).sum() if abs((E1 - E0).sum()) > 1e-9 else 1.0)))
         print(f"  {g:9s} blocks {mk.mean():.3f}  acc/block {E0[mk].mean():.3f} -> {E1[mk].mean():.3f}  ({100*v:+.1f} % [{100*ci[0]:+.1f}, {100*ci[1]:+.1f}])  share of total gain {tab[g]['delta_share']:+.2f}")
     OUT["block_class"] = tab
 if a.qrounds:
