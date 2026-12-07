@@ -1,0 +1,87 @@
+
+=== r1-think (all): 48 requests (0 think), ctx 61791-120093, 2030 rounds, 8089 tokens, 3.985 tok/round, 903 tok/s (round time)
+  sources: L: 645 rounds acc 0.809, M: 1385 rounds acc 0.534
+  round us by width: T2=3237, T3=3572, T4=3823, T5=4173, T6=4501, T7=4715, T8=5237
+  generated tokens by class: xml 13.3%, name 1.1%, copy 63.6%, arg 21.3%, eot 0.7%
+  first-reject class  rounds  %rounds   %time  reached cond.acc
+  xml                    132     6.5%    6.5%      971    0.864
+  name                     4     0.2%    0.2%       84    0.952
+  copy                   368    18.1%   17.8%     4526    0.919
+  arg                    595    29.3%   27.0%     1543    0.614
+  eot                     13     0.6%    0.6%       47    0.723
+  none                   918    45.2%   47.8%        0      nan
+  rejections 1112; a >=4-token verbatim copy (earlier in context/output) was available at 360 (32.4%)
+    by anchor lookup: lookup matched, DFlash chosen 117, no lookup match at anchor 94, lookup at anchor diverged before 87, lookup chosen, proposal wrong 62
+    by a lookup at the rejection point: splice key finds it 151, key too short (<2 tokens match before) 128, key matches a different occurrence 81
+  oracle (equal round time)  tok/round   decode  decode time saved  turn wall saved   [time-adjusted decode]
+  lookup-choice                  4.461   +11.9%              10.7%             7.5%   [+9.1%]
+  splice-oracle                  4.408   +10.6%               9.6%             6.7%   [+8.0%]
+  splice-conf                    4.018    +0.8%               0.8%             0.6%
+  fix-xml                        4.161    +4.4%               4.2%             3.0%
+  fix-name                       3.987    +0.0%               0.0%             0.0%
+  fix-copy                       4.467   +12.1%              10.8%             7.6%
+  fix-arg                        4.669   +17.2%              14.7%            10.3%
+  fix-prose                      3.985    +0.0%               0.0%             0.0%
+  fix-think                      3.985    +0.0%               0.0%             0.0%
+  fix-think_end                  3.985    +0.0%               0.0%             0.0%
+  fix-eot                        3.991    +0.2%               0.2%             0.1%
+
+=== r2-think (all): 48 requests (1 think), ctx 92465-177131, 1875 rounds, 7310 tokens, 3.899 tok/round, 875 tok/s (round time)
+  sources: L: 582 rounds acc 0.748, M: 1293 rounds acc 0.532
+  round us by width: T2=3275, T3=3571, T4=3847, T5=4166, T6=4526, T7=4782, T8=5231
+  generated tokens by class: xml 15.2%, name 1.4%, copy 58.5%, arg 12.8%, prose 1.5%, think 9.9%, think_end 0.0%, eot 0.8%
+  first-reject class  rounds  %rounds   %time  reached cond.acc
+  xml                    121     6.5%    6.5%     1012    0.880
+  name                     2     0.1%    0.1%       95    0.979
+  copy                   410    21.9%   22.1%     3803    0.892
+  arg                    324    17.3%   16.8%      847    0.617
+  prose                   22     1.2%    1.1%       93    0.763
+  think                  216    11.5%   10.4%      645    0.665
+  think_end                0     0.0%    0.0%        1    1.000
+  eot                      9     0.5%    0.5%       43    0.791
+  none                   771    41.1%   42.6%        0      nan
+  rejections 1104; a >=4-token verbatim copy (earlier in context/output) was available at 480 (43.5%)
+    by anchor lookup: lookup matched, DFlash chosen 171, lookup at anchor diverged before 123, lookup chosen, proposal wrong 103, no lookup match at anchor 83
+    by a lookup at the rejection point: splice key finds it 223, key too short (<2 tokens match before) 158, key matches a different occurrence 99
+  oracle (equal round time)  tok/round   decode  decode time saved  turn wall saved   [time-adjusted decode]
+  lookup-choice                  4.488   +15.1%              13.1%             9.2%   [+11.8%]
+  splice-oracle                  4.475   +14.8%              12.9%             9.0%   [+12.1%]
+  splice-conf                    3.936    +1.0%               0.9%             0.7%
+  fix-xml                        4.075    +4.5%               4.3%             3.0%
+  fix-name                       3.900    +0.0%               0.0%             0.0%
+  fix-copy                       4.540   +16.4%              14.1%             9.9%
+  fix-arg                        4.363   +11.9%              10.6%             7.5%
+  fix-prose                      3.926    +0.7%               0.7%             0.5%
+  fix-think                      4.180    +7.2%               6.7%             4.7%
+  fix-think_end                  3.899    +0.0%               0.0%             0.0%
+  fix-eot                        3.903    +0.1%               0.1%             0.1%
+
+=== REAL pooled think: 96 requests (1 think), ctx 61791-177131, 3905 rounds, 15399 tokens, 3.943 tok/round, 889 tok/s (round time)
+  sources: L: 1227 rounds acc 0.781, M: 2678 rounds acc 0.533
+  round us by width: T2=3253, T3=3571, T4=3835, T5=4170, T6=4512, T7=4753, T8=5234
+  generated tokens by class: xml 14.2%, name 1.2%, copy 61.2%, arg 17.2%, prose 0.7%, think 4.7%, think_end 0.0%, eot 0.8%
+  first-reject class  rounds  %rounds   %time  reached cond.acc
+  xml                    253     6.5%    6.5%     1983    0.872
+  name                     6     0.2%    0.2%      179    0.966
+  copy                   778    19.9%   19.9%     8329    0.907
+  arg                    919    23.5%   22.1%     2390    0.615
+  prose                   22     0.6%    0.5%       93    0.763
+  think                  216     5.5%    5.0%      645    0.665
+  think_end                0     0.0%    0.0%        1    1.000
+  eot                     22     0.6%    0.5%       90    0.756
+  none                  1689    43.3%   45.3%        0      nan
+  rejections 2216; a >=4-token verbatim copy (earlier in context/output) was available at 840 (37.9%)
+    by anchor lookup: lookup matched, DFlash chosen 288, lookup at anchor diverged before 210, no lookup match at anchor 177, lookup chosen, proposal wrong 165
+    by a lookup at the rejection point: splice key finds it 374, key too short (<2 tokens match before) 286, key matches a different occurrence 180
+  oracle (equal round time)  tok/round   decode  decode time saved  turn wall saved   [time-adjusted decode]
+  lookup-choice                  4.474   +13.4%              11.9%             8.3%   [+10.4%]
+  splice-oracle                  4.440   +12.6%              11.2%             7.8%   [+10.0%]
+  splice-conf                    3.979    +0.9%               0.9%             0.6%
+  fix-xml                        4.120    +4.5%               4.3%             3.0%
+  fix-name                       3.945    +0.0%               0.0%             0.0%
+  fix-copy                       4.502   +14.2%              12.4%             8.7%
+  fix-arg                        4.522   +14.7%              12.8%             9.0%
+  fix-prose                      3.956    +0.3%               0.3%             0.2%
+  fix-think                      4.079    +3.4%               3.3%             2.3%
+  fix-think_end                  3.943    +0.0%               0.0%             0.0%
+  fix-eot                        3.949    +0.1%               0.1%             0.1%
