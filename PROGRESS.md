@@ -2035,3 +2035,104 @@ W3 coupled sampling (uncommitted step_graph + sim tools), W4 tier-hot (1 commit 
 (merged) -> W5 now takes queue item 7 (forced-token tool-call drafts, offline oracle first) and finishes the
 desktop A/A. Supervisor workers sup2..sup5 still hold aidator's queue; desktop server is down for the night.
 Merged now (tooling/docs only): sup-noise-floor follow-up, sup-real-agent-bench, iter29-research.
+
+### Supervisor worker: why some servers run 3 % faster (branch sup-fast-path @ 2003fd4)
+
+ANSWER: (b), content luck, no faster policy. Root cause found and fixed behind a switch: the server's own
+startup warmup request ("hi", 4 tokens) samples with a RANDOM seed.
+
+Evidence 1, the A/A logs (aa1+aa2, 16 servers, 24 requests each; measured from results/ab-aa*.json):
+| server set | tok/s | accept | drafts/step | tok/step | ms/step |
+|---|---|---|---|---|---|
+| 12 canonical servers (all identical path) | 801-805 | .530 | 3.436 | 2.818 | 3.50-3.52 |
+| aa1 4A flipped | 835.3 | .551 | 3.540 | 2.949 | 3.531 |
+| aa1 6B flipped | 822.6 | .540 | 3.528 | 2.902 | 3.528 |
+| aa2 3A flipped | 825.3 | .542 | 3.521 | 2.908 | 3.523 |
+| aa1 1B flipped | 799.1 | .528 | 3.373 | 2.780 | 3.478 |
+- Step time is NOT lower on flipped servers (equal or +0.4 %); per prompt, ms/step at equal drafts/step has the
+  same fit (real_code residual -0.4 us). All of the gain is tokens per step = acceptance, and per request the
+  speed follows acceptance on every seed. One flipped server was slower. Each flipped server has its OWN path
+  (0/24 paths shared between any two flipped servers), all diverge at the very first request.
+- The gain sits in real_code only (accept .519 canonical vs .553 flipped); chat and mixed equal. The canonical
+  path is one draw of the path distribution; 4 other draws average ~820 (sd ~15), so 801 is z ~ -1.2: the
+  canonical aidator path is simply a slightly below-average draw (inferred, not significant). Nothing to adopt.
+Evidence 2, the mechanism (bench/flip-probe.py: N fresh servers, same requests, PICKLE_SPEC_STATS=2 and a new
+PICKLE_TRACE_STEPS bit-level trace; all measured on aidator):
+- Flipped servers' startup warmup took 2 rounds ("21 00") instead of 1 ("22") with PICKLE_SPEC_K=7 (4/4 flipped
+  vs 0/12 normal), and its draft tokens differ server to server even with PICKLE_FILL_ALLOC=0 (so not
+  uninitialised memory) and with ASLR off (setarch -R: still 1/8 flipped). Warmup has no seed ->
+  translate.cpp random_seed() -> random sampling.
+- That randomness outlives the warmup through three channels: (1) the DFlash draft RNG is
+  sampling_uniform(seed, position, Draft, seq) with seq = ModelRuntime::next_seq(), a PROCESS-wide pass counter,
+  so one extra warmup pass shifts every later sampled draft of every request; (2) the SpeculationController
+  (acceptance, pooled_, conf_ema_) learns from the warmup; (3) first_token() never writes mtp_conf, so round 0
+  of every request decides its width from the PREVIOUS request's last draft confidences (here: the warmup's).
+  Because speculative sampling's realised text depends on the drafts offered, any of these gives a new path.
+  After the first block, everything is bit-identical across servers (8/8 traces equal from round 1 on).
+- Same-prompt same-seed requests sent twice to one server give DIFFERENT text (channel 1+2 by design), so a
+  request's path depends on everything the server did before it.
+Fix (behind a switch, default off): PICKLE_DET_WARMUP=1 gives the startup warmup a fixed seed.
+| probe (aidator) | servers | distinct paths per request | request-0 draft counts |
+|---|---|---|---|
+| default (p4ctl), 5 requests | 6 | 3 (2 servers flipped) | 1851/1853 + flipped |
+| PICKLE_DET_WARMUP=1 (p4det), 5 requests | 10 | 1 on all 5 requests | 1853 on all 10 |
+| earlier controls: p1def/p1k7/p1fill0/p2aslr/p3f3c | 8/8/8/8/6 | 0-3 flips per batch | varying |
+- ab-real A/A with the switch on both sides (--seeds 8 --rounds 2, 204 s): same token path 100 % (was 0 % by its
+  8-run rule), per-pair log-ratio sd 0.13 %, CI [+0.01, +0.11] %. It printed "WIN +0.05 %" on an A/A: run 0 was
+  800.2 vs 801.1-801.3 (first-run drift); the CI is now far narrower than run-to-run drift, so give the verdict a
+  floor (|delta| < 0.3 % = no difference) or cluster by run (the other worker's fix).
+- With the switch the fresh-server path equals the old canonical path (3be6042c / b27a4eac), so tonight's
+  baseline numbers stay comparable (~801 tok/s aidator).
+- Greedy untouched (warmup seed only; default off). Diagnostics added: PICKLE_TRACE_STEPS, PICKLE_FILL_ALLOC.
+What the orchestrator should do:
+1. Merge sup-fast-path and turn PICKLE_DET_WARMUP on for every bench (bench.py server_env and ab-real), or make
+   it the default; then a real-decode A/B of a numerics-neutral lever resolves ~0.2 % in 4 runs instead of 2 %.
+2. A lever that changes widths or numerics still changes the path (channel 1-3 make text depend on every earlier
+   pass), so those keep needing many seeds; to cut that too, key the draft RNG on (seed, position, slot) without
+   the process-wide seq (exactness argument: an unevaluated draft's uniform never influenced a committed token),
+   and write mtp_conf in first_token (stale-confidence bug, real but small). Not done here: both change sampled
+   output and need their own A/B.
+3. Do not chase the "fast state": it is a different random text, not a better controller.
+
+(00:56, supervising session, judged "why some servers run 3 % faster" (branch sup-fast-path @ 2003fd4):
+answer (b), no better policy: flipped servers have the SAME step time (3.52 vs 3.50 ms), they only sampled easier
+text (2.90-2.95 tokens per step vs 2.82). ROOT CAUSE of the flips, measured: the server's startup warmup request
+("hi") samples with a RANDOM seed, and its outcome persists: the DFlash draft draws are keyed by a process-wide
+pass counter, the SpeculationController learns from the warmup, and first_token never writes mtp_conf (round 0 of a
+request reuses the previous request's confidences). Fix: PICKLE_DET_WARMUP=1 -> 10 of 10 fresh servers identical
+(control 2 of 6 flipped); ab-real A/A then 100 % same path, per-pair sd 0.13 %. This turns the A/B resolution from
+~1.5-2 % into ~0.3 %. FOR THE LOOP: merge sup-fast-path when its follow-up lands (bench tools default to the fixed
+warmup seed, a 0.3 % verdict floor, the stale mtp_conf fix) and judge every lever with it from then on.)
+
+### Supervisor worker: sup-fast-path follow-ups (branch sup-fast-path @ a40a559, main + sup-noise-floor 265832c merged in)
+1. Bench servers fix the warmup seed by default: bench.py server_env sets PICKLE_DET_WARMUP=1 unless the caller's
+   env or --env-a/--env-b says otherwise (PICKLE_DET_WARMUP=0); bench.py results carry "warmup_seed_fixed",
+   ab-real meta carries it per side. The live server's default is unchanged (off).
+2. ab-real verdict floor: |delta| < max(0.3 %, 3 x per-pair sd / sqrt(pairs)) prints INCONCLUSIVE whatever the
+   CI says ("min_effect_pct" in the summary); 6 new unit checks, test_ab_real.py ALL PASSED. Aidator A/A
+   (--seeds 8 --rounds 2, outer flock + --no-lock, 203 s): same path 100 %, runs 801.1/803.4/802.0/800.4,
+   +0.23 % [-0.33, +0.88] -> INCONCLUSIVE, floor 0.30 %.
+3. Cause 3, stale round-0 confidence: PICKLE_FIRST_CONF=1 makes first_token() write the draft confidences of
+   its block (the draft kernel already computes them). Cause 1, process-wide pass counter in the draft RNG:
+   PICKLE_LOCAL_DRAFT_RNG=1 restarts it with every request. Both default off. Measured on aidator:
+   - Greedy: at fixed width (PICKLE_SPEC_K=7) base and both switches give bit-identical text and chunking on
+     chat/code/mixed (2+2 servers): the switches do not touch greedy numerics. At adaptive width the round-0
+     width can change, and greedy text is width-sensitive in near-ties (chat and code changed, mixed did not;
+     with PICKLE_SPEC_YIELD=0, 2+2 servers). That sensitivity predates this: two fresh BASE servers already
+     gave different greedy chat text (adaptive, yield table on: it is fed by measured step time in greedy).
+   - Seed honoured? Same request (real_code seed 1) as 1st and 5th request of one server: base differs, base
+     K=7 differs, switches differ, switches + K=7 IDENTICAL (text and path). So the per-request counter is
+     necessary and sufficient once widths are fixed; with adaptive widths the cross-request controller state
+     still changes which drafts are offered, and speculative sampling's realised text depends on the drafts.
+     Full "output depends only on seed and prompt" needs either a per-request controller reset or a
+     draft-invariant coupling (shared Gumbel noise for drafter and target, accept on equality: exact and
+     independent of widths). Recommend the counter switch on (cheap, correct), the coupling as a research item.
+   - Speed (ab-real, 32 seeds x 3 prompts, 2 rounds, ~11.5 min each): both switches change every token path
+     (0 % same path), so path luck rules: FIRST_CONF -0.05 % (pairs-only CI [-1.65, +1.53]), accept .5432 ->
+     .5409, tokens/round 2.900 -> 2.896; LOCAL_DRAFT_RNG -0.34 % (pairs-only [-2.19, +1.57]), accept .5404,
+     tokens/round 2.887. No effect visible at ~1.6-2 % resolution; neither is a speed lever. The 0.3 % resolution
+     only holds for levers that keep the token path; a path-changing lever needs many seeds (rounds add nothing
+     now, each side's runs are identical, and the cluster CI over 2 identical runs per side is far too wide:
+     [-4.9, +5.0] here; use the pairs-only CI or --rounds 1 with more seeds for such levers).
+Orchestrator: merge sup-fast-path (tooling + default-off switches); consider PICKLE_FIRST_CONF=1 and
+PICKLE_LOCAL_DRAFT_RNG=1 as correctness defaults (speed-neutral within 2 %).
