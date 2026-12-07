@@ -2377,3 +2377,13 @@ Most of what is left sits in moe_down (83-88 %).
 **Verdict item 9: closed.** No kernel shape can remove the bytes. A warp-decode/output-centric kernel could at best win back
 the ~2-3 % gap (realistically half of it), under the >3 % bar, so no kernel was written. If anyone returns to it: moe_down
 is the one that is furthest off.
+
+(02:23, supervising session, verdicts on sup-moe-ceiling @ 76137f5 (desktop): ITEM 9 CLOSED: the MoE
+kernels run at 83-96 % of what a plain read of the same size reaches on this card (plain read 1763 GB/s); the gap
+is 59 us at T=1 and ~105-126 us at T=8, about 2.5 % of a round, under the 3 % bar, no kernel written. ITEM 10: a
+SMALL lever that needs a new drafter: T=8 rounds accepting all 7 drafts are svg 46 %, codegen 34 %, real 35 %,
+real_agent 58 % (think 70 %, nothink 43 %), but max step and DFlash block are both 8, so nothing wider was
+measured; ESTIMATED at ~300-333 us per extra row, W=16 loses on svg/codegen/real (-12..-17 %) and on agent
+nothink (-4 %, agrees with the -6 % measured on sup-json-accept) and gains only on thinking agent turns (~+2.5 %
+of wall, upper bound, needs a block-16 drafter). Parked behind the lookup/splice work, which extends rows on
+exactly those predictable turns without a new drafter.)
