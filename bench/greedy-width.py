@@ -46,7 +46,9 @@ def ask(port, q, mt):
                 "temperature": 0, "enable_thinking": False}
     d = json.load(bench.post(body, timeout=300))
     m = d["choices"][0]["message"]
-    text = (m.get("reasoning_content") or "") + "\x00" + (m.get("content") or "") + json.dumps(m.get("tool_calls") or [])
+    calls = [{"name": c.get("function", {}).get("name"), "arguments": c.get("function", {}).get("arguments")}
+             for c in (m.get("tool_calls") or [])]   # the server draws tool-call ids at random: compare without them
+    text = (m.get("reasoning_content") or "") + "\x00" + (m.get("content") or "") + json.dumps(calls)
     if not isinstance(q, list):
         text = m.get("content") or ""
     return text, d.get("usage", {}).get("completion_tokens", 0)
