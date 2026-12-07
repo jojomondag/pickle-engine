@@ -33,6 +33,18 @@ def prompts():
         # the real_agent shape at temperature 0: a ~12K-token tool-call history, thinking on
         msgs, _ = bench.agent_history(int(os.environ.get("GW_AGENT_DEPTH", "12000")))
         out.append(("agent", msgs, 600))
+    if os.environ.get("GW_TERM", "0") != "0":
+        # the gate's greedy termination prompts (tests/gate/term.json)
+        term = json.load(open(os.path.join(HERE, "..", "tests", "gate", "term.json")))
+        out += [(f"term{i:02d}", q, term["cap"]) for i, q in enumerate(term["prompts"])]
+    depths = [int(d) for d in os.environ.get("GW_DEPTHS", "").split(",") if d]
+    for d in depths:
+        # deep tool-call histories (split-K attention past 704 keys, sparse blocks past 2048)
+        msgs, _ = bench.agent_history(d)
+        out.append((f"agent{d // 1000}k", msgs, 300))
+    if depths:
+        msgs, _ = bench.agent_history(depths[-1])
+        out.append((f"agent{depths[-1] // 1000}k#again", msgs, 300))
     return out
 
 

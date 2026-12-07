@@ -64,3 +64,15 @@ target_link_libraries(test_vision PRIVATE
   qwengine_core
   CUDA::cudart)
 add_test(NAME vision COMMAND test_vision)
+
+# Exact greedy head (sup-exact-greedy): adversarial synthetic head; see the file header.
+add_executable(test_greedy_exact test_greedy_exact.cu)
+qwengine_internal_includes(test_greedy_exact)
+target_link_libraries(test_greedy_exact PRIVATE
+  qwengine_model
+  qwengine_core
+  CUDA::cudart)
+add_test(NAME greedy_exact_sound COMMAND test_greedy_exact sound)
+add_test(NAME greedy_exact_full COMMAND test_greedy_exact full)
+add_test(NAME greedy_exact_screened_misses COMMAND test_greedy_exact screened)
+add_test(NAME greedy_exact_margin10_misses COMMAND test_greedy_exact exact10)
